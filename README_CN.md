@@ -105,7 +105,7 @@ uv run python examples/ppo/gsm8k_ppo.py --config examples/ppo/gsm8k_ppo_args.yam
 | **Calculator Agent** | 多轮工具调用 AgentRL 训练、奖励设计与评估 | [📁 目录](./examples/agent/calculator) · [🚀 训练入口](./examples/agent/calculator/train.py) |
 | **WebShop TCOD** | WebShop 环境与评估、GRPO 教师训练、标准 OPD、TCOD-F2B 和 TCOD-B2F | [📖 指南](./examples/agent/webshop-tcod/README.md) |
 | **WebShop GiGPO** | 使用组内隔离优势和 reference KL 的 WebShop GiGPO 训练 | [📖 指南](./examples/gigpo/README.md) |
-| **ReViSQL AgentRL** | Text-to-SQL CISPO/GRPO 训练、执行奖励、VeriEQL 奖励塑形与 SC-16 评估 | [📖 指南](./examples/agent/revisql/README.md) |
+| **ReViSQL AgentRL** | Text-to-SQL CISPO/GRPO 训练、执行奖励、VeriEQL 奖励塑形与 SC-16 评估 | [📖 指南](./examples/agent/revisql/README.md) · [🚀 训练入口](./examples/agent/revisql/train.py) |
 
 ### 📖 模型
 
