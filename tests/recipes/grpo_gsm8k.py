@@ -124,7 +124,7 @@ class RolloutSample:
 def parse_args() -> Arguments:
     """把训练配置集中到命令行参数，避免依赖环境变量。"""
     parser = argparse.ArgumentParser(description="PyTRIO 同步版 GRPO / GSM8K 教学脚本")
-    parser.add_argument("--base-model", default="Qwen/Qwen3.5-9B", help="PyTRIO 基础模型名")
+    parser.add_argument("--base-model", default="Qwen/Qwen3.5-4B", help="PyTRIO 基础模型名")
     parser.add_argument("--data-file", type=Path, default=DEFAULT_DATA_FILE, help="已准备好的 GSM8K JSONL")
     parser.add_argument("--lora-rank", type=int, default=32, help="LoRA rank")
     parser.add_argument(

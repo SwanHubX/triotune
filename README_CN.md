@@ -151,7 +151,7 @@ from triotune.trainer import PPOConfig, PPOTrainer
 
 asyncio.run(
     PPOTrainer(
-        model="your-pytrio-model-id",
+        model="Qwen/Qwen3.5-4B",
         args=PPOConfig.for_algorithm("grpo"),
         reward_fn=lambda row, completion, **_: float(row["answer"] in completion),
         train_dataset=[{"messages": "What is 2 + 2?", "answer": "4"}],
