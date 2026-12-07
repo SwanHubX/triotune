@@ -105,6 +105,7 @@ In addition to the algorithm-specific GSM8K examples above, the repository inclu
 | **Calculator Agent** | Multi-turn tool-using AgentRL training, reward shaping, and evaluation | [📁 Directory](./examples/agent/calculator) · [🚀 Training entry](./examples/agent/calculator/train.py) |
 | **WebShop TCOD** | WebShop setup and evaluation, GRPO teacher training, vanilla OPD, TCOD-F2B, and TCOD-B2F | [📖 Guide](./examples/agent/webshop-tcod/README.md) |
 | **WebShop GiGPO** | WebShop GiGPO training with group-isolated advantages and reference KL | [📖 Guide](./examples/gigpo/README.md) |
+| **ReViSQL AgentRL** | Text-to-SQL CISPO/GRPO training, execution rewards, VeriEQL shaping, and SC-16 evaluation | [📖 Guide](./examples/agent/revisql/README.md) · [🚀 Training entry](./examples/agent/revisql/train.py) |
 
 ### 📖 Models
 
@@ -222,10 +223,8 @@ Fallback counting, failed requests, or retries may cause differences. PyTRIO's s
 
 ## Documentation
 
-- [Trainer guide](triotune/trainer/README.md)
-- [AgentRL training guide](docs/agenrl/README.md)
-- [PPO algorithm guide](docs/algorithms/ppo_series.md)
-- [GRPO algorithm guide](docs/algorithms/grpo_series.md)
+- [WebShop AgentRL Training Tutorial](https://zhuanlan.zhihu.com/p/2105967931184116262)
+- [WebShop GiGPO Training Tutorial](https://zhuanlan.zhihu.com/p/2099569957122196987)
 
 ## 🗃 Repository Layout
 
