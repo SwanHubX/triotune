@@ -4,7 +4,7 @@
 
 ## Install the environment
 
-TrioTune requires Python 3.12. The WebShop simulator also requires Git and
+TrioTune requires Python 3.10 or newer. The WebShop simulator also requires Git and
 Java 11. Install the project and the WebShop dependencies from the repository
 root:
 

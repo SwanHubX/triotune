@@ -15,6 +15,8 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
+from ....utils.asyncio_compat import wait_for
+from ....utils.exception_compat import add_exception_note
 from ...types import (
     ActionParseError,
     AgentContractError,
@@ -224,7 +226,7 @@ class OpenAIClient:
             )
             remaining = session.remaining_timeout()
             response = (
-                await asyncio.wait_for(pending, remaining)
+                await wait_for(pending, remaining)
                 if remaining is not None
                 else await pending
             )
@@ -257,7 +259,9 @@ class OpenAIClient:
                 except Exception as cleanup_error:  # noqa: BLE001 -- preserve the original request failure
                     # Preserve the request failure even if a custom session's
                     # cleanup fails; the original traceback remains actionable.
-                    exc.add_note(f"Session finalization also failed: {cleanup_error}")
+                    add_exception_note(
+                        exc, f"Session finalization also failed: {cleanup_error}"
+                    )
             raise
         finally:
             if token is not None:

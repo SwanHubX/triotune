@@ -15,6 +15,7 @@ import copy
 from dataclasses import dataclass
 from typing import Any
 
+from ....utils.exception_compat import add_exception_note
 from ...config import RetryPolicy
 from ...runtime.runner import RuntimeBoundary
 from ...runtime.tools import FunctionToolExecutor
@@ -389,7 +390,9 @@ class Agent:
             except Exception as cleanup_error:
                 if failure is None:
                     raise
-                failure.add_note(f"Session finalization also failed: {cleanup_error}")
+                add_exception_note(
+                    failure, f"Session finalization also failed: {cleanup_error}"
+                )
             finally:
                 _execution_context.reset(root_token)
 

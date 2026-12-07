@@ -18,7 +18,7 @@ so you can install it quickly with the following commands:
 ```bash
 git clone https://github.com/SwanHubX/triotune.git
 cd triotune
-uv python install 3.12
+uv python install 3.10
 uv sync --locked --all-extras
 uv run python -c "import triotune; print(triotune.__name__)"
 ```

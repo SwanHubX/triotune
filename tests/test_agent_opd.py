@@ -5,6 +5,11 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+
+try:
+    from builtins import ExceptionGroup
+except ImportError:  # Python 3.10 uses the declared backport.
+    from exceptiongroup import ExceptionGroup
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch

@@ -12,15 +12,14 @@ import asyncio
 import itertools
 import math
 import shutil
-import tomllib  # retain legacy TOML loading for explicitly supplied files
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from datasets import Dataset, load_dataset
 import pytrio as trio
+from datasets import Dataset, load_dataset
 
 from triotune.trainer.opd import OPDConfig, OPDTrainer
 from triotune.utils.config import load_yaml_config

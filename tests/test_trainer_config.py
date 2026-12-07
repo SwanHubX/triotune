@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-import tomllib
 import unittest
 from dataclasses import asdict
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 uses the declared backport.
+    import tomli as tomllib
 
 from triotune.api import NormConfig as APINormConfig
 from triotune.api import PPOConfig as APIPPOConfig

@@ -7,6 +7,11 @@ from dataclasses import fields
 from types import SimpleNamespace
 from unittest.mock import patch
 
+try:
+    from builtins import ExceptionGroup
+except ImportError:  # Python 3.10 uses the declared backport.
+    from exceptiongroup import ExceptionGroup
+
 from triotune import OPDTrainer
 from triotune.trainer import OPDConfig, OPDTeacherGroup, OPDTeacherSpec
 from triotune.trainer.opd.datum import build_opd_datum

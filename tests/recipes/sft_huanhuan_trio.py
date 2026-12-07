@@ -6,13 +6,11 @@ import argparse
 import asyncio
 import itertools
 import json
-import tomllib  # retain legacy TOML loading for explicitly supplied files
 from pathlib import Path
 from typing import Any
 
-from triotune.utils.config import load_yaml_config
-
 from triotune.trainer.sft import SFTConfig, SFTTrainer
+from triotune.utils.config import load_yaml_config
 
 
 ROOT = Path(__file__).resolve().parents[2]

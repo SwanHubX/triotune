@@ -9,8 +9,12 @@ permissions:
 
 jobs:
   unit-test:
-    name: Python Unit Tests
+    name: Python ${{ matrix.python-version }} Unit Tests
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
     env:
       UV_DEFAULT_INDEX: https://pypi.org/simple
 
@@ -21,7 +25,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python-version }}
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v8.1.0
@@ -34,5 +38,5 @@ jobs:
           uv pip install 'torch>=2.3' --index-url https://download.pytorch.org/whl/cpu
 
       - name: Run unit tests
-        # 排除 tests/trio_test.py 及 recipes 中需要真实云端服务的手工脚本。
+        # Exclude tests/trio_test.py and manual recipes that require a live service.
         run: uv run --no-sync python -m unittest discover -s tests -p 'test_*.py'

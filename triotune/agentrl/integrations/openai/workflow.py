@@ -15,6 +15,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
+from ....utils.asyncio_compat import wait_for
+from ....utils.exception_compat import add_exception_note
 from ...config import RetryPolicy
 from ...runtime.runner import RuntimeBoundary
 from ...runtime.sampling import SamplingSnapshot
@@ -289,7 +291,7 @@ class OpenAIWorkflow:
         try:
             remaining = session.remaining_timeout()
             output = (
-                await asyncio.wait_for(invoke(), remaining)
+                await wait_for(invoke(), remaining)
                 if remaining is not None
                 else await invoke()
             )
@@ -319,7 +321,9 @@ class OpenAIWorkflow:
             except Exception as cleanup_error:
                 if failure is None:
                     raise
-                failure.add_note(f"Session finalization also failed: {cleanup_error}")
+                add_exception_note(
+                    failure, f"Session finalization also failed: {cleanup_error}"
+                )
             finally:
                 _execution_context.reset(token)
 
@@ -390,7 +394,7 @@ class OpenAIWorkflow:
                 if inspect.isawaitable(accepted):
                     remaining = session.remaining_timeout()
                     accepted = (
-                        await asyncio.wait_for(accepted, remaining)
+                        await wait_for(accepted, remaining)
                         if remaining is not None
                         else await accepted
                     )

@@ -9,7 +9,6 @@ import json
 import random
 import re
 import shutil
-import tomllib  # retain legacy TOML loading for explicitly supplied files
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping

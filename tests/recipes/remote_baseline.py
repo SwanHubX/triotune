@@ -20,7 +20,7 @@ import subprocess
 import sys
 import time
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import datetime, timezone
 from functools import wraps
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -662,7 +662,7 @@ def main(argv=None):
         "status": "running",
         "phase": "preflight",
         "recipe": args.recipe,
-        "started_at": datetime.now(UTC).isoformat(),
+        "started_at": datetime.now(timezone.utc).isoformat(),
         "environment": {
             "python": platform.python_version(),
             "platform": platform.platform(),

@@ -67,17 +67,18 @@ if _root_trainer is None:
     _root_trainer = importlib.import_module("..rl_trainer", __package__)
 if hasattr(_root_trainer, "PPOTrainer"):
     PPOTrainer = _root_trainer.PPOTrainer
+    trainer = _root_trainer
     sys.modules[f"{__name__}.trainer"] = _root_trainer
 
 
 def __getattr__(name):
     """Resolve the moved trainer lazily for circular-import-safe compatibility."""
 
-    if name != "PPOTrainer":
+    if name not in {"PPOTrainer", "trainer"}:
         raise AttributeError(name)
     module = importlib.import_module("..rl_trainer", __package__)
     sys.modules[f"{__name__}.trainer"] = module
-    return module.PPOTrainer
+    return module if name == "trainer" else module.PPOTrainer
 
 __all__ = [
     "Critic",

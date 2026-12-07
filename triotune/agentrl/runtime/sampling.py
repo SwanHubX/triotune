@@ -46,7 +46,14 @@ async def create_sampling_snapshot(trainer, *, stop=None, temperature=1.0, top_p
     """Support legacy stop-only trainers without swallowing their exceptions."""
     factory = trainer.create_sampling_snapshot
     options = dict(stop=stop, temperature=temperature, top_p=top_p)
-    signature = inspect.signature(factory)
+    try:
+        signature = inspect.signature(factory)
+    except (TypeError, ValueError):
+        # Some extension callables and Python 3.10's AsyncMock do not expose a
+        # valid inspectable signature.  Call such factories exactly once with
+        # the complete current contract: retrying after TypeError could mistake
+        # an exception raised inside the factory for an argument mismatch.
+        return await factory(**options)
     try:
         signature.bind(**options)
     except TypeError:

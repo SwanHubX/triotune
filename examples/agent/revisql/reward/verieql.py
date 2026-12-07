@@ -121,7 +121,7 @@ class VeriEQLVerifier:
             stdout, _ = await asyncio.wait_for(
                 process.communicate(payload), timeout=self.timeout_seconds
             )
-        except TimeoutError:
+        except asyncio.TimeoutError:
             process.kill()
             await process.wait()
             return None

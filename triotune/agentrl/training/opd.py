@@ -28,6 +28,7 @@ from tqdm import tqdm
 
 from ...trainer.opd.contracts import OPDResult, OPDRollout
 from ...utils.checkpoint import training_limit
+from ...utils.exception_compat import add_exception_note
 from ..config import AgentConfig
 from ..diagnostics.logging import JsonlEvaluationSummaryLogger
 from ..rollout.workflow import AgentRolloutBatch, AgentRolloutWorkflow
@@ -492,11 +493,15 @@ class AgentOPDTrainingLoop:
             try:
                 await trainer.close(state="crashed", error=str(error))
             except Exception as cleanup_error:  # noqa: BLE001
-                error.add_note(f"Reporter cleanup also failed: {cleanup_error}")
+                add_exception_note(
+                    error, f"Reporter cleanup also failed: {cleanup_error}"
+                )
             try:
                 await self.workflow.close()
             except Exception as cleanup_error:  # noqa: BLE001
-                error.add_note(f"Agent resource cleanup also failed: {cleanup_error}")
+                add_exception_note(
+                    error, f"Agent resource cleanup also failed: {cleanup_error}"
+                )
             raise
         else:
             await self.workflow.close()

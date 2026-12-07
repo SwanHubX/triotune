@@ -51,7 +51,7 @@ Triotune 基于 PyTRIO 公共客户端 API，负责数据准备、奖励与优�
 
 ### 📦 安装
 
-- Python 3.12（`>=3.12,<3.13`）
+- Python 3.10 或更高版本（`>=3.10`）
 - 可用的 PyTRIO 训练服务，以及该案例所使用模型的访问权限
 
 在 macOS 或 Linux 上安装 [uv](https://docs.astral.sh/uv/)：
@@ -71,7 +71,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 ```bash
 git clone https://github.com/SwanHubX/triotune.git
 cd triotune
-uv python install 3.12
+uv python install 3.10
 uv sync --locked --all-extras
 uv run python -c "import triotune; print(triotune.__name__)"
 ```

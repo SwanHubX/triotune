@@ -15,9 +15,14 @@ EXAMPLE = ROOT / "examples/agent/webshop-tcod"
 @unittest.skipUnless(EXAMPLE.is_dir(), "WebShop application is not present.")
 class WebShopPackageImportTests(unittest.TestCase):
     def run_python(self, code, directory):
+        # -P was added in Python 3.11.  The temporary working directory is
+        # already present in PYTHONPATH here, so omitting the duplicate unsafe
+        # path entry on 3.10 preserves the same import-order test.
+        safe_path = ["-P"] if sys.version_info >= (3, 11) else []
         return subprocess.run(
-            [sys.executable, "-P", "-c", code],
+            [sys.executable, *safe_path, "-c", code],
             cwd=directory,
+            check=False,
             env={**os.environ, "PYTHONPATH": f"{directory}:{EXAMPLE}"},
             capture_output=True,
             text=True,

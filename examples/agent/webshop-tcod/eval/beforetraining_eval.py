@@ -49,6 +49,11 @@ from triotune.agentrl import (
     ToolActionError,
 )
 from triotune.api.client_api import call_async
+from triotune.utils.asyncio_compat import (
+    TIMEOUT_EXCEPTIONS,
+    gather_cancel_on_error,
+    timeout,
+)
 from triotune.utils.config import load_yaml_config
 from triotune.utils.token_usage import compute_sample_tokens
 
@@ -265,7 +270,7 @@ async def evaluate_attempt(row, attempt_index, client, tokenizer, pool, settings
     parser = SingleActionParser(allow_plain_text=False)
     stage = "environment"
     try:
-        async with asyncio.timeout(settings.episode_timeout):
+        async with timeout(settings.episode_timeout):
             visible = await asyncio.wait_for(
                 pool.open(identity, row["goal_index"]), settings.tool_timeout
             )
@@ -343,7 +348,7 @@ async def evaluate_attempt(row, attempt_index, client, tokenizer, pool, settings
                         },
                     ]
                 )
-    except TimeoutError as error:
+    except TIMEOUT_EXCEPTIONS as error:
         result.status, result.error = "timeout", f"{stage}: {error}"
     except Exception as error:
         result.status, result.error = (
@@ -492,9 +497,14 @@ async def collect(
                     # once this task's optional terminal output is complete.
                     del task_attempts[item.goal_index]
 
-        async with asyncio.TaskGroup() as group:
-            for _ in range(min(settings.max_concurrency, len(rows) * settings.pass_k)):
-                group.create_task(worker())
+        await gather_cancel_on_error(
+            *(
+                worker()
+                for _ in range(
+                    min(settings.max_concurrency, len(rows) * settings.pass_k)
+                )
+            )
+        )
     return sorted(results, key=lambda item: (item.goal_index, item.attempt_index))
 
 

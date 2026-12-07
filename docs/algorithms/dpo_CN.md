@@ -8,12 +8,12 @@ DPO 通过固定参考策略下的偏好对，学习提高 chosen 解答相对 r
 
 ### 环境安装
 
-在仓库根目录运行，使用 Python 3.12 和可用的 PyTRIO 训练服务。
+在仓库根目录运行，使用 Python 3.10 或更高版本以及可用的 PyTRIO 训练服务。
 
 ```bash
 git clone https://github.com/SwanHubX/triotune.git
 cd triotune
-uv python install 3.12
+uv python install 3.10
 uv sync --locked --all-extras
 uv run python -c "import triotune; print(triotune.__name__)"
 ```
