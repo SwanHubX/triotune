@@ -1,64 +1,105 @@
-# SFT 示例
+# SFT Example
 
-本示例使用 GSM8K 的标准解答进行监督微调。题目作为 prompt，不参与损失计算；
-解题过程和最终答案作为 completion，参与训练。
+This example performs supervised fine-tuning on the reference GSM8K solutions.
+Questions are used as prompts and excluded from the loss, while the reasoning
+and final answers are used as completions and included in the loss.
 
-## 文件说明
+## Files
 
-| 文件 | 用途 |
+| File | Purpose |
 | --- | --- |
-| gsm8k_sft_args.yaml | 完整训练配置 |
-| gsm8k_sft.py | Python API 启动入口 |
-| run_cli.sh | triotune sft 命令行启动入口 |
-| baseline.yaml | 最小参数基线，不包含数据源 |
+| gsm8k_sft_args.yaml | Complete training configuration |
+| gsm8k_sft.py | Python API entry point |
+| run_cli.sh | `triotune sft` CLI entry point |
+| baseline.yaml | Minimal baseline configuration without a dataset source |
+| samples/tiny_prompt_completion.jsonl | Three prompt/completion sample rows |
 
-## 准备工作
+## Minimal Dataset Example
 
-在仓库根目录安装锁定环境：
+The repository includes three ready-to-load prompt/completion examples:
+
+```jsonl
+{"prompt":"Question: What is 2 + 2?\nAnswer: ","completion":"4"}
+{"prompt":"Question: What is the capital of Japan?\nAnswer: ","completion":"Tokyo"}
+{"prompt":"Translate 'hello' into Chinese: ","completion":"你好"}
+```
+
+First, inspect the minimal configuration and dataset path. `--print-config`
+does not create a PyTRIO client or submit any training requests:
+
+```bash
+triotune sft \
+  --config examples/sft/baseline.yaml \
+  --dataset examples/sft/samples/tiny_prompt_completion.jsonl \
+  --print-config
+```
+
+With access to a PyTRIO training service, use the same sample dataset for a
+single training step:
+
+```bash
+triotune sft \
+  --config examples/sft/baseline.yaml \
+  --dataset examples/sft/samples/tiny_prompt_completion.jsonl \
+  --stop-after-step 1 \
+  --output-format json
+```
+
+Prompt/completion rows include only the completion in the loss by default. To
+try the `text`, `messages`, or pre-tokenized `input_ids` formats, create a
+separate sample file for each format instead of mixing formats in one file.
+
+## Setup
+
+Install the locked environment from the repository root:
 
 ```bash
 uv sync --locked
 ```
 
-按照 [SFT 数据准备说明](../../docs/algorithms/sft_CN.md#准备-gsm8k-数据)生成：
+Follow [Prepare GSM8K Data](../../docs/algorithms/sft.md#prepare-gsm8k-data)
+to generate:
 
 ```text
 data/gsm8k_sft_train.jsonl
 data/gsm8k_sft_test.jsonl
 ```
 
-正式训练还需要有效的 PyTRIO 账号、模型权限和在线训练服务。
+Training also requires a valid PyTRIO account, access to the selected model,
+and an available training service.
 
-## CLI 启动
+## CLI Usage
 
-在仓库根目录执行：
+Run from the repository root:
 
 ```bash
 bash examples/sft/run_cli.sh
 ```
 
-命令行参数会覆盖 YAML 中的对应配置，例如：
+Command-line options override the corresponding YAML values. For example:
 
 ```bash
 bash examples/sft/run_cli.sh --max-steps 10 --dataset-max-examples 40
 ```
 
-脚本等价于以下命令，额外参数会继续传递给 CLI：
+The script is equivalent to the following command and forwards any additional
+arguments to the CLI:
 
 ```bash
 triotune sft --config examples/sft/gsm8k_sft_args.yaml
 ```
 
-## CLI 测试
+## CLI Smoke Test
 
-先检查 console script、配置解析、路径和参数覆盖。该命令不创建 PyTRIO client，
-也不会发起训练请求：
+First, check the console script, configuration parsing, paths, and option
+overrides. This command does not create a PyTRIO client or submit training
+requests:
 
 ```bash
 bash examples/sft/run_cli.sh --print-config
 ```
 
-具备 PyTRIO 服务权限后，可运行单步 smoke test：
+With access to a PyTRIO training service, run a single-step smoke test:
 
 ```bash
 bash examples/sft/run_cli.sh \
@@ -69,15 +110,17 @@ bash examples/sft/run_cli.sh \
   --output-format json
 ```
 
-成功时进程退出码为 0，输出中的 global_step 为 1，并返回训练 checkpoint。
+On success, the process exits with status 0, reports `global_step` as 1, and
+returns a training checkpoint.
 
-## Python API 启动
+## Python API Usage
 
-原有 Python 入口保持可用：
+The Python entry point remains available:
 
 ```bash
 uv run python examples/sft/gsm8k_sft.py \
   --config examples/sft/gsm8k_sft_args.yaml
 ```
 
-配置字段、数据格式和监督 mask 详见 [SFT 文档](../../docs/algorithms/sft_CN.md)。
+See the [SFT documentation](../../docs/algorithms/sft.md) for configuration
+fields, dataset formats, and supervision masks.
