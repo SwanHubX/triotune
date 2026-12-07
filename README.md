@@ -223,10 +223,8 @@ Fallback counting, failed requests, or retries may cause differences. PyTRIO's s
 
 ## Documentation
 
-- [Trainer guide](triotune/trainer/README.md)
-- [AgentRL training guide](docs/agenrl/README.md)
-- [PPO algorithm guide](docs/algorithms/ppo_series.md)
-- [GRPO algorithm guide](docs/algorithms/grpo_series.md)
+- [WebShop AgentRL Training Tutorial](https://zhuanlan.zhihu.com/p/2105967931184116262)
+- [WebShop GiGPO Training Tutorial](https://zhuanlan.zhihu.com/p/2099569957122196987)
 
 ## 🗃 Repository Layout
 

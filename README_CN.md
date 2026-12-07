@@ -223,10 +223,8 @@ asyncio.run(main())
 
 ## 文档
 
-- [训练器说明](triotune/trainer/README_CN.md)
-- [AgentRL 训练说明](docs/agenrl/README_CN.md)
-- [PPO 算法原理](docs/algorithms/ppo_series_CN.md)
-- [GRPO 算法原理](docs/algorithms/grpo_series_CN.md)
+- [WebShop AgentRL 训练教程](https://zhuanlan.zhihu.com/p/2105967931184116262)
+- [WebShop GiGPO 训练教程](https://zhuanlan.zhihu.com/p/2099569957122196987)
 
 ## 🗃 仓库结构
 
