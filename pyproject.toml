@@ -18,6 +18,16 @@ dpo = ["torch>=2.3"]
 ppo = ["torch>=2.3"]
 openai = ["openai>=1.66,<3"]
 openai-proxy = ["openai>=1.66,<3", "fastapi>=0.100"]
+revisql = [
+    "z3-solver==4.13.0.0",
+    "mo-sql-parsing==8.205.22260",
+    "ujson",
+    "ordered-set",
+    "lark",
+    "prettytable",
+    "mysql-connector-python",
+    "setuptools>=68,<81",
+]
 
 [build-system]
 requires = ["setuptools>=68"]
