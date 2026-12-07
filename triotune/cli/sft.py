@@ -1,0 +1,128 @@
+"""Command-line orchestration for PyTRIO-backed SFT.
+
+This module translates user-facing options into ``SFTConfig``, materializes
+replayable datasets, and invokes ``SFTTrainer``. It does not submit PyTRIO
+requests, manage future objects, or implement checkpoint ordering.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+from ..dataset.sources import load_dataset_source
+from ..trainer import SFTTrainer
+from ..trainer.sft.state import SFTState
+from .config import build_sft_config, render_config
+
+
+# ---------------------------------------------------------------------------
+# Parser construction
+# ---------------------------------------------------------------------------
+
+
+def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
+    """Register the SFT subcommand and its intentionally explicit options."""
+
+    parser = subparsers.add_parser(
+        "sft",
+        help="Run supervised fine-tuning.",
+        description="Run supervised fine-tuning with SFTTrainer.",
+    )
+    parser.add_argument(
+        "config_path",
+        nargs="?",
+        type=Path,
+        help="YAML or JSON config path.",
+    )
+    parser.add_argument("--config", type=Path, default=argparse.SUPPRESS)
+    parser.add_argument("--base-model", default=argparse.SUPPRESS)
+    parser.add_argument("--lora-rank", type=int, default=argparse.SUPPRESS)
+    parser.add_argument("--dataset", default=argparse.SUPPRESS)
+    parser.add_argument("--dataset-split", default=argparse.SUPPRESS)
+    parser.add_argument("--dataset-max-examples", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--dataset-shuffle",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument("--eval-dataset", default=argparse.SUPPRESS)
+    parser.add_argument("--eval-dataset-split", default=argparse.SUPPRESS)
+    parser.add_argument("--eval-max-examples", type=int, default=argparse.SUPPRESS)
+    parser.add_argument("--batch-size", type=int, default=argparse.SUPPRESS)
+    parser.add_argument("--max-steps", type=int, default=argparse.SUPPRESS)
+    parser.add_argument("--seed", type=int, default=argparse.SUPPRESS)
+    parser.add_argument("--learning-rate", type=float, default=argparse.SUPPRESS)
+    parser.add_argument("--adam-beta1", type=float, default=argparse.SUPPRESS)
+    parser.add_argument("--adam-beta2", type=float, default=argparse.SUPPRESS)
+    parser.add_argument("--adam-eps", type=float, default=argparse.SUPPRESS)
+    parser.add_argument("--max-length", type=int, default=argparse.SUPPRESS)
+    parser.add_argument("--max-in-flight", type=int, default=argparse.SUPPRESS)
+    parser.add_argument("--save-steps", type=int, default=argparse.SUPPRESS)
+    parser.add_argument("--state-dir", default=argparse.SUPPRESS)
+    parser.add_argument("--resume-from", default=argparse.SUPPRESS)
+    parser.add_argument("--stop-after-step", type=int)
+    parser.add_argument("--print-config", action="store_true")
+    parser.add_argument("--output-format", choices=("text", "json"), default="text")
+    parser.add_argument("--debug", action="store_true", default=argparse.SUPPRESS)
+    parser.set_defaults(command_handler=run)
+    return parser
+
+
+# ---------------------------------------------------------------------------
+# Result output and training entry point
+# ---------------------------------------------------------------------------
+
+
+def render_result(state: SFTState, output_format: str) -> None:
+    """Print the final public trainer state without inspecting PyTRIO objects."""
+
+    if output_format == "json":
+        print(json.dumps(asdict(state), sort_keys=True))
+        return
+    print(f"Completed {state.global_step} updates; checkpoint: {state.checkpoint_path}")
+
+
+def run(namespace: argparse.Namespace) -> int:
+    """Build one SFT run and keep the CLI's single asyncio boundary.
+
+    Returns zero after printing an effective config or completing training.
+    Dataset and trainer errors propagate to the root CLI for consistent exit
+    codes. ``SFTTrainer`` alone owns pending PyTRIO futures and their cleanup.
+    """
+
+    config = build_sft_config(namespace)
+    if namespace.print_config:
+        print(render_config(config))
+        return 0
+    if config.train_dataset is None:
+        raise ValueError("A training dataset is required; set train_dataset.path or --dataset.")
+
+    train_dataset = load_dataset_source(
+        config.train_dataset,
+        default_seed=config.training.seed,
+    )
+    eval_dataset = load_dataset_source(
+        config.valid_dataset,
+        default_seed=config.training.seed,
+    )
+
+    # Trainer construction intentionally remains synchronous: it owns PyTRIO
+    # client and tokenizer initialization, while train() owns CLI asyncio tasks.
+    trainer = SFTTrainer(
+        args=config,
+        train_dataset=train_dataset,
+        eval_dataset=eval_dataset,
+    )
+
+    # SFTTrainer owns all pending PyTRIO futures. Await only its public train
+    # coroutine so evaluation and checkpoint barriers remain ordered.
+    state = asyncio.run(
+        trainer.train(stop_after_step=getattr(namespace, "stop_after_step", None))
+    )
+    render_result(state, namespace.output_format)
+    return 0

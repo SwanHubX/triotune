@@ -15,6 +15,7 @@ Triotune handles data preparation, rewards, advantages, token alignment, and tra
 - [Get Started](#-get-started)
   - [Installation](#-installation)
   - [Quick Start](#-quick-start)
+  - [SFT CLI](#-sft-cli)
 - [Supported Features](#-supported-features)
   - [Algorithms](#-algorithms)
   - [Examples](#-examples)
@@ -54,16 +55,30 @@ For multi-turn agents, `triotune.agentrl` adds tool execution, trajectory export
 - Python 3.10 or newer (`>=3.10`)
 - Access to a PyTRIO-compatible training service and the models used by your recipe
 
-Install [uv](https://docs.astral.sh/uv/) on macOS or Linux:
+#### Running Environment
+
+| Component | Supported range | Recommended | Notes |
+| --- | --- | --- | --- |
+| Python | >=3.10 | 3.12 | CI covers Python 3.10 through 3.14. |
+| PyTRIO | >=0.2.9,<0.3 | 0.2.11 | Releases 0.2.9, 0.2.10, and 0.2.11 are tested explicitly. |
+| datasets | ==5.0.1 | 5.0.1 | Used by Hugging Face dataset sources. |
+| NumPy | Python 3.10: 2.2.6<br>Python 3.11: 2.4.2<br>Python 3.12+: 2.5.3 | Selected automatically | The Python-specific pins keep supported interpreters reproducible. |
+| PyYAML | ==6.0.3 | 6.0.3 | Required for YAML configuration files. |
+| PyTorch | >=2.3 | 2.14.1 (locked) | Optional; install the dpo or ppo extra for local loss computation. |
+| CUDA | Not required | — | Model execution and optimization run on the PyTRIO service. |
+
+Install the released package with the latest compatible PyTRIO 0.2.x (currently
+0.2.11):
 
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
+python -m pip install triotune
 ```
 
-On Windows, run the official installer in PowerShell:
+Triotune supports pytrio>=0.2.9,<0.3. If an environment already contains a
+compatible older release, pip may keep it. Upgrade both packages explicitly:
 
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```bash
+python -m pip install --upgrade triotune pytrio
 ```
 
 Then clone the repository and create the complete locked environment:
@@ -83,6 +98,17 @@ Run the GSM8K PPO example with its YAML configuration:
 ```bash
 uv run python examples/ppo/gsm8k_ppo.py --config examples/ppo/gsm8k_ppo_args.yaml
 ```
+
+### 🖥️ SFT CLI
+
+The SFT command accepts a YAML/JSON file, direct options, or explicit overrides:
+
+```bash
+triotune sft config.yaml
+triotune sft --config config.yaml --learning-rate 5e-5 --max-steps 200
+triotune sft --base-model Qwen/Qwen3.5-4B --dataset data/train.jsonl --lora-rank 8
+```
+
 
 ## 🔧 Supported Features
 
