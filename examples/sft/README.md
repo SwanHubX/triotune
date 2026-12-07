@@ -31,7 +31,7 @@ data/gsm8k_sft_test.jsonl
 
 ## CLI 启动
 
-从任意目录执行：
+在仓库根目录执行：
 
 ```bash
 bash examples/sft/run_cli.sh
@@ -43,8 +43,11 @@ bash examples/sft/run_cli.sh
 bash examples/sft/run_cli.sh --max-steps 10 --dataset-max-examples 40
 ```
 
-脚本默认读取 gsm8k_sft_args.yaml，并将训练集、验证集定位到仓库根目录的 data
-目录。可通过 SFT_TRAIN_DATASET、SFT_EVAL_DATASET 和 TRIOTUNE_BIN 环境变量替换。
+脚本等价于以下命令，额外参数会继续传递给 CLI：
+
+```bash
+triotune sft --config examples/sft/gsm8k_sft_args.yaml
+```
 
 ## CLI 测试
 

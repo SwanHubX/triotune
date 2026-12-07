@@ -13,14 +13,19 @@ from triotune.utils.config import load_yaml_config
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def load_data(source: DatasetConfig | None, seed: int | None):
+def load_data(
+    source: DatasetConfig | None,
+    seed: int | None,
+    *,
+    base_dir: Path | None = None,
+):
     """Load local JSON/JSONL, then shuffle and limit before training."""
 
     if source is None:
         return None
     if source.path is None:
         raise ValueError("A dataset path is required.")
-    path = ROOT / Path(source.path).expanduser()
+    path = (ROOT if base_dir is None else base_dir) / Path(source.path).expanduser()
     dataset = load_dataset(
         "json",
         data_files={source.split: str(path.resolve())},
@@ -38,14 +43,28 @@ def load_data(source: DatasetConfig | None, seed: int | None):
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, required=True, help="Path to the experiment YAML file.")
-    config = SFTConfig(**load_yaml_config(parser.parse_args().config))
+    parser.add_argument(
+        "--config",
+        type=Path,
+        required=True,
+        help="Path to the experiment YAML file.",
+    )
+    config_path = parser.parse_args().config.expanduser().resolve()
+    config = SFTConfig(**load_yaml_config(config_path))
     if config.train_dataset is None:
         raise ValueError("train_dataset is required.")
     trainer = SFTTrainer(
         args=config,
-        train_dataset=load_data(config.train_dataset, config.training.seed),
-        eval_dataset=load_data(config.valid_dataset, config.training.seed),
+        train_dataset=load_data(
+            config.train_dataset,
+            config.training.seed,
+            base_dir=config_path.parent,
+        ),
+        eval_dataset=load_data(
+            config.valid_dataset,
+            config.training.seed,
+            base_dir=config_path.parent,
+        ),
     )
     state = asyncio.run(trainer.train())
     print(f"Completed {state.global_step} updates; checkpoint: {state.checkpoint_path}")

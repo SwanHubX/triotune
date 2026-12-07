@@ -8,8 +8,8 @@ model:
   lora_rank: 32
 
 train_dataset:
-  # Prepared local JSONL. Paths resolve from the repository root.
-  path: data/gsm8k_sft_train.jsonl
+  # Prepared local JSONL. Paths resolve from this configuration file.
+  path: ../../data/gsm8k_sft_train.jsonl
   split: train
   # Official GSM8K train split; null uses all 7,473 prepared rows.
   max_examples: null
@@ -22,7 +22,7 @@ train_dataset:
 valid_dataset:
   # Official GSM8K test split, in the same algorithm-specific format.
   # Set this whole section to null to disable validation and its file loading.
-  path: data/gsm8k_sft_test.jsonl
+  path: ../../data/gsm8k_sft_test.jsonl
   split: test
   max_examples: 100
   shuffle: false
