@@ -10,7 +10,6 @@ import argparse
 import asyncio
 import json
 import re
-import tomllib  # retain legacy TOML loading for explicitly supplied files
 from numbers import Integral
 from pathlib import Path
 from typing import Any

@@ -44,7 +44,7 @@ while the expression above determines how many actor optimizer steps may occur p
 Install the environment from the repository root:
 
 ```bash
-uv python install 3.12
+uv python install 3.10
 uv sync --locked --all-extras
 uv run python -c "import triotune; print(triotune.__name__)"
 ```

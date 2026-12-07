@@ -25,6 +25,7 @@ from ..api.cli_args import PPOConfig
 from ..api.client_api import call_async
 from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, training_limit
 from ..utils.dataloader import iter_batches, num_batches
+from ..utils.exception_compat import add_exception_note
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
 from ..utils.token_usage import SampleTokens
@@ -997,7 +998,9 @@ class PPOTrainer:
             try:
                 await self.close(state="crashed", error=str(error))
             except Exception as cleanup_error:
-                error.add_note(f"Reporter cleanup also failed: {cleanup_error}")
+                add_exception_note(
+                    error, f"Reporter cleanup also failed: {cleanup_error}"
+                )
             raise
         finally:
             self._checkpoint.end()

@@ -51,7 +51,7 @@ For multi-turn agents, `triotune.agentrl` adds tool execution, trajectory export
 
 ### 📦 Installation
 
-- Python 3.12 (`>=3.12,<3.13`)
+- Python 3.10 or newer (`>=3.10`)
 - Access to a PyTRIO-compatible training service and the models used by your recipe
 
 Install [uv](https://docs.astral.sh/uv/) on macOS or Linux:
@@ -71,7 +71,7 @@ Then clone the repository and create the complete locked environment:
 ```bash
 git clone https://github.com/SwanHubX/triotune.git
 cd triotune
-uv python install 3.12
+uv python install 3.10
 uv sync --locked --all-extras
 uv run python -c "import triotune; print(triotune.__name__)"
 ```

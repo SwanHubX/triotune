@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
-import tomllib
-from pathlib import Path
 import re
+from pathlib import Path
 from typing import Any
 
 import yaml
+
+try:
+    # Python 3.11 promoted the TOML parser into the standard library.
+    import tomllib
+except ModuleNotFoundError:
+    # tomli provides the same read-only API on the supported Python 3.10
+    # baseline and is installed only where the standard module is unavailable.
+    import tomli as tomllib
 
 _REFERENCE = re.compile(r"\$\{([^{}]+)\}")
 

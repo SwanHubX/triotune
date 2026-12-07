@@ -142,11 +142,16 @@ class EvaluationTests(unittest.IsolatedAsyncioTestCase):
         )
         loop = AgentTrainingLoop(trainer, calculator_workflow(), config=config)
         await loop.evaluate()
-        seeds_before = [params.seed for _, params in client.snapshots[-1].requests]
+        # Concurrent episodes may submit a sibling's first turn before another
+        # episode's follow-up turn. Compare the complete allocated seed
+        # multiset, not the scheduler-dependent request arrival order.
+        seeds_before = sorted(
+            params.seed for _, params in client.snapshots[-1].requests
+        )
         self.assertEqual(len({e.task_id for e in loop.last_eval_batch.episodes}), 3)
         client.version = 1
         metrics = await loop.evaluate()
-        seeds_after = [params.seed for _, params in client.snapshots[-1].requests]
+        seeds_after = sorted(params.seed for _, params in client.snapshots[-1].requests)
         self.assertEqual(seeds_before, seeds_after)
         self.assertEqual(metrics["eval/agent/paired/tasks"], 3)
         self.assertEqual(metrics["eval/agent/paired/success_rate_delta"], 0)

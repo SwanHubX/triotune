@@ -8,12 +8,12 @@ OPD uses a fixed teacher to score student-generated GSM8K solutions and train th
 
 ### Environment Setup
 
-Run from the repository root with Python 3.12 and access to a PyTRIO training service.
+Run from the repository root with Python 3.10 or newer and access to a PyTRIO training service.
 
 ```bash
 git clone https://github.com/SwanHubX/triotune.git
 cd triotune
-uv python install 3.12
+uv python install 3.10
 uv sync --locked --all-extras
 uv run python -c "import triotune; print(triotune.__name__)"
 ```

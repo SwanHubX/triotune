@@ -21,6 +21,8 @@ from uuid import uuid4
 
 from pytrio import PyTrioError
 
+from ...utils.asyncio_compat import TIMEOUT_EXCEPTIONS, timeout, wait_for
+from ...utils.exception_compat import add_exception_note
 from ..config import RetryPolicy
 from ..rollout.trajectory import EpisodeTrajectoryBuilder
 from ..training.rewards import RewardAssignment, RewardLedger, _project_score
@@ -128,7 +130,9 @@ class RuntimeBoundary:
                 self._resources.clear()
                 self.started = False
                 if failure is not None:
-                    error.add_note(f"Runtime resource cleanup also failed: {failure}")
+                    add_exception_note(
+                        error, f"Runtime resource cleanup also failed: {failure}"
+                    )
                 raise
 
     async def close(self) -> None:
@@ -195,12 +199,14 @@ class RuntimeBoundary:
                     timeout = remaining if timeout is None else min(timeout, remaining)
                 if timeout is None:
                     return await factory()
-                return await asyncio.wait_for(factory(), timeout)
+                return await wait_for(factory(), timeout)
             except Exception as exc:
                 transient = (
                     exc.retryable
                     if isinstance(exc, (ToolSystemError, PyTrioError))
-                    else isinstance(exc, (ConnectionError, TimeoutError, OSError))
+                    else isinstance(
+                        exc, (ConnectionError, OSError, *TIMEOUT_EXCEPTIONS)
+                    )
                 )
                 if not transient:
                     raise
@@ -587,7 +593,7 @@ class EpisodeRunner:
         context_token = _execution_context.set(context)
         started = time.perf_counter()
         try:
-            async with asyncio.timeout(self.limits.episode_timeout):
+            async with timeout(self.limits.episode_timeout):
                 # Each attempt gets its own conversation. Tool observations
                 # must never leak into another sample or mutate dataset rows.
                 prompt = copy.deepcopy(row[self.prompt_key])
@@ -650,7 +656,7 @@ class EpisodeRunner:
         except asyncio.CancelledError:
             episode.status, episode.score = "cancelled", None
             raise
-        except TimeoutError:
+        except TIMEOUT_EXCEPTIONS:
             episode.status, episode.error = (
                 "timeout",
                 "Episode, generation or tool deadline exceeded.",
@@ -814,7 +820,7 @@ class EpisodeRunner:
                     "cancelled"
                     if isinstance(exc, asyncio.CancelledError)
                     else "timeout"
-                    if isinstance(exc, TimeoutError)
+                    if isinstance(exc, TIMEOUT_EXCEPTIONS)
                     else "tool_failure"
                     if isinstance(exc, ToolSystemError)
                     else "contract_error"
@@ -874,7 +880,7 @@ class EpisodeRunner:
                 ),
                 timeout=limits.sampling_timeout,
             )
-        except (AgentContractError, TimeoutError):
+        except (AgentContractError, *TIMEOUT_EXCEPTIONS):
             raise
         except Exception as exc:  # noqa: BLE001 -- classify sampling adapter failures
             classified = self._classify("sampling", exc, episode)

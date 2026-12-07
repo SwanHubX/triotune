@@ -19,6 +19,7 @@ from triotune import PPOConfig, PPOTrainer
 from triotune.agentrl import AgentConfig, AgentTrainingLoop, CostConfig, probe_tokenizer
 from triotune.api.client_api import call_async
 from triotune.utils.config import load_yaml_config
+from triotune.utils.exception_compat import add_exception_note
 
 if __package__:
     from .agent import calculator_rows, calculator_workflow, generated_rows
@@ -276,12 +277,16 @@ async def run(args) -> dict:
                 try:
                     await trainer.close(state="crashed", error=str(exc))
                 except Exception as cleanup_error:  # noqa: BLE001 -- preserve the original failure
-                    exc.add_note(f"Reporter cleanup also failed: {cleanup_error}")
+                    add_exception_note(
+                        exc, f"Reporter cleanup also failed: {cleanup_error}"
+                    )
             report["error"] = str(exc)
             try:
                 save_report(output, args.mode, report)
             except Exception as report_error:  # noqa: BLE001 -- preserve the original failure
-                exc.add_note(f"Failure report could not be saved: {report_error}")
+                add_exception_note(
+                    exc, f"Failure report could not be saved: {report_error}"
+                )
             raise
         else:
             if not managed:

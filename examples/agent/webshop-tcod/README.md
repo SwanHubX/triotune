@@ -6,7 +6,7 @@ This example trains Qwen3.5-4B in the WebShop environment. It includes **GRPO te
 
 ## Environment Setup
 
-The example requires **Python 3.12, Java 11, and valid PyTRIO credentials**. Run the following commands from the repository root:
+The example requires **Python 3.10 or newer, Java 11, and valid PyTRIO credentials**. Run the following commands from the repository root:
 
 ```bash
 uv sync

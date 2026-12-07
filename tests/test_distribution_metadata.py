@@ -1,8 +1,12 @@
 """Release metadata and source-distribution boundary checks."""
 
-from pathlib import Path
-import tomllib
 import unittest
+from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 uses the declared backport.
+    import tomli as tomllib
 
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
@@ -22,6 +26,14 @@ class DistributionMetadataTests(unittest.TestCase):
             r"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\Z",
         )
         self.assertEqual(project["readme"], "README.md")
+        self.assertEqual(project["requires-python"], ">=3.10")
+        self.assertTrue(
+            {
+                "numpy==2.2.6; python_version < '3.11'",
+                "numpy==2.4.2; python_version == '3.11'",
+                "numpy==2.5.3; python_version >= '3.12'",
+            }.issubset(project["dependencies"])
+        )
 
     def test_lockfile_matches_project_version(self) -> None:
         config = tomllib.loads(

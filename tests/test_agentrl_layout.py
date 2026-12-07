@@ -2,9 +2,13 @@
 
 import ast
 import importlib
-import tomllib
 import unittest
 from pathlib import Path
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 uses the declared backport.
+    import tomli as tomllib
 
 from triotune import agentrl
 

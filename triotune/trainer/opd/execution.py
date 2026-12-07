@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from ...api.loss_api import Objective
+from ...utils.asyncio_compat import gather_cancel_on_error
 from .contracts import OPDPrompt, OPDRollout, OPDTeacherTarget, OPDTrainingSample
 from .loss import SampledReverseKLLoss
 from .rollout import OPDRolloutPhase
@@ -174,9 +175,9 @@ class OPDExecutionPlan:
 
             # A TaskGroup drains or cancels sibling teacher requests if any one
             # completion fails, so no partial prompt group reaches the update.
-            async with asyncio.TaskGroup() as group:
-                tasks = [group.create_task(score(rollout)) for rollout in rollouts]
-            return [task.result() for task in tasks]
+            return await gather_cancel_on_error(
+                *(score(rollout) for rollout in rollouts)
+            )
 
         async def worker() -> None:
             # ``next`` contains no await, so cooperative workers cannot consume
@@ -190,9 +191,7 @@ class OPDExecutionPlan:
         )
         # Bound local task creation as well as remote operations. This matters
         # when a caller provides a batch much larger than both concurrency caps.
-        async with asyncio.TaskGroup() as group:
-            for _ in range(workers):
-                group.create_task(worker())
+        await gather_cancel_on_error(*(worker() for _ in range(workers)))
         if any(result is None for result in results):
             raise RuntimeError("OPD execution did not finish every prompt.")
         # Flatten only after every worker finishes; indexing above preserves
@@ -257,9 +256,12 @@ class OPDExecutionPlan:
             for index, rollout in pending:
                 await score(index, rollout)
 
-        async with asyncio.TaskGroup() as group:
-            for _ in range(min(len(rollouts), config.max_concurrent_scoring)):
-                group.create_task(worker())
+        await gather_cancel_on_error(
+            *(
+                worker()
+                for _ in range(min(len(rollouts), config.max_concurrent_scoring))
+            )
+        )
         if any(result is None for result in results):
             raise RuntimeError("Agent OPD scoring did not finish every rollout.")
         return [result for result in results if result is not None]

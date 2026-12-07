@@ -341,6 +341,10 @@ class RealReportingTests(unittest.TestCase):
             example / "eval/beforetraining_eval.py",
         ]
         scripts = [path for path in scripts if "sys.path.insert" in path.read_text()]
+        # -P was introduced in Python 3.11.  The temporary directory is already
+        # supplied explicitly through PYTHONPATH, preserving the import test on
+        # the supported Python 3.10 baseline without that interpreter flag.
+        safe_path = ["-P"] if sys.version_info >= (3, 11) else []
         with tempfile.TemporaryDirectory() as directory:
             for script in scripts:
                 code = (
@@ -350,7 +354,7 @@ class RealReportingTests(unittest.TestCase):
                     f"assert pathlib.Path(triotune.__file__).resolve().parent == pathlib.Path({str(ROOT / 'triotune')!r})\n"
                 )
                 result = subprocess.run(
-                    [sys.executable, "-P", "-c", code],
+                    [sys.executable, *safe_path, "-c", code],
                     cwd=directory,
                     env={**os.environ, "PYTHONPATH": str(example)},
                     capture_output=True,
@@ -369,7 +373,7 @@ class RealReportingTests(unittest.TestCase):
                 f"runpy.run_path({str(example / 'train/vanilla_opd.py')!r})\n"
             )
             result = subprocess.run(
-                [sys.executable, "-P", "-c", code],
+                [sys.executable, *safe_path, "-c", code],
                 cwd=directory,
                 env={**os.environ, "PYTHONPATH": f"{directory}:{example}"},
                 capture_output=True,

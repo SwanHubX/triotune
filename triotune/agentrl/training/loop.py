@@ -23,6 +23,7 @@ from tqdm import tqdm
 from ...trainer.ppo.rollout import filter_informative_groups
 from ...utils.checkpoint import training_limit
 from ...utils.dataloader import iter_batches, num_batches
+from ...utils.exception_compat import add_exception_note
 from ..config import AgentConfig
 from ..rollout.workflow import AgentRolloutBatch, AgentRolloutWorkflow
 from ..runtime.sampling import (
@@ -629,11 +630,15 @@ class AgentTrainingLoop:
             try:
                 await trainer.close(state="crashed", error=str(exc))
             except Exception as cleanup_error:  # noqa: BLE001 -- retain the original training failure
-                exc.add_note(f"Reporter cleanup also failed: {cleanup_error}")
+                add_exception_note(
+                    exc, f"Reporter cleanup also failed: {cleanup_error}"
+                )
             try:
                 await self.workflow.close()
             except Exception as cleanup_error:  # noqa: BLE001 -- retain the original training failure
-                exc.add_note(f"Agent resource cleanup also failed: {cleanup_error}")
+                add_exception_note(
+                    exc, f"Agent resource cleanup also failed: {cleanup_error}"
+                )
             raise
         else:
             await trainer.close(flush=not paused)

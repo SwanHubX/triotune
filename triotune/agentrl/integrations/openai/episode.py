@@ -9,6 +9,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from weakref import WeakSet
 
+from ....utils.exception_compat import add_exception_note
 from ...runtime.runner import EpisodeRunner
 from ...runtime.sampling import SamplingSnapshot
 from ...training.rewards import RewardAssignment
@@ -183,7 +184,9 @@ class OpenAIEpisodeExecutor(EpisodeRunner):
                 except Exception as cleanup:
                     if error is None:
                         raise
-                    error.add_note(f"SDK workflow cleanup also failed: {cleanup}")
+                    add_exception_note(
+                        error, f"SDK workflow cleanup also failed: {cleanup}"
+                    )
 
     @staticmethod
     def _record(episode, session, snapshot):

@@ -153,7 +153,11 @@ class TutorialPreparationTests(unittest.TestCase):
                     with tempfile.TemporaryDirectory() as temporary:
                         directory = Path(temporary)
                         def local_path(value):
-                            return directory / Path(value).name
+                            # Python 3.10's Path.__new__ consults the patched
+                            # pathlib.Path global.  Use the concrete class so
+                            # this test double remains independent of that
+                            # implementation detail.
+                            return directory / type(directory)(value).name
                         with (
                             patch("datasets.load_dataset", side_effect=dataset) as load,
                             patch("pathlib.Path", side_effect=local_path),

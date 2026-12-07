@@ -44,7 +44,7 @@ $$actor.update_epochs × actor.ppo_n_minibatches$$
 在仓库根目录安装环境：
 
 ```bash
-uv python install 3.12
+uv python install 3.10
 uv sync --locked --all-extras
 uv run python -c "import triotune; print(triotune.__name__)"
 ```
