@@ -128,7 +128,7 @@ from triotune.trainer import PPOConfig
 
 config = PPOConfig.for_algorithm(
     "drgrpo",
-    model={"name": "Qwen/Qwen3.5-9B", "lora_rank": 32},
+    model={"name": "Qwen/Qwen3.5-4B", "lora_rank": 32},
     training={"batch_size": 4, "max_steps": 100, "seed": 42},
     rollout={"num_generations": 4, "max_tokens": 1024},
 )

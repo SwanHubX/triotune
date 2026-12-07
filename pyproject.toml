@@ -11,12 +11,15 @@ dependencies = [
     "numpy==2.2.6; python_version < '3.11'",
     "numpy==2.4.2; python_version == '3.11'",
     "numpy==2.5.3; python_version >= '3.12'",
-    "pytrio==0.2.9",
+    "pytrio>=0.2.9,<0.3",
     "pyyaml==6.0.3",
     "swanlab==0.10.1",
     "tomli==2.3.0; python_version < '3.11'",
     "tqdm==4.70.1",
 ]
+
+[project.scripts]
+triotune = "triotune.cli.main:cli_main"
 
 [project.optional-dependencies]
 dpo = ["torch>=2.3"]
@@ -49,6 +52,7 @@ packages = [
     "triotune.agentrl.diagnostics",
     "triotune.agentrl.integrations",
     "triotune.agentrl.integrations.openai",
+    "triotune.cli",
     "triotune.dataset",
     "triotune.trainer",
     "triotune.trainer.dpo",

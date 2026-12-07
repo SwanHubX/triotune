@@ -247,8 +247,8 @@ state = trainer.train()
 from triotune.trainer import OPDConfig, OPDTrainer, TrainingConfig
 
 trainer = OPDTrainer(
-    model="student-base-model-id",
-    teacher_model="teacher-base-model-id",
+    model="Qwen/Qwen3.5-4B",
+    teacher_model="Qwen/Qwen3.8-27B",
     # teacher_model_path="trio://...",  # 可选的教师 LoRA checkpoint。
     args=OPDConfig(training=TrainingConfig(batch_size=4, max_steps=100)),
     train_dataset=prompt_rows,
@@ -276,8 +276,8 @@ from triotune.trainer import OPDConfig, OPDTrainer
 from triotune.trainer.opd import OPDTeacherGroup, OPDTeacherSpec
 
 teachers = [
-    OPDTeacherSpec("math", "org/math-teacher", "checkpoint://math-lora"),
-    OPDTeacherSpec("code", "org/code-teacher"),
+    OPDTeacherSpec("math", "Qwen/Qwen3.8-27B", "checkpoint://math-lora"),
+    OPDTeacherSpec("code", "Qwen/Qwen3.8-27B"),
 ]
 groups = [
     OPDTeacherGroup("reasoning", {"math": 2.0, "code": 1.0}),
@@ -288,7 +288,7 @@ rows = [
     {"messages": "Implement a parser.", "teacher_group": "code-only"},
 ]
 trainer = OPDTrainer(
-    model="student-base-model-id",
+    model="Qwen/Qwen3.5-4B",
     teachers=teachers,
     teacher_groups=groups,
     args=OPDConfig(training=TrainingConfig(batch_size=2, max_steps=100)),

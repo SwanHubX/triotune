@@ -48,7 +48,7 @@ uv run python examples/sft/gsm8k_sft.py --config examples/sft/gsm8k_sft_args.yam
 | optimizer.learning_rate | 1e-4 | 策略/学生的 AdamW 学习率。 |
 | optimizer.beta1, beta2, eps | 0.9, 0.95, 1e-8 | Adam 动量与数值稳定项。 |
 | optimizer.weight_decay, grad_clip_norm | 0.0, 1.0 | 权重衰减与梯度范数上限；clip norm 为 0 关闭裁剪。 |
-| train_dataset.path, valid_dataset.path | 见 YAML | 准备好的 JSONL 路径，相对仓库根目录解析。 |
+| train_dataset.path, valid_dataset.path | 见 YAML | 准备好的 JSONL 路径，相对配置文件解析。 |
 | train_dataset.split, valid_dataset.split | train, test | GSM8K 官方训练/测试文件对应的逻辑 split。 |
 | train_dataset.max_examples, valid_dataset.max_examples | null, 100 | 加载/打乱后的样本数上限；null 保留全部记录。 |
 | train_dataset.shuffle, valid_dataset.shuffle | false, false | 保持源数据顺序；true 表示打乱一次。 |

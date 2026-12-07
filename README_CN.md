@@ -15,6 +15,7 @@ Triotune 基于 PyTRIO 公共客户端 API，负责数据准备、奖励与优�
 - [开始使用](#-开始使用)
   - [安装](#-安装)
   - [快速开始](#-快速开始)
+  - [SFT CLI](#-sft-cli)
 - [支持能力](#-支持能力)
   - [算法](#-算法)
   - [案例](#-案例)
@@ -54,16 +55,29 @@ Triotune 基于 PyTRIO 公共客户端 API，负责数据准备、奖励与优�
 - Python 3.10 或更高版本（`>=3.10`）
 - 可用的 PyTRIO 训练服务，以及该案例所使用模型的访问权限
 
-在 macOS 或 Linux 上安装 [uv](https://docs.astral.sh/uv/)：
+#### 运行环境
+
+| 组件 | 支持范围 | 推荐版本 | 说明 |
+| --- | --- | --- | --- |
+| Python | >=3.10 | 3.12 | CI 覆盖 Python 3.10 至 3.14。 |
+| PyTRIO | >=0.2.9,<0.3 | 0.2.11 | 明确测试 0.2.9、0.2.10 和 0.2.11。 |
+| datasets | ==5.0.1 | 5.0.1 | 用于加载 Hugging Face 数据源。 |
+| NumPy | Python 3.10：2.2.6<br>Python 3.11：2.4.2<br>Python 3.12+：2.5.3 | 自动选择 | 按 Python 版本固定，以保持支持环境可复现。 |
+| PyYAML | ==6.0.3 | 6.0.3 | YAML 配置文件所需依赖。 |
+| PyTorch | >=2.3 | 2.14.1（锁定版本） | 可选；本地计算 DPO 或 PPO loss 时安装对应 extra。 |
+| CUDA | 无需安装 | — | 模型执行和优化由 PyTRIO 服务完成。 |
+
+安装发行包时会选择最新的兼容 PyTRIO 0.2.x（当前为 0.2.11）：
 
 ```bash
-curl -LsSf https://astral.sh/uv/install.sh | sh
+python -m pip install triotune
 ```
 
-在 Windows PowerShell 中运行官方安装命令：
+Triotune 支持 pytrio>=0.2.9,<0.3。如果环境中已有满足范围的旧版本，
+pip 可能会保留它；需要同步升级时请显式执行：
 
-```powershell
-powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```bash
+python -m pip install --upgrade triotune pytrio
 ```
 
 然后克隆仓库并创建由锁文件约束的完整环境：
@@ -83,6 +97,17 @@ uv run python -c "import triotune; print(triotune.__name__)"
 ```bash
 uv run python examples/ppo/gsm8k_ppo.py --config examples/ppo/gsm8k_ppo_args.yaml
 ```
+
+### 🖥️ SFT CLI
+
+SFT 命令支持 YAML/JSON 配置、纯命令行参数以及显式覆盖：
+
+```bash
+triotune sft config.yaml
+triotune sft --config config.yaml --learning-rate 5e-5 --max-steps 200
+triotune sft --base-model Qwen/Qwen3.5-4B --dataset data/train.jsonl --lora-rank 8
+```
+
 
 ## 🔧 支持能力
 
@@ -126,7 +151,7 @@ from triotune.trainer import PPOConfig, PPOTrainer
 
 asyncio.run(
     PPOTrainer(
-        model="your-pytrio-model-id",
+        model="Qwen/Qwen3.5-4B",
         args=PPOConfig.for_algorithm("grpo"),
         reward_fn=lambda row, completion, **_: float(row["answer"] in completion),
         train_dataset=[{"messages": "What is 2 + 2?", "answer": "4"}],

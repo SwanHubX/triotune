@@ -2,7 +2,7 @@
 algorithm: ppo
 
 model:
-  name: Qwen/Qwen3.5-9B
+  name: Qwen/Qwen3.5-4B
   lora_rank: 32
 
 data:

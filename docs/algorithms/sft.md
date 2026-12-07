@@ -48,7 +48,7 @@ The table lists example values, not all library defaults.
 | optimizer.learning_rate | 1e-4 | Policy/student AdamW learning rate. |
 | optimizer.beta1, beta2, eps | 0.9, 0.95, 1e-8 | Adam moments and numerical stabilizer. |
 | optimizer.weight_decay, grad_clip_norm | 0.0, 1.0 | Weight decay and gradient norm limit; zero clip norm disables clipping. |
-| train_dataset.path, valid_dataset.path | See YAML | Prepared JSONL paths resolved relative to the repository root. |
+| train_dataset.path, valid_dataset.path | See YAML | Prepared JSONL paths resolved relative to the configuration file. |
 | train_dataset.split, valid_dataset.split | train, test | Logical split names for the official GSM8K train/test files. |
 | train_dataset.max_examples, valid_dataset.max_examples | null, 100 | Maximum rows after loading/shuffling; null keeps the entire file. |
 | train_dataset.shuffle, valid_dataset.shuffle | false, false | Preserve source order; true shuffles once. |

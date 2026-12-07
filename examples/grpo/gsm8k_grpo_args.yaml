@@ -7,7 +7,7 @@
 
 model:
   # PyTRIO base-model ID for the policy actor.
-  name: Qwen/Qwen3.5-9B
+  name: Qwen/Qwen3.5-4B
   # LoRA rank for the actor. Higher ranks add capacity and remote compute cost.
   lora_rank: 32
 

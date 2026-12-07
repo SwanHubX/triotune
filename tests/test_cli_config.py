@@ -1,0 +1,72 @@
+"""Configuration precedence and path semantics for the SFT CLI."""
+
+import argparse
+import tempfile
+import unittest
+from pathlib import Path
+
+from triotune.cli.config import build_sft_config, resolve_sft_settings
+from triotune.cli.main import build_parser
+
+
+class CLIConfigTests(unittest.TestCase):
+    def test_file_values_survive_omitted_cli_options(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_path = root / "config.yaml"
+            config_path.write_text(
+                """
+model: {name: example/model, lora_rank: 4}
+train_dataset: {path: data/train.jsonl}
+training: {batch_size: 3, max_steps: 10}
+optimizer: {learning_rate: 0.0001}
+""",
+                encoding="utf-8",
+            )
+            namespace = build_parser().parse_args(["sft", str(config_path)])
+
+            settings = resolve_sft_settings(namespace)
+            config = build_sft_config(namespace)
+
+        self.assertEqual(
+            settings["train_dataset"]["path"],
+            str((root / "data/train.jsonl").resolve()),
+        )
+        self.assertEqual(config.training.batch_size, 3)
+        self.assertEqual(config.training.max_steps, 10)
+        self.assertEqual(config.optimizer.learning_rate, 0.0001)
+
+    def test_explicit_cli_values_override_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "config.json"
+            config_path.write_text(
+                '{"model": {"name": "old/model"}, "training": {"max_steps": 10}}',
+                encoding="utf-8",
+            )
+            namespace = build_parser().parse_args(
+                [
+                    "sft",
+                    "--config",
+                    str(config_path),
+                    "--base-model",
+                    "new/model",
+                    "--max-steps",
+                    "20",
+                    "--dataset",
+                    "hub/data",
+                ]
+            )
+            config = build_sft_config(namespace)
+
+        self.assertEqual(config.model.name, "new/model")
+        self.assertEqual(config.training.max_steps, 20)
+        self.assertEqual(config.train_dataset.path, "hub/data")
+
+    def test_duplicate_config_spellings_are_rejected(self) -> None:
+        namespace = argparse.Namespace(config_path=Path("one.yaml"), config=Path("two.yaml"))
+        with self.assertRaisesRegex(ValueError, "either positionally"):
+            resolve_sft_settings(namespace)
+
+
+if __name__ == "__main__":
+    unittest.main()

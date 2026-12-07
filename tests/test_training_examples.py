@@ -23,9 +23,31 @@ CASES = (
     (gsm8k_sft, "sft", "gsm8k", SFTConfig, "SFTTrainer", "train"),
 )
 ROOT = gsm8k_dpo.ROOT
+SUPPORTED_PYTRIO_MODELS = {"Qwen/Qwen3.5-4B", "Qwen/Qwen3.8-27B"}
 
 
 class TrainingExampleTests(unittest.TestCase):
+    def test_docs_and_scripts_only_name_supported_pytrio_models(self):
+        checked_suffixes = {
+            ".bash", ".json", ".md", ".py", ".sh",
+            ".toml", ".yaml", ".yml", ".zsh",
+        }
+        concrete_model = re.compile(
+            r"\bQwen/Qwen[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*"
+        )
+        unsupported = {}
+        paths = list(ROOT.iterdir())
+        for directory in ("docs", "examples", "tests", "triotune"):
+            paths.extend((ROOT / directory).rglob("*"))
+        for path in paths:
+            if not path.is_file() or path.suffix not in checked_suffixes:
+                continue
+            models = set(concrete_model.findall(path.read_text()))
+            unexpected = models - SUPPORTED_PYTRIO_MODELS
+            if unexpected:
+                unsupported[str(path.relative_to(ROOT))] = sorted(unexpected)
+        self.assertEqual(unsupported, {})
+
     def test_configs_bind_the_intended_algorithm(self):
         for _, algorithm, task, config_type, _, _ in CASES:
             with self.subTest(algorithm=algorithm):

@@ -15,10 +15,12 @@ from .examples import IGNORE_INDEX, PreferenceExample, PromptExample, Supervised
 from .load import load_rows
 from .prepare import prepare_preference, prepare_prompt, prepare_rows, prepare_sft
 from .prompt import RenderedPrompt, render_prompt
+from .sources import load_dataset_source
 
 __all__ = [
     "IGNORE_INDEX",
     "load_rows",
+    "load_dataset_source",
     "PreferenceExample",
     "PromptExample",
     "RenderedPrompt",
