@@ -234,10 +234,15 @@ class DPOTrainerTests(unittest.TestCase):
             trainer.step([{"messages": "P", "chosen": "A", "rejected": "B"}])
             paths = trainer._artifacts.paths
             self.assertEqual(json.loads(paths.run.read_text())["status"], "running")
+            self.assertIn(" STEP ", paths.train_log.read_text(encoding="utf-8"))
 
             trainer.close()
             self.assertEqual(
                 json.loads(paths.result.read_text())["status"], "success"
+            )
+            self.assertIn(
+                "INFO status=success",
+                paths.train_log.read_text(encoding="utf-8"),
             )
 
     def test_step_aligns_pair_and_scores_only_completion(self) -> None:

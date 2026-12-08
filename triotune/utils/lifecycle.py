@@ -17,6 +17,16 @@ from typing import Any, TextIO
 
 from tqdm import tqdm
 
+from .terminal import (
+    AGENT_OPD_TRAIN_FIELDS,
+    AGENT_PPO_TRAIN_FIELDS,
+    DPO_TRAIN_FIELDS,
+    OPD_TRAIN_FIELDS,
+    PPO_TRAIN_FIELDS,
+    SFT_TRAIN_FIELDS,
+    format_progress_metrics,
+)
+
 
 _SENSITIVE_OPTIONS = {
     "api-key",
@@ -142,6 +152,7 @@ class RunReporter:
         critic_enabled: bool | None = None,
         agent_config: Any | None = None,
         stream: TextIO | None = None,
+        artifacts: Any | None = None,
     ) -> None:
         self.algorithm = algorithm.strip().lower()
         self.args = args
@@ -154,8 +165,61 @@ class RunReporter:
         self.critic_enabled = critic_enabled
         self.agent_config = agent_config
         self.stream = stream or sys.stderr
+        self.artifacts = artifacts
         self._started = False
         self._finished = False
+        self._last_logged_step: int | None = None
+
+    def _log(self, level: str, message: str, **fields: object) -> None:
+        """Forward lifecycle facts to the optional artifact text logger."""
+
+        logger = getattr(self.artifacts, "log", None)
+        if callable(logger):
+            try:
+                logger(level, message, **fields)
+            except OSError:
+                # Presentation logging must not replace a training result or
+                # mask the original exception when the log sink is unavailable.
+                return
+
+    def log_step(
+        self,
+        *,
+        step: int,
+        total: int | None,
+        metrics: Mapping[str, object],
+    ) -> None:
+        """Write one completed step, suppressing duplicate progress callbacks.
+
+        Public ``step()`` methods and dataset-driven progress bars can observe
+        the same optimizer update. Deduplication here keeps the lifecycle
+        contract in one place and lets algorithm loops pass metrics without
+        formatting a second textual representation.
+        """
+
+        if self._last_logged_step == step:
+            return
+        if self.algorithm == "sft":
+            fields = SFT_TRAIN_FIELDS
+        elif self.algorithm == "dpo":
+            fields = DPO_TRAIN_FIELDS
+        elif self.algorithm == "opd":
+            fields = OPD_TRAIN_FIELDS
+        elif self.algorithm == "agent-opd":
+            fields = AGENT_OPD_TRAIN_FIELDS
+        elif self.algorithm.startswith("agent-"):
+            fields = AGENT_PPO_TRAIN_FIELDS
+        else:
+            fields = PPO_TRAIN_FIELDS
+        selected = format_progress_metrics(metrics, fields)
+        logger = getattr(self.artifacts, "log_step", None)
+        if callable(logger):
+            try:
+                logger(step=step, total=total, metrics=selected)
+            except OSError:
+                return
+            else:
+                self._last_logged_step = step
 
     def _write(self, line: str = "") -> None:
         """Write around active tqdm bars without affecting trainer outcomes."""
@@ -223,7 +287,14 @@ class RunReporter:
         self._started = True
         self._write(f"***** TrioTune {self._display_name} run *****")
         self._info("command", launch_command())
-        for name in ("run_dir", "config", "run", "artifacts", "episodes"):
+        for name in (
+            "run_dir",
+            "config",
+            "run",
+            "artifacts",
+            "train_log",
+            "episodes",
+        ):
             value = (artifact_paths or {}).get(name)
             if value is not None:
                 self._info(name, value)
@@ -294,6 +365,7 @@ class RunReporter:
             and Path(self.agent_config.log_path).expanduser().exists()
         ):
             self._info("episodes", self.agent_config.log_path)
+        self._log("INFO", "run started", algorithm=self.algorithm)
 
     def _artifact_fields(
         self,
@@ -359,6 +431,7 @@ class RunReporter:
             value = (artifact_paths or {}).get(name)
             if value is not None:
                 self._info(name, value)
+        self._log("INFO", f"status={run_status}")
 
     def failed(
         self,
@@ -400,3 +473,4 @@ class RunReporter:
             value = (artifact_paths or {}).get(name)
             if value is not None:
                 self._info(name, value)
+        self._log("ERROR", "status=failed", error_type=type(error).__name__)

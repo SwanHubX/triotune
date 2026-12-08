@@ -182,6 +182,7 @@ class AgentOPDTrainingLoop:
             eval_dataset=trainer.eval_dataset,
             teacher_models=[spec.model for spec in trainer.teacher_specs],
             agent_config=reporting_agent,
+            artifacts=trainer._artifacts,
         )
         if self.config.async_rollouts:
             raise ValueError(
@@ -514,6 +515,7 @@ class AgentOPDTrainingLoop:
                         progress,
                         update.result.metrics,
                         AGENT_OPD_TRAIN_FIELDS,
+                        log_callback=self._run_reporter.log_step,
                     )
                     if (
                         trainer.eval_dataset is not None

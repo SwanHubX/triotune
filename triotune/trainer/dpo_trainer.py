@@ -157,6 +157,7 @@ class DPOTrainer:
             train_dataset=self.train_dataset,
             eval_dataset=self.eval_dataset,
             reference_model=self.ref_model,
+            artifacts=self._artifacts,
         )
 
         self._checkpoint.restore(self)
@@ -562,6 +563,11 @@ class DPOTrainer:
         self._artifacts.snapshot(
             self.state, metrics_path=self._metrics_api.history_path
         )
+        self._run_reporter.log_step(
+            step=self.state.global_step,
+            total=self.args.max_steps,
+            metrics=result.metrics,
+        )
         return result
 
     async def step_async(self, rows: Sequence[Mapping[str, Any]]) -> DPOResult:
@@ -624,6 +630,11 @@ class DPOTrainer:
             await self.save_sampler_checkpoint_async()
         self._artifacts.snapshot(
             self.state, metrics_path=self._metrics_api.history_path
+        )
+        self._run_reporter.log_step(
+            step=self.state.global_step,
+            total=self.args.max_steps,
+            metrics=result.metrics,
         )
         return result
 
@@ -801,7 +812,12 @@ class DPOTrainer:
                 result = self.step(rows)
                 last_rows = rows
                 progress.update(1)
-                write_step_progress(progress, result.metrics, DPO_TRAIN_FIELDS)
+                write_step_progress(
+                    progress,
+                    result.metrics,
+                    DPO_TRAIN_FIELDS,
+                    log_callback=self._run_reporter.log_step,
+                )
                 if (
                     self.eval_dataset is not None
                     and self.args.eval_steps > 0
@@ -897,7 +913,12 @@ class DPOTrainer:
                 result = await self.step_async(rows)
                 last_rows = rows
                 progress.update(1)
-                write_step_progress(progress, result.metrics, DPO_TRAIN_FIELDS)
+                write_step_progress(
+                    progress,
+                    result.metrics,
+                    DPO_TRAIN_FIELDS,
+                    log_callback=self._run_reporter.log_step,
+                )
                 if (
                     self.eval_dataset is not None
                     and self.args.eval_steps > 0

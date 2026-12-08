@@ -91,7 +91,7 @@ and inferred system prompts are deliberately excluded.
 
 ## Automatic run artifacts
 
-Training and the first direct `step`/`step_async` call create one directory:
+Training and the first direct step/step_async call create one directory.
 
 ```text
 <working directory>/output/<algorithm>/<timestamp>-<short-id>/
@@ -99,7 +99,9 @@ Training and the first direct `step`/`step_async` call create one directory:
 ├── run.json
 ├── result.json
 ├── artifacts.json
-└── logs/metrics-*.jsonl
+└── logs/
+    ├── train.log
+    └── metrics-*.jsonl
 ```
 
 Metrics are aggregated using their natural sample counts: language-model loss is weighted by valid tokens, DPO by pairs, PPO policy/critic

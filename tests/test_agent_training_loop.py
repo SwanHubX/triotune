@@ -69,6 +69,14 @@ class AgentTrainingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(paths.run_dir.parent.name, "agent-grpo")
         self.assertTrue(paths.episodes.is_file())
         self.assertEqual(json.loads(paths.result.read_text())["status"], "success")
+        train_log = paths.train_log.read_text(encoding="utf-8")
+        self.assertIn(" STEP ", train_log)
+        self.assertIn("INFO status=success", train_log)
+        artifact_names = {
+            item["name"]
+            for item in json.loads(paths.artifacts.read_text())["artifacts"]
+        }
+        self.assertIn("episodes", artifact_names)
         call = next(call for call in client.calls if call[0] == "custom")
         self.assertTrue(
             any(-100 in datum.loss_fn_inputs["target_tokens"].data for datum in call[1])

@@ -407,6 +407,15 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(paths.run_dir.parent.name, "agent-opd")
         self.assertTrue(paths.episodes.is_file())
         self.assertEqual(json.loads(paths.result.read_text())["status"], "success")
+        train_log = paths.train_log.read_text(encoding="utf-8")
+        self.assertIn(" STEP ", train_log)
+        self.assertIn("INFO status=success", train_log)
+        artifact_names = {
+            item["name"]
+            for item in json.loads(paths.artifacts.read_text())["artifacts"]
+        }
+        self.assertIn("episodes", artifact_names)
+        self.assertIn("evaluation_episodes", artifact_names)
         # Evaluation runs at step 0, 1, and 2; training snapshots use versions
         # 0 and 1.  No snapshot from one update is reused after optimization.
         self.assertEqual(snapshot_versions, [0, 0, 1, 1, 2])

@@ -82,8 +82,11 @@ class TrainerConfigTests(unittest.TestCase):
         for values in (
             {"enabled": "false"},
             {"root_dir": " "},
+            {"output_dir": " "},
+            {"output_dir": "run", "root_dir": "runs"},
             {"save_config": 1},
             {"save_result": None},
+            {"save_train_log": 1},
         ):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 SFTConfig(output=values)

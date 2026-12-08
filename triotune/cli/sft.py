@@ -74,7 +74,16 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
         type=Path,
         help="Write the final SFTState as JSON without redirecting stdout.",
     )
-    parser.add_argument("--output-dir", default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--output-dir",
+        default=argparse.SUPPRESS,
+        help="Use this exact directory for run artifacts.",
+    )
+    parser.add_argument(
+        "--output-root",
+        default=argparse.SUPPRESS,
+        help="Create a new <algorithm>/<run-id> directory under this root.",
+    )
     parser.add_argument(
         "--no-output",
         action="store_false",

@@ -132,10 +132,10 @@ bash examples/sft/run_cli.sh \
 ```
 
 The explicit result path replaces the run-local result destination and is
-recorded as an external artifact. Use `--output-dir /workspace/experiments` or
-`TRIOTUNE_OUTPUT_DIR=/workspace/experiments` to select another root. Pass
-`--no-output` to disable automatic run artifacts; an explicit `--result-path`
-continues to work in that mode.
+recorded as an external artifact. `--output-dir` selects one exact run
+directory, while `--output-root` or `TRIOTUNE_OUTPUT_DIR` selects a root below
+which a new SFT run is allocated. `--no-output` disables automatic run
+artifacts; an explicit `--result-path` continues to work in that mode.
 
 ## Python API Usage
 

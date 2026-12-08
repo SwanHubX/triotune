@@ -88,7 +88,7 @@ manifest、actor/critic checkpoint、sampler export 和 AgentRL episode 路径�
 
 ## 自动运行产物
 
-训练或首次直接调用 step/step_async 时创建：
+训练或首次直接调用 step/step_async 时创建运行目录。
 
 ```text
 <启动工作目录>/output/<algorithm>/<timestamp>-<short-id>/
@@ -96,7 +96,9 @@ manifest、actor/critic checkpoint、sampler export 和 AgentRL episode 路径�
 ├── run.json
 ├── result.json
 ├── artifacts.json
-└── logs/metrics-*.jsonl
+└── logs/
+    ├── train.log
+    └── metrics-*.jsonl
 ```
 
 指标按其自然样本数聚合：语言模型损失按有效 token、DPO 按 pair、PPO policy/critic

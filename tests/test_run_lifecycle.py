@@ -4,11 +4,12 @@ import io
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from triotune.agentrl import AgentConfig
 from triotune.api import ModelConfig, PPOConfig, SFTConfig
 from triotune.trainer.sft.state import SFTState
+from triotune.utils.artifacts import RunArtifacts
 from triotune.utils.lifecycle import RunReporter, launch_command
 
 
@@ -24,6 +25,48 @@ class _StreamingRows:
 
 
 class RunLifecycleTests(unittest.TestCase):
+    def test_reporter_writes_start_step_and_success_to_train_log(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = SFTConfig(
+                model=ModelConfig("example/model", 8),
+                training={"max_steps": 2},
+                output={"output_dir": str(Path(directory) / "run")},
+            )
+            artifacts = RunArtifacts(
+                "sft",
+                config,
+                model="example/model",
+                lora_rank=8,
+                train_dataset=[],
+                eval_dataset=None,
+            )
+            paths = artifacts.start()
+            reporter = RunReporter(
+                "sft",
+                config,
+                model="example/model",
+                lora_rank=8,
+                train_dataset=[],
+                eval_dataset=None,
+                stream=io.StringIO(),
+                artifacts=artifacts,
+            )
+
+            reporter.start()
+            reporter.log_step(
+                step=1,
+                total=2,
+                metrics={"train/loss": 0.5, "prompt": "private"},
+            )
+            artifacts.finish(SFTState(global_step=1, optimizer_steps=1))
+            reporter.complete(SFTState(global_step=1, optimizer_steps=1))
+
+            log = paths.train_log.read_text(encoding="utf-8")
+            self.assertIn("INFO run started algorithm=sft", log)
+            self.assertIn("STEP loss=0.5000 step=1 total=2", log)
+            self.assertIn("INFO status=success", log)
+            self.assertNotIn("private", log)
+
     def test_launch_command_redacts_split_and_joined_secrets(self) -> None:
         argv = [
             "examples/train.py",
@@ -126,6 +169,7 @@ class RunLifecycleTests(unittest.TestCase):
 
     def test_failure_reports_last_step_without_relabeling_checkpoint(self) -> None:
         stream = io.StringIO()
+        artifacts = Mock()
         config = SFTConfig(model=ModelConfig("example/model", 8))
         reporter = RunReporter(
             "sft",
@@ -135,6 +179,7 @@ class RunLifecycleTests(unittest.TestCase):
             train_dataset=[],
             eval_dataset=None,
             stream=stream,
+            artifacts=artifacts,
         )
         reporter.start()
         reporter.failed(
@@ -149,6 +194,11 @@ class RunLifecycleTests(unittest.TestCase):
         self.assertIn("last_actor_checkpoint: trio://previous", output)
         self.assertNotIn("[INFO:triotune] actor_checkpoint:", output)
         self.assertNotIn("final checkpoint", output)
+        artifacts.log.assert_any_call(
+            "ERROR",
+            "status=failed",
+            error_type="RuntimeError",
+        )
 
     def test_pause_labels_the_manifest_as_a_resume_point(self) -> None:
         stream = io.StringIO()

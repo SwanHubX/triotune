@@ -154,10 +154,14 @@ class TerminalProgressTests(unittest.TestCase):
 
     def test_step_output_persists_progress_before_the_metric_mapping(self):
         progress = Mock()
+        progress.n = 3
+        progress.total = 10
+        callback = Mock()
         formatted = write_step_progress(
             progress,
             {"train/loss": 0.5, "usage/train_tokens_total": 32},
             SFT_TRAIN_FIELDS,
+            log_callback=callback,
         )
 
         progress.refresh.assert_called_once_with()
@@ -168,6 +172,11 @@ class TerminalProgressTests(unittest.TestCase):
         self.assertEqual(
             formatted,
             {"loss": "0.5000", "train_tokens_total": "32"},
+        )
+        callback.assert_called_once_with(
+            step=3,
+            total=10,
+            metrics={"train/loss": 0.5, "usage/train_tokens_total": 32},
         )
 
 

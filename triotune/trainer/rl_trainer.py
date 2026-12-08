@@ -191,6 +191,7 @@ class PPOTrainer:
             eval_dataset=self.eval_dataset,
             reference_model=self.reference_model or self.model,
             critic_enabled=self.args.use_critic,
+            artifacts=self._artifacts,
         )
         if self._checkpoint.enabled and any(
             value is not None
@@ -666,6 +667,12 @@ class PPOTrainer:
         self._artifacts.snapshot(
             self.state, metrics_path=self._metrics.history_path
         )
+        if not str(self._artifacts.run_algorithm).startswith("agent-"):
+            self._run_reporter.log_step(
+                step=self.state.global_step,
+                total=self.args.max_steps,
+                metrics=self.state.metrics,
+            )
         return self.state.metrics
 
     # ------------------------------------------------------------------
@@ -1019,7 +1026,12 @@ class PPOTrainer:
                     )
                 )
                 progress.update(1)
-                write_step_progress(progress, self.state.metrics, PPO_TRAIN_FIELDS)
+                write_step_progress(
+                    progress,
+                    self.state.metrics,
+                    PPO_TRAIN_FIELDS,
+                    log_callback=self._run_reporter.log_step,
+                )
                 self.state.metrics.update(
                     self._metrics.publish(
                         {

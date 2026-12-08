@@ -521,6 +521,7 @@ class OPDTrainer:
             train_dataset=self.train_dataset,
             eval_dataset=self.eval_dataset,
             teacher_models=[spec.model for spec in self.teacher_specs],
+            artifacts=self._artifacts,
         )
 
         self._checkpoint.restore(self)
@@ -863,6 +864,12 @@ class OPDTrainer:
             self._artifacts.snapshot(
                 self.state, metrics_path=self._metrics_api.history_path
             )
+            if not str(self._artifacts.run_algorithm).startswith("agent-"):
+                self._run_reporter.log_step(
+                    step=self.state.global_step,
+                    total=self.args.max_steps,
+                    metrics=result.metrics,
+                )
             return result
         finally:
             self._busy = False
@@ -967,6 +974,12 @@ class OPDTrainer:
             self._artifacts.snapshot(
                 self.state, metrics_path=self._metrics_api.history_path
             )
+            if not str(self._artifacts.run_algorithm).startswith("agent-"):
+                self._run_reporter.log_step(
+                    step=self.state.global_step,
+                    total=self.args.max_steps,
+                    metrics=result.metrics,
+                )
             return result
         finally:
             self._busy = False
@@ -1146,7 +1159,12 @@ class OPDTrainer:
                     break
                 result = await self._step_async(rows)
                 progress.update(1)
-                write_step_progress(progress, result.metrics, OPD_TRAIN_FIELDS)
+                write_step_progress(
+                    progress,
+                    result.metrics,
+                    OPD_TRAIN_FIELDS,
+                    log_callback=self._run_reporter.log_step,
+                )
                 if (
                     self.eval_dataset is not None
                     and self.args.eval_steps > 0

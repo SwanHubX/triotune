@@ -116,6 +116,7 @@ class AgentTrainingLoop:
             reference_model=trainer.reference_model or trainer.model,
             critic_enabled=trainer.args.use_critic,
             agent_config=reporting_agent,
+            artifacts=trainer._artifacts,
         )
         self._custom_snapshot_factory = snapshot_factory is not None
         self.snapshot_factory = snapshot_factory or self._snapshot
@@ -448,6 +449,7 @@ class AgentTrainingLoop:
             progress,
             {**metrics, **batch_metrics},
             AGENT_PPO_TRAIN_FIELDS,
+            log_callback=self._run_reporter.log_step,
         )
         if (
             trainer.eval_dataset is not None

@@ -1,6 +1,7 @@
 """Filesystem and state-transition contracts for unified run artifacts."""
 
 import json
+import math
 import os
 import tempfile
 import unittest
@@ -107,7 +108,7 @@ class RunArtifactsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             artifacts = self.artifacts(Path(directory) / "runs")
             paths = artifacts.start()
-            paths.logs.mkdir(parents=True)
+            paths.logs.mkdir(parents=True, exist_ok=True)
             metrics = paths.logs / "metrics-test.jsonl"
             metrics.write_text("{}\n", encoding="utf-8")
             state = SFTState(
@@ -137,6 +138,111 @@ class RunArtifactsTests(unittest.TestCase):
             )
             self.assertEqual(items["metrics"]["path"], "logs/metrics-test.jsonl")
             self.assertTrue(items["result"]["path"].endswith("result.json"))
+
+    def test_explicit_output_directory_is_the_final_run_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "exact-run"
+            artifacts = self.artifacts(
+                Path(directory) / "unused",
+                output=OutputConfig(output_dir=str(run_dir)),
+            )
+
+            paths = artifacts.start()
+
+            self.assertEqual(paths.run_dir, run_dir)
+            self.assertEqual(paths.logs, run_dir / "logs")
+            self.assertTrue(paths.train_log.is_file())
+            self.assertTrue(paths.run.is_file())
+            self.assertNotEqual(paths.run_dir.parent.name, "sft")
+
+    def test_explicit_output_directory_refuses_an_existing_run_marker(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "claimed"
+            run_dir.mkdir()
+            marker = run_dir / "run.json"
+            marker.write_text('{"status": "previous"}\n', encoding="utf-8")
+            artifacts = self.artifacts(
+                Path(directory) / "unused",
+                output=OutputConfig(output_dir=str(run_dir)),
+            )
+
+            with self.assertRaisesRegex(FileExistsError, "already contains run.json"):
+                artifacts.start()
+
+            self.assertEqual(
+                marker.read_text(encoding="utf-8"),
+                '{"status": "previous"}\n',
+            )
+
+    def test_explicit_output_directory_refuses_other_existing_content(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            run_dir = Path(directory) / "nonempty"
+            run_dir.mkdir()
+            existing = run_dir / "notes.txt"
+            existing.write_text("keep\n", encoding="utf-8")
+            artifacts = self.artifacts(
+                Path(directory) / "unused",
+                output=OutputConfig(output_dir=str(run_dir)),
+            )
+
+            with self.assertRaisesRegex(FileExistsError, "must be empty"):
+                artifacts.start()
+
+            self.assertEqual(existing.read_text(encoding="utf-8"), "keep\n")
+
+    def test_train_log_is_stable_sanitized_and_indexed(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts = self.artifacts(Path(directory) / "runs")
+            paths = artifacts.start()
+
+            artifacts.log(
+                "info",
+                "message\r\nwith \x1b[31mcolor\x1b[0m",
+                zeta=2,
+                alpha=1,
+                api_key="private",
+                prompt="private prompt",
+                token_ids=[1, 2],
+                details={"prompt": "nested private", "count": 3},
+                invalid=math.inf,
+            )
+            artifacts.log_step(
+                step=1,
+                total=3,
+                metrics={"loss": 0.25, "sample": "private"},
+            )
+
+            lines = paths.train_log.read_text(encoding="utf-8").splitlines()
+            index = json.loads(paths.artifacts.read_text(encoding="utf-8"))
+            items = {item["name"]: item for item in index["artifacts"]}
+            self.assertEqual(len(lines), 2)
+            self.assertIn("INFO message with color alpha=1", lines[0])
+            self.assertIn("api_key=<redacted>", lines[0])
+            self.assertLess(lines[0].index("alpha=1"), lines[0].index("zeta=2"))
+            self.assertNotIn("\x1b", "\n".join(lines))
+            self.assertNotIn("\r", "\n".join(lines))
+            self.assertNotIn("private", "\n".join(lines))
+            self.assertNotIn("token_ids", "\n".join(lines))
+            self.assertNotIn("prompt", "\n".join(lines))
+            self.assertIn('details={"count":3}', lines[0])
+            self.assertNotIn("invalid", "\n".join(lines))
+            self.assertIn("STEP loss=0.25 step=1 total=3", lines[1])
+            self.assertEqual(items["train_log"]["path"], "logs/train.log")
+
+    def test_train_log_can_be_disabled_without_disabling_json_artifacts(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "runs"
+            artifacts = self.artifacts(
+                root,
+                output=OutputConfig(root_dir=str(root), save_train_log=False),
+            )
+
+            paths = artifacts.start()
+            artifacts.log("INFO", "ignored")
+
+            self.assertIsNone(paths.train_log)
+            self.assertFalse((paths.logs / "train.log").exists())
+            self.assertTrue(paths.run.exists())
 
     def test_success_omits_a_sampler_uri_from_an_older_step(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

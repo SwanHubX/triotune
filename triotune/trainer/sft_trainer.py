@@ -105,6 +105,7 @@ class SFTTrainer:
             lora_rank=lora_rank,
             train_dataset=self.train_dataset,
             eval_dataset=self.eval_dataset,
+            artifacts=self._artifacts,
         )
 
         self._checkpoint.restore(self)
@@ -268,6 +269,11 @@ class SFTTrainer:
         self._artifacts.snapshot(
             self.state,
             metrics_path=self._metrics_api.history_path,
+        )
+        self._run_reporter.log_step(
+            step=self.state.global_step,
+            total=self.args.max_steps,
+            metrics=metrics,
         )
         return metrics
 
@@ -467,7 +473,12 @@ class SFTTrainer:
             if not task.cancelled() and task.exception() is None:
                 metrics = task.result()
                 progress.update(1)
-                write_step_progress(progress, metrics, SFT_TRAIN_FIELDS)
+                write_step_progress(
+                    progress,
+                    metrics,
+                    SFT_TRAIN_FIELDS,
+                    log_callback=self._run_reporter.log_step,
+                )
 
         try:
             if (

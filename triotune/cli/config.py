@@ -43,7 +43,8 @@ SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "save_steps": ("checkpoint", "save_every"),
     "state_dir": ("checkpoint", "state_dir"),
     "resume_from": ("checkpoint", "resume_from"),
-    "output_dir": ("output", "root_dir"),
+    "output_dir": ("output", "output_dir"),
+    "output_root": ("output", "root_dir"),
     "output_enabled": ("output", "enabled"),
 }
 

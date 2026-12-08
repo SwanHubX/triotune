@@ -10,7 +10,7 @@ rounding rule from changing SwanLab, JSONL history, or checkpoint state.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from numbers import Real
 from typing import TypeAlias
 
@@ -169,6 +169,8 @@ def write_step_progress(
     progress: object,
     metrics: Mapping[str, object],
     fields: Sequence[ProgressField],
+    *,
+    log_callback: Callable[..., None] | None = None,
 ) -> dict[str, str]:
     """Persist one completed-step progress snapshot and its metric line.
 
@@ -180,6 +182,15 @@ def write_step_progress(
     """
 
     formatted = format_progress_metrics(metrics, fields)
+    if log_callback is not None:
+        # The reporter owns the log profile. Passing the original mapping lets
+        # the same callback serve direct ``step()`` calls and progress bars
+        # without algorithm loops formatting a second textual representation.
+        log_callback(
+            step=int(getattr(progress, "n", 0)),
+            total=getattr(progress, "total", None),
+            metrics=metrics,
+        )
     if not formatted:
         return formatted
     refresher = getattr(progress, "refresh", None)

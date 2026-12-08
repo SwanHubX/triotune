@@ -171,11 +171,16 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
             running = json.loads(paths.run.read_text())
             self.assertEqual(running["status"], "running")
             self.assertTrue(trainer._metrics_api.history_path)
+            self.assertIn(" STEP ", paths.train_log.read_text(encoding="utf-8"))
 
             await trainer.close()
             result = json.loads(paths.result.read_text())
             self.assertEqual(result["status"], "success")
             self.assertEqual(result["global_step"], 1)
+            self.assertIn(
+                "INFO status=success",
+                paths.train_log.read_text(encoding="utf-8"),
+            )
 
     async def test_disabled_output_preserves_no_default_history_behavior(self) -> None:
         trainer = self.trainer(output={"enabled": False})

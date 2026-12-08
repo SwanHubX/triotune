@@ -591,25 +591,34 @@ class ReportingConfig:
 
 @dataclass(slots=True)
 class OutputConfig:
-    """Control the automatic local artifact directory for one training run.
+    """Control the local artifact directory for one training run.
 
-    ``root_dir=None`` selects ``TRIOTUNE_OUTPUT_DIR`` when present and otherwise
-    resolves ``output`` from the working directory in which training starts.
-    Disabling output is intentionally represented only by ``enabled=False`` so
-    a null root never has two conflicting meanings.
+    ``output_dir`` names the final run directory exactly. ``root_dir`` instead
+    allocates a new ``<algorithm>/<run-id>`` child. When neither is supplied,
+    ``TRIOTUNE_OUTPUT_DIR`` and then ``<cwd>/output`` provide the automatic
+    root. Disabling output is intentionally represented only by
+    ``enabled=False`` so a null path never has two conflicting meanings.
     """
 
     enabled: bool = True
+    output_dir: str | None = None
     root_dir: str | None = None
     save_config: bool = True
     save_result: bool = True
+    save_train_log: bool = True
 
     def __post_init__(self) -> None:
-        for name in ("enabled", "save_config", "save_result"):
+        for name in ("enabled", "save_config", "save_result", "save_train_log"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"output.{name} must be boolean.")
-        if self.root_dir is not None:
-            _non_empty_string("output.root_dir", self.root_dir)
+        for name in ("output_dir", "root_dir"):
+            value = getattr(self, name)
+            if value is not None:
+                _non_empty_string(f"output.{name}", value)
+        if self.output_dir is not None and self.root_dir is not None:
+            raise ValueError(
+                "output.output_dir and output.root_dir cannot both be set."
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -678,7 +687,7 @@ class BaseTrainerConfig:
         checkpoint (`CheckpointConfig`): Periodic remote checkpoint cadence.
         evaluation (`EvaluationConfig`): Evaluation schedule and batch limits.
         reporting (`ReportingConfig`): Metric backend and experiment metadata.
-        output (`OutputConfig`): Automatic local run directory and JSON artifacts.
+        output (`OutputConfig`): Local run directory and lifecycle artifacts.
 
     Flat attribute routes are a migration aid and are not serialized by
     ``dataclasses.asdict``.
@@ -1327,7 +1336,7 @@ class PPOConfig(BaseTrainerConfig):
             does not change policy state; it samples the current actor on
             validation prompts and aggregates the configured task reward.
         reporting (`ReportingConfig`): Terminal/SwanLab metric configuration.
-        output (`OutputConfig`): Automatic local run directory and JSON artifacts.
+        output (`OutputConfig`): Local run directory and lifecycle artifacts.
         rollout (`PPORolloutConfig`): Prompt rendering and generation requests.
         actor (`PPOActorConfig`): Reward, GAE and clipped policy objective.
         critic (`PPOCriticConfig`): Independent value model and optimizer.
@@ -1687,7 +1696,7 @@ class DPOConfig(BaseTrainerConfig):
         checkpoint (`CheckpointConfig`): Periodic checkpoint cadence.
         evaluation (`EvaluationConfig`): Preference evaluation schedule.
         reporting (`ReportingConfig`): Metric backend and flush cadence.
-        output (`OutputConfig`): Automatic local run directory and JSON artifacts.
+        output (`OutputConfig`): Local run directory and lifecycle artifacts.
         data (`DPODataConfig`): Preference validation and prompt rendering.
         objective (`DPOObjectiveConfig`): Pairwise DPO loss coefficients.
     """
@@ -1847,7 +1856,7 @@ class SFTConfig(BaseTrainerConfig):
         checkpoint (`CheckpointConfig`): Periodic checkpoint cadence.
         evaluation (`EvaluationConfig`): Token-loss evaluation schedule.
         reporting (`ReportingConfig`): Metric backend and run metadata.
-        output (`OutputConfig`): Automatic local run directory and JSON artifacts.
+        output (`OutputConfig`): Local run directory and lifecycle artifacts.
         data (`SFTDataConfig`): Tokenization and supervision-mask policy.
         execution (`SFTExecutionConfig`): Asynchronous request backpressure.
     """
@@ -2021,7 +2030,7 @@ class OPDConfig(BaseTrainerConfig):
         checkpoint (`CheckpointConfig`): Periodic student checkpoint cadence.
         evaluation (`EvaluationConfig`): Distillation evaluation schedule.
         reporting (`ReportingConfig`): Metric backend and aggregation cadence.
-        output (`OutputConfig`): Automatic local run directory and JSON artifacts.
+        output (`OutputConfig`): Local run directory and lifecycle artifacts.
         rollout (`OPDRolloutConfig`): Student generation and token budgets.
         execution (`OPDExecutionConfig`): Sampling/scoring concurrency limits.
         objective (`OPDObjectiveConfig`): Reverse-KL and importance weighting.

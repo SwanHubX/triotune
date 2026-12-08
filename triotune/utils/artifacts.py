@@ -8,8 +8,10 @@ terminal presentation. A disabled instance performs no filesystem operation.
 from __future__ import annotations
 
 import json
+import math
 import os
 import platform
+import re
 import threading
 from collections.abc import Mapping, Sized
 from dataclasses import asdict, dataclass, is_dataclass
@@ -43,6 +45,19 @@ _STATE_ARTIFACT_NAMES = {
     "resume_manifest",
     "latest_state_manifest",
 }
+_ANSI_ESCAPE = re.compile(
+    r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07]*(?:\x07|\x1b\\))"
+)
+_PRIVATE_LOG_NAMES = {
+    "input_ids",
+    "output_ids",
+    "prompt",
+    "prompts",
+    "sample",
+    "samples",
+    "token_id",
+    "token_ids",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -60,6 +75,7 @@ class RunPaths:
     result: Path
     artifacts: Path
     logs: Path
+    train_log: Path | None = None
     episodes: Path | None = None
 
 
@@ -102,6 +118,69 @@ def _redact(value: Any) -> Any:
     if isinstance(value, list):
         return [_redact(item) for item in value]
     return value
+
+
+def _normalized_field_name(value: object) -> str:
+    """Normalize a field name for secret and training-data policy checks."""
+
+    return str(value).strip().lower().replace("-", "_").replace("/", "_")
+
+
+def _private_log_field(name: object) -> bool:
+    """Reject payload-shaped fields that could expose examples or token IDs.
+
+    The text log is intentionally a metrics and lifecycle view, not another
+    training-data audit stream. Exact names and namespaced suffixes are both
+    excluded so callers cannot accidentally add ``request/prompt`` or
+    ``batch_token_ids`` while still allowing aggregate fields such as
+    ``train_tokens_total``.
+    """
+
+    normalized = _normalized_field_name(name)
+    return normalized in _PRIVATE_LOG_NAMES or any(
+        normalized.endswith("_" + marker) for marker in _PRIVATE_LOG_NAMES
+    )
+
+
+def _without_private_log_fields(value: object) -> object:
+    """Recursively remove payload fields before rendering any log value."""
+
+    if isinstance(value, Mapping):
+        return {
+            str(name): _without_private_log_fields(item)
+            for name, item in value.items()
+            if not _private_log_field(name)
+        }
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_without_private_log_fields(item) for item in value]
+    return value
+
+
+def _single_line(value: object) -> str:
+    """Render one deterministic field value without terminal control data."""
+
+    if isinstance(value, str):
+        cleaned = _ANSI_ESCAPE.sub("", value).replace("\r", " ").replace("\n", " ")
+        cleaned = " ".join(cleaned.split())
+        if not cleaned:
+            return ""
+        if not any(character.isspace() for character in cleaned):
+            return cleaned
+        return json.dumps(cleaned, ensure_ascii=False)
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return str(value)
+    rendered = json.dumps(
+        _redact(_jsonable(value)),
+        ensure_ascii=False,
+        sort_keys=True,
+        allow_nan=False,
+        separators=(",", ":"),
+    )
+    return _ANSI_ESCAPE.sub("", rendered).replace("\r", " ").replace("\n", " ")
 
 
 def write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
@@ -222,6 +301,8 @@ class RunArtifacts:
             self._result_override = Path(path).expanduser()
 
     def _root(self, cwd: Path) -> Path:
+        """Resolve the root used only for automatically allocated runs."""
+
         configured = self.config.output.root_dir
         raw = configured if configured is not None else os.getenv(
             "TRIOTUNE_OUTPUT_DIR", "output"
@@ -230,6 +311,33 @@ class RunArtifacts:
             raise ValueError("The artifact output root must be a non-empty path.")
         root = Path(raw).expanduser()
         return (root if root.is_absolute() else cwd / root).resolve()
+
+    def _explicit_run_dir(self, cwd: Path) -> tuple[str, Path, datetime] | None:
+        """Create or claim the exact configured directory.
+
+        ``run.json`` is the durable ownership marker and receives the most
+        specific error. Any other content also makes the directory unsafe,
+        because no overwrite option exists in this lifecycle contract.
+        """
+
+        configured = self.config.output.output_dir
+        if configured is None:
+            return None
+        raw = Path(configured).expanduser()
+        directory = (raw if raw.is_absolute() else cwd / raw).resolve()
+        directory.mkdir(parents=True, exist_ok=True)
+        marker = directory / "run.json"
+        if marker.exists():
+            raise FileExistsError(
+                f"Run directory already contains run.json: {directory}"
+            )
+        if any(directory.iterdir()):
+            raise FileExistsError(
+                f"Explicit run directory must be empty: {directory}"
+            )
+        started = datetime.now().astimezone()
+        run_id = f"{started:%Y%m%d-%H%M%S}-{uuid4().hex[:8]}"
+        return run_id, directory, started
 
     def _new_run_dir(self, root: Path, algorithm: str) -> tuple[str, Path, datetime]:
         for _ in range(16):
@@ -263,8 +371,11 @@ class RunArtifacts:
 
             selected_algorithm = self._algorithm_name(algorithm or self.algorithm)
             cwd = Path.cwd().resolve()
-            run_id, run_dir, started = self._new_run_dir(
-                self._root(cwd), selected_algorithm
+            explicit = self._explicit_run_dir(cwd)
+            run_id, run_dir, started = (
+                explicit
+                if explicit is not None
+                else self._new_run_dir(self._root(cwd), selected_algorithm)
             )
             logs = run_dir / "logs"
             if self.config.reporting.log_dir is not None:
@@ -308,13 +419,21 @@ class RunArtifacts:
                 result=result,
                 artifacts=run_dir / "artifacts.json",
                 logs=logs,
+                train_log=(
+                    logs / "train.log"
+                    if self.config.output.save_train_log
+                    else None
+                ),
                 episodes=episodes,
             )
             self._paths = paths
             self._run_id = run_id
 
             config_payload = _redact(_jsonable(self.config))
-            config_payload["output"]["root_dir"] = str(self._root(cwd))
+            if explicit is not None:
+                config_payload["output"]["output_dir"] = str(run_dir)
+            else:
+                config_payload["output"]["root_dir"] = str(self._root(cwd))
             config_payload["reporting"]["log_dir"] = str(logs)
             if effective_agent is not None:
                 config_payload["agent"] = _redact(effective_agent)
@@ -360,11 +479,94 @@ class RunArtifacts:
             write_json_atomic(paths.run, self._run_record)
             self._register_local("run", paths.run, kind="run")
             self._register_local("artifacts", paths.artifacts, kind="artifact_index")
+            if paths.train_log is not None:
+                paths.train_log.parent.mkdir(parents=True, exist_ok=True)
+                paths.train_log.touch(exist_ok=True)
+                self._register_local("train_log", paths.train_log, kind="log")
             if episodes is not None and episodes.exists():
                 self._register_local("episodes", episodes, kind="episodes")
             self._write_index(status="running", global_step=0)
             self._started = True
             return paths
+
+    # ------------------------------------------------------------------
+    # Stable human-readable lifecycle log
+    # ------------------------------------------------------------------
+
+    def log(self, level: str, message: str, **fields: object) -> None:
+        """Append one sanitized lifecycle line to ``logs/train.log``.
+
+        Text logging deliberately accepts only metadata-like fields. Prompt,
+        sample and token-ID payloads are dropped, conventionally sensitive
+        names reuse the configuration redaction policy, non-finite numbers are
+        omitted, and terminal control sequences never reach the file.
+        """
+
+        if not self.enabled or self._paths is None or self._paths.train_log is None:
+            return
+        # Level and message form the human-readable prefix, so spaces in the
+        # message remain unquoted; field values still use stable JSON quoting.
+        clean_level = " ".join(
+            _ANSI_ESCAPE.sub("", str(level).upper())
+            .replace("\r", " ")
+            .replace("\n", " ")
+            .split()
+        )
+        clean_message = " ".join(
+            _ANSI_ESCAPE.sub("", str(message))
+            .replace("\r", " ")
+            .replace("\n", " ")
+            .split()
+        )
+        rendered: list[str] = []
+        for raw_name in sorted(fields, key=str):
+            if _private_log_field(raw_name):
+                continue
+            value = fields[raw_name]
+            if isinstance(value, float) and not math.isfinite(value):
+                continue
+            name = (
+                _ANSI_ESCAPE.sub("", str(raw_name))
+                .replace("\r", "")
+                .replace("\n", "")
+            )
+            if not name:
+                continue
+            try:
+                # Route every field through the same recursive redaction used
+                # by config.json so sensitive-name behavior cannot diverge.
+                safe_value = _without_private_log_fields({name: value})
+                rendered_value = _single_line(_redact(safe_value)[name])
+            except (TypeError, ValueError):
+                # Nested non-finite values and unsupported containers are not
+                # coerced to repr because repr may expose arbitrary payloads.
+                continue
+            rendered.append(f"{name}={rendered_value}")
+        timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
+        suffix = "" if not rendered else " " + " ".join(rendered)
+        prefix = f"{timestamp} {clean_level}"
+        if clean_message:
+            prefix += f" {clean_message}"
+        line = f"{prefix}{suffix}\n"
+        with self._lock:
+            with self._paths.train_log.open("a", encoding="utf-8") as stream:
+                stream.write(line)
+                stream.flush()
+
+    def log_step(
+        self,
+        *,
+        step: int,
+        total: int | None,
+        metrics: Mapping[str, object],
+    ) -> None:
+        """Append one completed optimizer step with stable metric ordering."""
+
+        fields: dict[str, object] = {"step": int(step)}
+        if total is not None:
+            fields["total"] = int(total)
+        fields.update({str(name): value for name, value in metrics.items()})
+        self.log("STEP", "", **fields)
 
     def _local_path(self, path: Path) -> tuple[str, bool]:
         assert self._paths is not None
@@ -676,6 +878,8 @@ class RunArtifacts:
             "run": self._paths.run,
             "artifacts": self._paths.artifacts,
         }
+        if self._paths.train_log is not None:
+            candidates["train_log"] = self._paths.train_log
         if self._paths.episodes is not None:
             candidates["episodes"] = self._paths.episodes
         if include_result:

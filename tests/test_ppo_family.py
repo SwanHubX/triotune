@@ -560,10 +560,15 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
             await trainer.step([trajectory()])
             paths = trainer._artifacts.paths
             self.assertEqual(json.loads(paths.run.read_text())["status"], "running")
+            self.assertIn(" STEP ", paths.train_log.read_text(encoding="utf-8"))
 
             await trainer.close()
             self.assertEqual(
                 json.loads(paths.result.read_text())["status"], "success"
+            )
+            self.assertIn(
+                "INFO status=success",
+                paths.train_log.read_text(encoding="utf-8"),
             )
 
     async def test_independent_reference_kl_triggers_fixed_reference_scoring(self):
