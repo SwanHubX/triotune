@@ -23,6 +23,7 @@ triotune/
 │   └── examples.py      # Standardized training examples shared across algorithms
 ├── utils/
 │   ├── checkpoint.py    # Checkpoint naming, saving, and response validation
+│   ├── lifecycle.py     # Truthful pre/post-training terminal summaries
 │   ├── dataloader.py    # Batch iteration over streaming datasets
 │   ├── datums.py        # Construction of generic PyTRIO Datum wrappers
 │   ├── reporting.py     # Process-isolated secondary-run reporter for legacy calls
@@ -61,6 +62,7 @@ triotune/
 | [Data preparation](../dataset/prepare.py) | Converts rows with fixed formats into prompts, supervised sequences, or preference pairs, and validates tokens, masks, EOS, and lengths. |
 | [Training examples](../dataset/examples.py) | Provides PromptExample, SupervisedExample, and PreferenceExample, separating data preparation from remote PyTRIO clients. |
 | [Shared metrics](../utils/metrics.py) | Accepts arbitrary numerical metrics from algorithms and handles validation, naming, log_dir JSONL history, window aggregation, SwanLab submission, checkpoint URI recording, and run finalization. |
+| [Run lifecycle summaries](../utils/lifecycle.py) | Reports the effective model and limits, non-consuming dataset metadata, and paths already returned by trainers. It redacts command-line secrets and never loads models, previews examples, tokenizes data, or predicts remote checkpoint URIs. |
 | [Shared saving](../utils/checkpoint.py) | Handles synchronous/asynchronous saving and path validation; each algorithm determines save cadence and state updates. |
 | [Shared batching](../utils/dataloader.py) | Lazily batches examples from datasets and limits validation batches; does not handle tokenization or Datum construction. |
 | [Shared Datum construction](../utils/datums.py) | Materializes tokens and loss inputs already aligned by an algorithm into PyTRIO Datum objects; does not determine GRPO/OPD training fields. |
@@ -75,6 +77,15 @@ triotune/
 
 The full SFT, DPO, OPD, and PPO-family training entry points display training-step progress; all evaluation
 entry points display separate batch progress. Data sources with a known length show the exact total number of batches; streaming iterables show completed batches and throughput.
+
+Training entry points also print one shared lifecycle summary before work and a
+success, pause, or failure summary afterward. The local metrics history,
+checkpoint manifest, actor/critic checkpoint, sampler export, and AgentRL
+episode path are shown only when the corresponding existing configuration or
+public state provides them. PPO-family presets are labeled ``PPO-family``
+because the selected preset name is not retained as a runtime configuration
+fact. Parameter counts, local accelerator memory, training examples, token IDs,
+and inferred system prompts are deliberately excluded.
 
 Metrics are aggregated using their natural sample counts: language-model loss is weighted by valid tokens, DPO by pairs, PPO policy/critic
 by valid actions, and OPD distillation metrics by completion tokens. Standard deviations are combined using first and second moments,

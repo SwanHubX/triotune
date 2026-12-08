@@ -1,4 +1,4 @@
-"""Preview compact TrioTune progress bars without contacting PyTRIO.
+"""Preview TrioTune lifecycle summaries and progress without contacting PyTRIO.
 
 Run from the repository root:
 
@@ -6,9 +6,12 @@ Run from the repository root:
 """
 
 import time
+from types import SimpleNamespace
 
 from tqdm import tqdm
 
+from triotune.api import DPOConfig, OPDConfig, PPOConfig, SFTConfig
+from triotune.utils.lifecycle import RunReporter
 from triotune.utils.terminal import (
     DPO_TRAIN_FIELDS,
     OPD_TRAIN_FIELDS,
@@ -18,6 +21,35 @@ from triotune.utils.terminal import (
     write_progress_metrics,
     write_step_progress,
 )
+
+
+def reporter(
+    algorithm,
+    config,
+    *,
+    reference_model=None,
+    teacher_models=(),
+    critic_enabled=None,
+):
+    """Build a truthful reporter around synthetic, explicitly in-memory data."""
+
+    return RunReporter(
+        algorithm,
+        config,
+        model="Qwen/Qwen3.5-4B",
+        lora_rank=32,
+        train_dataset=[{}] * 5,
+        eval_dataset=[{}],
+        reference_model=reference_model,
+        teacher_models=teacher_models,
+        critic_enabled=critic_enabled,
+    )
+
+
+def completed_state(steps=5):
+    """Return a path-free state so the preview never invents artifact URIs."""
+
+    return SimpleNamespace(global_step=steps, optimizer_steps=steps)
 
 
 def preview(description, unit, fields, rows, *, write_each_step=True):
@@ -46,7 +78,11 @@ def scaled_rows(base, *, steps=5):
 
     return [
         {
-            name: value * (1 + index / 20) if "total" not in name else value * (index + 1)
+            name: (
+                value * (1 + index / 20)
+                if "total" not in name
+                else value * (index + 1)
+            )
             for name, value in base.items()
         }
         for index in range(steps)
@@ -54,6 +90,14 @@ def scaled_rows(base, *, steps=5):
 
 
 if __name__ == "__main__":
+    sft_reporter = reporter(
+        "sft",
+        SFTConfig(
+            training={"batch_size": 4, "max_steps": 5, "seed": 42},
+            evaluation={"steps": 2},
+        ),
+    )
+    sft_reporter.start()
     preview(
         "SFT train",
         "step",
@@ -73,6 +117,16 @@ if __name__ == "__main__":
         scaled_rows({"eval/loss": 1.02, "eval/perplexity": 2.77}),
         write_each_step=False,
     )
+    sft_reporter.complete(completed_state())
+
+    dpo_reporter = reporter(
+        "dpo",
+        DPOConfig(
+            training={"batch_size": 4, "max_steps": 5, "seed": 42},
+        ),
+        reference_model="Qwen/Qwen3.5-4B",
+    )
+    dpo_reporter.start()
     preview(
         "DPO train",
         "step",
@@ -86,6 +140,18 @@ if __name__ == "__main__":
             "usage/train_tokens_total": 4096,
         }),
     )
+    dpo_reporter.complete(completed_state())
+
+    ppo_reporter = reporter(
+        "ppo-family",
+        PPOConfig.for_algorithm(
+            "grpo",
+            training={"batch_size": 4, "max_steps": 5, "seed": 42},
+        ),
+        reference_model="Qwen/Qwen3.5-4B",
+        critic_enabled=False,
+    )
+    ppo_reporter.start()
     preview(
         "PPO train",
         "step",
@@ -99,6 +165,16 @@ if __name__ == "__main__":
             "usage/train_tokens_total": 8192,
         }),
     )
+    ppo_reporter.complete(completed_state())
+
+    opd_reporter = reporter(
+        "opd",
+        OPDConfig(
+            training={"batch_size": 4, "max_steps": 5, "seed": 42},
+        ),
+        teacher_models=("Qwen/Qwen3.8-27B",),
+    )
+    opd_reporter.start()
     preview(
         "OPD train",
         "step",
@@ -111,3 +187,4 @@ if __name__ == "__main__":
             "usage/train_tokens_total": 6144,
         }),
     )
+    opd_reporter.complete(completed_state())

@@ -134,14 +134,6 @@ def run(namespace: argparse.Namespace) -> int:
         default_seed=config.training.seed,
     )
 
-    model_name = config.model.name if config.model is not None else None
-    print(
-        "[INFO] Starting SFT: "
-        f"model={model_name}, max_steps={config.max_steps}, "
-        f"batch_size={config.batch_size}",
-        file=sys.stderr,
-    )
-
     # Trainer construction intentionally remains synchronous: it owns PyTRIO
     # client and tokenizer initialization, while train() owns CLI asyncio tasks.
     trainer = SFTTrainer(
@@ -155,10 +147,9 @@ def run(namespace: argparse.Namespace) -> int:
     state = asyncio.run(
         trainer.train(stop_after_step=getattr(namespace, "stop_after_step", None))
     )
-    print(f"[INFO] checkpoint_path: {state.checkpoint_path}", file=sys.stderr)
     result_path = getattr(namespace, "result_path", None)
     if result_path is not None:
         saved_path = save_result(state, result_path)
-        print(f"[INFO] result_path: {saved_path}", file=sys.stderr)
+        print(f"[INFO:triotune] result: {saved_path}", file=sys.stderr)
     render_result(state, namespace.output_format)
     return 0

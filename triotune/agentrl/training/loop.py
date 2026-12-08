@@ -30,6 +30,7 @@ from ...utils.terminal import (
     write_step_progress,
 )
 from ...utils.exception_compat import add_exception_note
+from ...utils.lifecycle import RunReporter
 from ..config import AgentConfig
 from ..rollout.workflow import AgentRolloutBatch, AgentRolloutWorkflow
 from ..runtime.sampling import (
@@ -99,6 +100,21 @@ class AgentTrainingLoop:
         """
         self.trainer, self.workflow = trainer, workflow
         self.config = config or AgentConfig()
+        reporting_agent = replace(
+            self.config,
+            limits=self.workflow.runner.limits,
+        )
+        self._run_reporter = RunReporter(
+            "agent-ppo-family",
+            trainer.args,
+            model=trainer.model,
+            lora_rank=trainer.lora_rank,
+            train_dataset=trainer.train_dataset,
+            eval_dataset=trainer.eval_dataset,
+            reference_model=trainer.reference_model or trainer.model,
+            critic_enabled=trainer.args.use_critic,
+            agent_config=reporting_agent,
+        )
         self._custom_snapshot_factory = snapshot_factory is not None
         self.snapshot_factory = snapshot_factory or self._snapshot
         if batch_advantage_provider is not None and not callable(
@@ -583,6 +599,7 @@ class AgentTrainingLoop:
             if stop_after_step is not None and self.config.async_rollouts:
                 raise ValueError("Orderly pauses require synchronous agent rollouts.")
             await trainer.initialize()
+            self._run_reporter.start(metrics_path=trainer._metrics.history_path)
             initial_step = trainer.state.global_step
             limit, paused = training_limit(config, initial_step, stop_after_step)
             trainer._checkpoint.begin()
@@ -646,10 +663,26 @@ class AgentTrainingLoop:
                 add_exception_note(
                     exc, f"Agent resource cleanup also failed: {cleanup_error}"
                 )
+            self._run_reporter.failed(
+                exc,
+                trainer.state,
+                metrics_path=(
+                    trainer._metrics.history_path
+                    if trainer._metrics is not None
+                    else None
+                ),
+                episodes_path=self.config.log_path,
+            )
             raise
         else:
             await trainer.close(flush=not paused)
             await self.workflow.close()
+            self._run_reporter.complete(
+                trainer.state,
+                paused=paused,
+                metrics_path=trainer._metrics.history_path,
+                episodes_path=self.config.log_path,
+            )
         finally:
             trainer._checkpoint.end()
         return trainer.state

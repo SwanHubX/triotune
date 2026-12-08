@@ -60,8 +60,8 @@ class CLISFTTests(unittest.TestCase):
         self.assertEqual(load_source.call_count, 2)
         self.assertEqual(_FakeTrainer.instances[0].stop_after_step, 2)
         self.assertEqual(json.loads(output.getvalue())["global_step"], 2)
-        self.assertIn("[INFO] Starting SFT", errors.getvalue())
-        self.assertIn("[INFO] checkpoint_path: checkpoint://final", errors.getvalue())
+        self.assertNotIn("[INFO] Starting SFT", errors.getvalue())
+        self.assertNotIn("[INFO] checkpoint_path", errors.getvalue())
 
     @patch("triotune.cli.sft.load_dataset_source", side_effect=([{"text": "ab"}], None))
     @patch("triotune.cli.sft.SFTTrainer", _FakeTrainer)
@@ -81,7 +81,10 @@ class CLISFTTests(unittest.TestCase):
                 self.assertEqual(run(namespace), 0)
 
             self.assertEqual(json.loads(output.getvalue()), json.loads(result_path.read_text()))
-            self.assertIn(f"[INFO] result_path: {result_path.resolve()}", errors.getvalue())
+            self.assertIn(
+                f"[INFO:triotune] result: {result_path.resolve()}",
+                errors.getvalue(),
+            )
 
     @patch("triotune.cli.sft.SFTTrainer", side_effect=AssertionError("must not construct"))
     def test_print_config_stops_before_trainer_construction(self, trainer) -> None:

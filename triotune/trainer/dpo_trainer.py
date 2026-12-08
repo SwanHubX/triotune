@@ -32,6 +32,7 @@ from ..utils.checkpoint import (
     training_limit,
 )
 from ..utils.dataloader import iter_batches, num_batches
+from ..utils.lifecycle import RunReporter
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
 from ..utils.terminal import (
@@ -135,6 +136,15 @@ class DPOTrainer:
                 "lora_rank": lora_rank,
             },
             logging_step=self.args.logging_step,
+        )
+        self._run_reporter = RunReporter(
+            "dpo",
+            self.args,
+            model=self.model,
+            lora_rank=lora_rank,
+            train_dataset=self.train_dataset,
+            eval_dataset=self.eval_dataset,
+            reference_model=self.ref_model,
         )
 
         self._checkpoint.restore(self)
@@ -714,6 +724,7 @@ class DPOTrainer:
             raise ValueError("train_dataset is required for train().")
         started = time.perf_counter()
         limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
+        self._run_reporter.start(metrics_path=self._metrics_api.history_path)
         self._checkpoint.begin()
         batches = iter_batches(self._checkpoint.rows(self), self.args.batch_size)
         progress = tqdm(
@@ -769,12 +780,23 @@ class DPOTrainer:
                 self._checkpoint.publish(self)
         except BaseException as error:
             self._finish_run("crashed", str(error))
+            progress.close()
+            self._run_reporter.failed(
+                error,
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+            )
             raise
         else:
             self._finish_run("success", flush=not paused)
         finally:
             self._checkpoint.end()
             progress.close()
+        self._run_reporter.complete(
+            self.state,
+            paused=paused,
+            metrics_path=self._metrics_api.history_path,
+        )
         return self.state
 
     async def train_async(self, *, stop_after_step: int | None = None) -> DPOState:
@@ -784,6 +806,7 @@ class DPOTrainer:
             raise ValueError("train_dataset is required for train_async().")
         started = time.perf_counter()
         limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
+        self._run_reporter.start(metrics_path=self._metrics_api.history_path)
         self._checkpoint.begin()
         batches = iter_batches(self._checkpoint.rows(self), self.args.batch_size)
         progress = tqdm(
@@ -839,10 +862,21 @@ class DPOTrainer:
                 self._checkpoint.publish(self)
         except BaseException as error:
             self._finish_run("crashed", str(error))
+            progress.close()
+            self._run_reporter.failed(
+                error,
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+            )
             raise
         else:
             self._finish_run("success", flush=not paused)
         finally:
             self._checkpoint.end()
             progress.close()
+        self._run_reporter.complete(
+            self.state,
+            paused=paused,
+            metrics_path=self._metrics_api.history_path,
+        )
         return self.state

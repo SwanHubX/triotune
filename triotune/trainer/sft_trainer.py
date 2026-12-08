@@ -17,6 +17,7 @@ from ..api.loss_api import BuiltinPyTrioObjective, LossSpec, SupervisedLossInput
 from ..dataset import SupervisedExample, prepare_sft
 from ..utils.checkpoint import TrainingCheckpoint, checkpoint_path, training_limit
 from ..utils.dataloader import iter_batches, num_batches
+from ..utils.lifecycle import RunReporter
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
 from ..utils.terminal import (
@@ -85,6 +86,14 @@ class SFTTrainer:
             default_name=f"{self.model.rsplit('/', 1)[-1]}-sft",
             metadata={"model": self.model, "lora_rank": lora_rank},
             logging_step=self.args.logging_step,
+        )
+        self._run_reporter = RunReporter(
+            "sft",
+            self.args,
+            model=self.model,
+            lora_rank=lora_rank,
+            train_dataset=self.train_dataset,
+            eval_dataset=self.eval_dataset,
         )
 
         self._checkpoint.restore(self)
@@ -381,6 +390,7 @@ class SFTTrainer:
         if self.train_dataset is None:
             raise ValueError("train_dataset is required for train().")
         limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
+        self._run_reporter.start(metrics_path=self._metrics_api.history_path)
         self._checkpoint.begin()
         batches = iter_batches(self._checkpoint.rows(self), self.args.batch_size)
         progress = tqdm(
@@ -480,8 +490,19 @@ class SFTTrainer:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
             self._metrics_api.finish(state="crashed", error=str(error))
+            progress.close()
+            self._run_reporter.failed(
+                error,
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+            )
             raise
         finally:
             self._checkpoint.end()
             progress.close()
+        self._run_reporter.complete(
+            self.state,
+            paused=paused,
+            metrics_path=self._metrics_api.history_path,
+        )
         return self.state

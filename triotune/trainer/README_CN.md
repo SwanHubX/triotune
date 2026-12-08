@@ -23,6 +23,7 @@ triotune/
 │   └── examples.py      # 各算法共享的标准化训练样本
 ├── utils/
 │   ├── checkpoint.py    # checkpoint 命名、保存和响应校验
+│   ├── lifecycle.py     # 真实、可核验的训练前后终端摘要
 │   ├── dataloader.py    # 流式数据集的 batch 迭代
 │   ├── datums.py        # 通用 PyTRIO Datum 外壳构造
 │   ├── reporting.py     # 兼容旧调用的进程隔离 secondary-run reporter
@@ -61,6 +62,7 @@ triotune/
 | [数据处理](../dataset/prepare.py) | 将固定格式的数据行统一处理成 prompt、监督序列或偏好对，并完成 token、mask、EOS 与长度校验。 |
 | [训练样本](../dataset/examples.py) | 提供 PromptExample、SupervisedExample 和 PreferenceExample，隔离数据准备与 PyTRIO 远端客户端。 |
 | [指标公共实现](../utils/metrics.py) | 接收算法产生的任意数值指标，统一完成校验、命名、log_dir JSONL 历史、窗口聚合、SwanLab 提交、checkpoint URI 记录和 run 结束。 |
+| [运行生命周期摘要](../utils/lifecycle.py) | 打印最终生效的模型与限制、不消费数据流的数据集元信息，以及 trainer 已实际返回的路径；启动命令中的敏感值会被脱敏，且不会加载模型、预览样本、提前 tokenize 或预测远端 checkpoint URI。 |
 | [保存公共实现](../utils/checkpoint.py) | 同步／异步保存与路径校验；保存频率及状态更新由各算法决定。 |
 | [批处理公共实现](../utils/dataloader.py) | 对 dataset 输出的样本做惰性 batch 切分，并限制验证 batch 数；不负责分词或 Datum。 |
 | [Datum 公共实现](../utils/datums.py) | 将已完成算法对齐的 token 与 loss inputs 物化为 PyTRIO Datum；不决定 GRPO/OPD 的训练字段。 |
@@ -75,6 +77,12 @@ triotune/
 
 SFT、DPO、OPD 和 PPO-family 的完整训练入口均显示 train step 进度；所有 evaluation
 入口按 batch 显示独立进度。数据源可求长度时展示准确总 batch 数，流式 iterable 则展示已完成 batch 与速率。
+
+完整训练入口还会在开始前打印统一摘要，并在结束后打印 success、paused 或 failed
+摘要。仅当现有配置或公开 state 确实提供对应信息时，才打印本地 metrics 历史、checkpoint
+manifest、actor/critic checkpoint、sampler export 和 AgentRL episode 路径。PPO-family
+预设统一标记为 `PPO-family`，因为当前运行时配置并不保留所选预设名称，不能可靠反推。
+参数量、本地显存、训练样本、token ID 和推测的 system prompt 均明确排除。
 
 指标按其自然样本数聚合：语言模型损失按有效 token、DPO 按 pair、PPO policy/critic
 按有效 action、OPD 蒸馏指标按 completion token 加权；标准差通过一二阶矩合并，而不是

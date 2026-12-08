@@ -26,6 +26,7 @@ from ..api.client_api import call_async
 from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, training_limit
 from ..utils.dataloader import iter_batches, num_batches
 from ..utils.exception_compat import add_exception_note
+from ..utils.lifecycle import RunReporter
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
 from ..utils.terminal import (
@@ -170,6 +171,16 @@ class PPOTrainer:
                 "lora_rank": lora_rank,
                 "reference": self.reference_model,
             },
+        )
+        self._run_reporter = RunReporter(
+            "ppo-family",
+            self.args,
+            model=self.model,
+            lora_rank=self.lora_rank,
+            train_dataset=self.train_dataset,
+            eval_dataset=self.eval_dataset,
+            reference_model=self.reference_model or self.model,
+            critic_enabled=self.args.use_critic,
         )
         if self._checkpoint.enabled and any(
             value is not None
@@ -890,6 +901,7 @@ class PPOTrainer:
         progress = None
         try:
             await self.initialize()
+            self._run_reporter.start(metrics_path=self._metrics.history_path)
             limit, paused = training_limit(
                 self.args, self.state.global_step, stop_after_step
             )
@@ -999,11 +1011,25 @@ class PPOTrainer:
                 add_exception_note(
                     error, f"Reporter cleanup also failed: {cleanup_error}"
                 )
+            if progress is not None:
+                progress.close()
+            self._run_reporter.failed(
+                error,
+                self.state,
+                metrics_path=(
+                    self._metrics.history_path if self._metrics is not None else None
+                ),
+            )
             raise
         finally:
             self._checkpoint.end()
             if progress is not None:
                 progress.close()
+        self._run_reporter.complete(
+            self.state,
+            paused=paused,
+            metrics_path=self._metrics.history_path,
+        )
         return self.state
 
 

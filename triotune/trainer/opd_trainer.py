@@ -23,6 +23,7 @@ from ..api.client_api import call_async, optimizer_params
 from ..dataset import prepare_prompt
 from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, training_limit
 from ..utils.dataloader import iter_batches, num_batches
+from ..utils.lifecycle import RunReporter
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
 from ..utils.terminal import (
@@ -320,6 +321,7 @@ class OPDTrainer:
         ):
             raise ValueError("lora_rank must be a positive integer.")
         self.model = model.strip()
+        self.lora_rank = lora_rank
         if not isinstance(teacher_group_key, str) or not teacher_group_key.strip():
             raise ValueError("teacher_group_key must be a non-empty string.")
         self.teacher_group_key = teacher_group_key.strip()
@@ -497,6 +499,15 @@ class OPDTrainer:
                 "sampling_top_k": -1,
             },
             logging_step=self.args.logging_step,
+        )
+        self._run_reporter = RunReporter(
+            "opd",
+            self.args,
+            model=self.model,
+            lora_rank=lora_rank,
+            train_dataset=self.train_dataset,
+            eval_dataset=self.eval_dataset,
+            teacher_models=[spec.model for spec in self.teacher_specs],
         )
 
         self._checkpoint.restore(self)
@@ -1040,6 +1051,7 @@ class OPDTrainer:
         limit, paused = training_limit(
             self.args, self.state.global_step, stop_after_step
         )
+        self._run_reporter.start(metrics_path=self._metrics_api.history_path)
         self._checkpoint.begin()
         self._enter()
         started = time.perf_counter()
@@ -1121,6 +1133,12 @@ class OPDTrainer:
                 self._checkpoint.publish(self)
         except BaseException as error:
             self._finish_run("crashed", str(error))
+            progress.close()
+            self._run_reporter.failed(
+                error,
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+            )
             raise
         else:
             if not paused:
@@ -1130,6 +1148,11 @@ class OPDTrainer:
             self._busy = False
             self._checkpoint.end()
             progress.close()
+        self._run_reporter.complete(
+            self.state,
+            paused=paused,
+            metrics_path=self._metrics_api.history_path,
+        )
         return self.state
 
     def _run_sync(self, method: Any, *args: Any, **kwargs: Any) -> Any:

@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +35,7 @@ from ...utils.terminal import (
     write_step_progress,
 )
 from ...utils.exception_compat import add_exception_note
+from ...utils.lifecycle import RunReporter
 from ..config import AgentConfig
 from ..diagnostics.logging import JsonlEvaluationSummaryLogger
 from ..rollout.workflow import AgentRolloutBatch, AgentRolloutWorkflow
@@ -167,6 +168,20 @@ class AgentOPDTrainingLoop:
         self.trainer = trainer
         self.workflow = workflow
         self.config = config or AgentConfig()
+        reporting_agent = replace(
+            self.config,
+            limits=self.workflow.runner.limits,
+        )
+        self._run_reporter = RunReporter(
+            "agent-opd",
+            trainer.args,
+            model=trainer.model,
+            lora_rank=trainer.lora_rank,
+            train_dataset=trainer.train_dataset,
+            eval_dataset=trainer.eval_dataset,
+            teacher_models=[spec.model for spec in trainer.teacher_specs],
+            agent_config=reporting_agent,
+        )
         if self.config.async_rollouts:
             raise ValueError(
                 "Vanilla Agent OPD currently requires synchronous fresh rollouts."
@@ -427,6 +442,7 @@ class AgentOPDTrainingLoop:
             trainer.state.global_step,
             stop_after_step,
         )
+        self._run_reporter.start(metrics_path=trainer._metrics_api.history_path)
         trainer._checkpoint.begin()
         initial_step = trainer.state.global_step
         try:
@@ -505,9 +521,21 @@ class AgentOPDTrainingLoop:
                 add_exception_note(
                     error, f"Agent resource cleanup also failed: {cleanup_error}"
                 )
+            self._run_reporter.failed(
+                error,
+                trainer.state,
+                metrics_path=trainer._metrics_api.history_path,
+                episodes_path=self.config.log_path,
+            )
             raise
         else:
             await self.workflow.close()
+            self._run_reporter.complete(
+                trainer.state,
+                paused=paused,
+                metrics_path=trainer._metrics_api.history_path,
+                episodes_path=self.config.log_path,
+            )
         finally:
             trainer._checkpoint.end()
         return trainer.state
