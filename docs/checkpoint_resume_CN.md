@@ -28,9 +28,26 @@ checkpoint:
   save_every: 2
   state_dir: output/checkpoints/sft-demo
   resume_from: null
+  sampler:
+    enabled: true
+    save_every: 2
+    ttl_seconds: null
 ```
 
 路径默认相对运行命令时的工作目录。calculator 的实验 YAML 中，路径相对该 YAML 所在目录。
+
+`checkpoint.save_every` 保存用于续训的模型和优化器状态；嵌套的
+`checkpoint.sampler` 独立导出推理权重：
+
+- `enabled: true` 开启 sampler 导出。
+- `save_every` 为正数时，每完成 N 个 global step 导出一次；如果最终 step
+  尚未导出，成功训练结束时再导出一次。
+- `save_every: 0` 只在成功训练结束时导出。
+- 省略 `ttl_seconds` 或设为 `null` 都表示由 PyTRIO 决定保留期限；设置正整数可按秒指定期限。
+
+sampler checkpoint 只包含推理权重：PPO 系列导出 actor，OPD 导出 student，
+不包含 optimizer 或 critic 状态，也不能替代 `resume_from` 使用的 JSON 清单。
+接受 `--config` 的启动命令会从对应 YAML 读取这些字段，应编辑 YAML，而不是给命令追加单独的 sampler flag。
 
 ## 3. 运行一个完整的 SFT 示例
 
@@ -75,6 +92,11 @@ async def main():
             "save_every": 2,
             "state_dir": "output/checkpoints/sft-demo",
             "resume_from": args.resume_from,
+            "sampler": {
+                "enabled": True,
+                "save_every": 2,
+                "ttl_seconds": None,
+            },
         },
     )
     trainer = SFTTrainer(args=config, train_dataset=rows)

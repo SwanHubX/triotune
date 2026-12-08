@@ -89,6 +89,12 @@ arguments to the CLI:
 triotune sft --config examples/sft/gsm8k_sft_args.yaml
 ```
 
+The referenced YAML enables `checkpoint.sampler` so inference weights are
+exported every configured number of global steps and at successful completion.
+Set `sampler.save_every: 0` for final-only export. `sampler.ttl_seconds` may be
+omitted or set to `null` to use PyTRIO's retention policy. These are YAML fields,
+not additional flags appended to the launch command.
+
 ## CLI Smoke Test
 
 First, check the console script, configuration parsing, paths, and option

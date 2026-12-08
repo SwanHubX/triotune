@@ -31,6 +31,12 @@ evaluation:
   max_batches: 1
 checkpoint:
   save_every: 0
+  # Export only the final student inference weights in this minimal baseline.
+  sampler:
+    enabled: true
+    save_every: 0
+    # Null delegates the exported checkpoint lifetime to PyTRIO.
+    ttl_seconds: null
 reporting:
   report_to: null
   logging_step: 1

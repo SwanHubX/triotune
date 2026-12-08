@@ -298,9 +298,11 @@ token_rewards、turn_ids 与回答 token 对齐；values 的长度为回答长�
   分别统计每步各组件处理的输入 token，usage/train_tokens 为两者之和；
   _total 后缀表示跨 step 累计。统计包含重复 epoch 和准备 logprob/value 的前向计算。
   custom loss 的 forward 和 forward-backward 分别计数，native actor loss 计一次。
-- **保存：** checkpoint.save_every 按 rollout 更新计数，0 表示只在结束时保存。
-  URI 记录为 checkpoint/actor_path 和 checkpoint/critic_path。
-  trainer 当前没有内置的 resume/load 入口。
+- **保存：** checkpoint.save_every 按 rollout 更新计数，0 表示只在结束时保存训练状态。
+  案例中的 checkpoint.sampler 独立导出 actor 推理权重：enabled 开启导出，
+  sampler.save_every 设置 global step 周期，0 表示只导出最终权重；
+  sampler.ttl_seconds 省略或为 null 时使用 PyTRIO 的保留策略。sampler URI 返回在
+  sampler_checkpoint_path 中，不包含 critic 或优化器状态。
 - **边界：** 模型部署和分布式计算由 PyTRIO 管理；AReaL 的集群后端、workflow API、
   Hydra 配置不是 Triotune 的接口。
 

@@ -74,6 +74,8 @@ trainer:
       # Zero disables periodic exports; a successful completed run still
       # exports the final sampler weights at max_steps.
       save_every: 0
+      # Null uses PyTRIO's retention policy; positive values are seconds.
+      ttl_seconds: null
   reporting:
     report_to: swanlab
     workspace: pytrio

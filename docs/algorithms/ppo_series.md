@@ -536,7 +536,7 @@ metrics = await trainer.step([
 
 loss_mask, reference_logprobs, token_rewards, and turn_ids all align with completion tokens. Call initialize() once before step(); when managing the lifecycle manually, also call save_checkpoint() and close(). Do not run multiple step() calls concurrently on the same trainer.
 
-Evaluation is controlled by evaluation.steps, before_train, after_train, batch_size, and max_batches. checkpoint.save_every counts rollout steps; 0 means saving only the final checkpoint. Actor and critic URIs are recorded in checkpoint/actor_path and checkpoint/critic_path, respectively.
+Evaluation is controlled by evaluation.steps, before_train, after_train, batch_size, and max_batches. checkpoint.save_every counts rollout steps; 0 means saving only the final training checkpoint. The example's checkpoint.sampler block separately exports actor-only inference weights: enabled activates it, sampler.save_every sets the global-step interval, and 0 means final-only. Omitted or null sampler.ttl_seconds uses PyTRIO's retention policy. The sampler URI is returned as sampler_checkpoint_path; critic and optimizer state are never included.
 
 Metrics are grouped under reward/*, train/*, policy/*, critic/*, eval/*, time/*, and usage/*. usage/actor_train_tokens and usage/critic_train_tokens include repeated epochs and forward passes used to prepare logprobs/values; usage/train_tokens is their sum, and metrics with the _total suffix accumulate across rollout steps.
 

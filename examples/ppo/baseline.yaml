@@ -31,6 +31,12 @@ evaluation:
   max_batches: 1
 checkpoint:
   save_every: 0
+  # Export only the final actor weights; the critic is never sampler state.
+  sampler:
+    enabled: true
+    save_every: 0
+    # Null delegates the exported checkpoint lifetime to PyTRIO.
+    ttl_seconds: null
 reporting:
   report_to: null
   logging_step: 1

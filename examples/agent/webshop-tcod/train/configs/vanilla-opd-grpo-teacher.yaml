@@ -36,6 +36,13 @@ trainer:
   checkpoint:
     save_every: 20
     state_dir: $PROJECT_ROOT/output/webshop-opd/train/vanilla-opd-qwen3.5-4b-teacher-step400-s200-b16-t15-eval1-e20-lr1e-6-kl1-seed42/state
+    sampler:
+      enabled: true
+      # Export student inference weights every 20 completed optimizer updates
+      # and at successful completion if the final step is not already saved.
+      save_every: 20
+      # Null delegates checkpoint retention to PyTRIO.
+      ttl_seconds: null
   evaluation:
     steps: 20
     before_train: true

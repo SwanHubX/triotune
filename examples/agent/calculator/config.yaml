@@ -27,6 +27,13 @@ trainer:
     batch_size: 2
   checkpoint:
     save_every: 0
+    # This short recipe needs only the mandatory successful-completion export.
+    # Set save_every above zero to add periodic sampler checkpoints.
+    sampler:
+      enabled: true
+      save_every: 0
+      # Null uses PyTRIO's retention policy; positive values are seconds.
+      ttl_seconds: null
   reporting:
     log_dir: ../../../output/calculator-agent/metrics
     report_to: null

@@ -49,6 +49,13 @@ Run the original GiGPO launcher from any working directory:
 bash examples/gigpo/scripts/run-gigpo-webshop.sh
 ```
 
+The launcher reads `checkpoint.sampler` from
+`configs/gigpo-webshop-configs.yaml`. Its `enabled` switch activates actor-only
+inference exports, `save_every` sets an interval in completed global steps, and
+zero keeps only the successful-completion export. Omit `ttl_seconds` or set it
+to `null` to use the PyTRIO retention policy. Configure these values in YAML;
+there is no separate sampler flag for the launch command.
+
 Extra command line arguments are forwarded to the training entry point. For
 example, run a local dependency and environment check without starting remote
 training:

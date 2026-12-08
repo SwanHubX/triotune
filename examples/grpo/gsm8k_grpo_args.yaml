@@ -51,6 +51,14 @@ checkpoint:
   # Save the actor every N rollout updates. Zero would save only the final
   # checkpoint; 20 also provides intermediate recovery points.
   save_every: 20
+  # Sampler exports contain actor inference weights without optimizer state.
+  # Their interval is independent even when it matches save_every here.
+  sampler:
+    enabled: true
+    save_every: 20
+    # Null delegates retention to PyTRIO; use a positive number of seconds to
+    # request a specific lifetime for every exported sampler checkpoint.
+    ttl_seconds: null
 
 evaluation:
   # Evaluate before training, every 20 updates, and once at the final step.
