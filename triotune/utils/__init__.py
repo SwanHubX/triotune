@@ -13,6 +13,7 @@ from ..api.client_api import (
     wait,
     wait_async,
 )
+from .artifacts import RunArtifacts, RunPaths
 from .checkpoint import (
     checkpoint_path,
     load_training_checkpoint,
@@ -34,6 +35,8 @@ sys.modules[f"{__name__}.client"] = client
 
 __all__ = [
     "MetricsAPI",
+    "RunArtifacts",
+    "RunPaths",
     "RunReporter",
     "SampleTokens",
     "UpdateResult",

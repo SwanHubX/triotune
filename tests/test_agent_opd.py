@@ -349,6 +349,8 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
             await workflow.close()
 
     async def test_two_step_training_refreshes_policy_and_saves_final_state(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
         rows = calculator_rows()
         trainer = OPDTrainer(
             "student",
@@ -362,6 +364,7 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
                 eval_after_train=True,
                 eval_batch_size=1,
                 eval_max_batches=1,
+                output={"root_dir": str(Path(directory.name) / "runs")},
             ),
             train_dataset=rows[:2],
             eval_dataset=rows[2:3],
@@ -400,6 +403,19 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.training.events.count("forward"), 2)
         self.assertEqual(self.service.training.events.count("save"), 1)
         self.assertEqual(state.checkpoint_path, "checkpoint://opd-step-00000002")
+        paths = trainer._artifacts.paths
+        self.assertEqual(paths.run_dir.parent.name, "agent-opd")
+        self.assertTrue(paths.episodes.is_file())
+        self.assertEqual(json.loads(paths.result.read_text())["status"], "success")
+        train_log = paths.train_log.read_text(encoding="utf-8")
+        self.assertIn(" STEP ", train_log)
+        self.assertIn("INFO status=success", train_log)
+        artifact_names = {
+            item["name"]
+            for item in json.loads(paths.artifacts.read_text())["artifacts"]
+        }
+        self.assertIn("episodes", artifact_names)
+        self.assertIn("evaluation_episodes", artifact_names)
         # Evaluation runs at step 0, 1, and 2; training snapshots use versions
         # 0 and 1.  No snapshot from one update is reused after optimization.
         self.assertEqual(snapshot_versions, [0, 0, 1, 1, 2])

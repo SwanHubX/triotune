@@ -23,6 +23,7 @@ from uuid import uuid4
 import swanlab
 
 MetricFilter = Callable[[str], bool]
+_UNSET = object()
 
 
 _COMMON_NAMES = {
@@ -118,21 +119,32 @@ def _mean_for_std(name: str) -> str | None:
     return None
 
 
-def start_run(args: Any, *, default_name: str, metadata: Mapping[str, Any]) -> Any:
+def start_run(
+    args: Any,
+    *,
+    default_name: str,
+    metadata: Mapping[str, Any],
+    log_dir: str | None | object = _UNSET,
+) -> Any:
     """Initialize SwanLab when reporting is enabled by trainer configuration."""
 
     if args.report_to is None:
         return None
+    effective_config = asdict(args)
+    if log_dir is not _UNSET:
+        reporting = effective_config.get("reporting")
+        if isinstance(reporting, dict):
+            reporting["log_dir"] = log_dir
     return swanlab.init(
         project=args.project,
         workspace=args.workspace,
         tags=args.tags,
         name=args.run_name or default_name,
-        log_dir=args.log_dir,
+        log_dir=args.log_dir if log_dir is _UNSET else log_dir,
         # Runtime metadata describes the concrete client actually created by
         # the trainer and therefore overrides optional experiment fields that
         # may be omitted for legacy constructor-based configurations.
-        config={**asdict(args), **metadata},
+        config={**effective_config, **metadata},
     )
 
 
@@ -168,6 +180,7 @@ class MetricsAPI:
         self._last_step = 0
         self._history_path: Path | None = None
         self._history_closed = False
+        self._deferred_start: tuple[Any, str, dict[str, Any]] | None = None
         if log_dir is not None:
             root = Path(log_dir).expanduser().resolve()
             root.mkdir(parents=True, exist_ok=True)
@@ -182,8 +195,19 @@ class MetricsAPI:
         default_name: str,
         metadata: Mapping[str, Any],
         logging_step: int = 1,
+        defer_start: bool = False,
     ) -> MetricsAPI:
-        """Create an enabled or disabled reporter from a trainer config."""
+        """Create a reporter immediately or defer all output until training.
+
+        Deferred construction is used by trainers so inspecting a tokenizer or
+        validating configuration cannot create local directories or SwanLab
+        runs. Standalone MetricsAPI callers retain eager behavior by default.
+        """
+
+        if defer_start:
+            api = cls(logging_step=logging_step)
+            api._deferred_start = (args, default_name, dict(metadata))
+            return api
 
         api = cls(
             start_run(args, default_name=default_name, metadata=metadata),
@@ -200,6 +224,35 @@ class MetricsAPI:
             },
         )
         return api
+
+    def start(self, *, log_dir: str | None | object = _UNSET) -> None:
+        """Activate a deferred reporting backend and JSONL history once."""
+
+        if self._deferred_start is None:
+            return
+        args, default_name, metadata = self._deferred_start
+        self._deferred_start = None
+        self._run = start_run(
+            args,
+            default_name=default_name,
+            metadata=metadata,
+            log_dir=log_dir,
+        )
+        selected_log_dir = args.log_dir if log_dir is _UNSET else log_dir
+        if selected_log_dir is not None:
+            root = Path(selected_log_dir).expanduser().resolve()
+            root.mkdir(parents=True, exist_ok=True)
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            self._history_path = root / f"metrics-{stamp}-{uuid4().hex[:8]}.jsonl"
+        self._write_history(
+            "run",
+            step=0,
+            data={
+                "name": args.run_name or default_name,
+                "report_to": args.report_to,
+                **metadata,
+            },
+        )
 
     @property
     def enabled(self) -> bool:

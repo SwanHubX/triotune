@@ -80,7 +80,11 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
                 self.assertRaisesRegex(ConnectionError, "load failed"),
             ):
                 await trainer.train()
-            close.assert_awaited_once_with(state="crashed", error="load failed")
+            close.assert_awaited_once_with(
+                state="crashed",
+                error="load failed",
+                finalize_artifacts=False,
+            )
             self.assertFalse(trainer._checkpoint.in_train_loop)
 
     async def test_filtered_rows_resume_at_raw_cursor_not_step_times_batch_size(self):

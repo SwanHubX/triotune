@@ -7,12 +7,15 @@ import math
 import tempfile
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
 import torch
 from pytrio.types.forward.tensor_data import TensorData
+from triotune.trainer.ppo.normalization import normalize
+
 from triotune.trainer.ppo import (
     NormConfig,
     PPOActor,
@@ -29,7 +32,6 @@ from triotune.trainer.ppo import (
 from triotune.trainer.ppo.actor import minibatches
 from triotune.trainer.ppo.datum import batch_datums, build_datum
 from triotune.trainer.ppo.loss import make_loss_fn
-from triotune.trainer.ppo.normalization import normalize
 
 
 def trajectory(reward=1.0, group="g", n=2, **kwargs):
@@ -545,6 +547,30 @@ class TrainingClient:
 
 
 class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_step_starts_artifacts_and_close_finalizes_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "runs"
+            trainer = PPOTrainer(
+                "fake",
+                raw_config(output={"root_dir": str(root)}),
+                training_client=TrainingClient(),
+            )
+            self.assertFalse(root.exists())
+
+            await trainer.step([trajectory()])
+            paths = trainer._artifacts.paths
+            self.assertEqual(json.loads(paths.run.read_text())["status"], "running")
+            self.assertIn(" STEP ", paths.train_log.read_text(encoding="utf-8"))
+
+            await trainer.close()
+            self.assertEqual(
+                json.loads(paths.result.read_text())["status"], "success"
+            )
+            self.assertIn(
+                "INFO status=success",
+                paths.train_log.read_text(encoding="utf-8"),
+            )
+
     async def test_independent_reference_kl_triggers_fixed_reference_scoring(self):
         client = TrainingClient()
         trainer = PPOTrainer(
@@ -597,7 +623,7 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
                 training_client=client,
             )
 
-            state = await trainer.train()
+            await trainer.train()
             path = trainer._metrics.history_path
             with open(path, encoding="utf-8") as stream:
                 rows = [json.loads(line) for line in stream]

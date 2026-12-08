@@ -67,6 +67,43 @@ optimizer: {learning_rate: 0.0001}
         with self.assertRaisesRegex(ValueError, "either positionally"):
             resolve_sft_settings(namespace)
 
+    def test_output_options_override_automatic_defaults(self) -> None:
+        namespace = build_parser().parse_args(
+            [
+                "sft",
+                "--base-model",
+                "example/model",
+                "--dataset",
+                "data.jsonl",
+                "--output-dir",
+                "/workspace/run",
+                "--output-root",
+                "/workspace/runs",
+                "--no-output",
+            ]
+        )
+
+        with self.assertRaisesRegex(ValueError, "cannot both be set"):
+            build_sft_config(namespace)
+
+    def test_output_directory_and_root_have_distinct_routes(self) -> None:
+        exact = build_sft_config(
+            build_parser().parse_args(
+                ["sft", "--output-dir", "/workspace/run"]
+            )
+        )
+        automatic = build_sft_config(
+            build_parser().parse_args(
+                ["sft", "--output-root", "/workspace/runs", "--no-output"]
+            )
+        )
+
+        self.assertEqual(exact.output.output_dir, "/workspace/run")
+        self.assertIsNone(exact.output.root_dir)
+        self.assertEqual(automatic.output.root_dir, "/workspace/runs")
+        self.assertIsNone(automatic.output.output_dir)
+        self.assertFalse(automatic.output.enabled)
+
 
 if __name__ == "__main__":
     unittest.main()

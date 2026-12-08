@@ -117,7 +117,10 @@ bash examples/sft/run_cli.sh \
 ```
 
 On success, the process exits with status 0, reports `global_step` as 1, and
-returns a training checkpoint.
+returns a training checkpoint. The first training operation also creates
+`output/sft/<timestamp>-<short-id>/` with the effective configuration, run and
+result manifests, a local metric history, and an artifact index containing the
+exact PyTRIO checkpoint URI.
 
 To keep stdout available for scripts while also saving the complete final
 `SFTState`, provide an explicit result file. Training and evaluation progress
@@ -127,6 +130,12 @@ remain on stderr, and the parent directory is created when needed:
 bash examples/sft/run_cli.sh \
   --result-path output/gsm8k-sft/train_results.json
 ```
+
+The explicit result path replaces the run-local result destination and is
+recorded as an external artifact. `--output-dir` selects one exact run
+directory, while `--output-root` or `TRIOTUNE_OUTPUT_DIR` selects a root below
+which a new SFT run is allocated. `--no-output` disables automatic run
+artifacts; an explicit `--result-path` continues to work in that mode.
 
 ## Python API Usage
 

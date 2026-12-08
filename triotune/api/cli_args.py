@@ -589,6 +589,38 @@ class ReportingConfig:
         _integer("logging_step", self.logging_step, minimum=1)
 
 
+@dataclass(slots=True)
+class OutputConfig:
+    """Control the local artifact directory for one training run.
+
+    ``output_dir`` names the final run directory exactly. ``root_dir`` instead
+    allocates a new ``<algorithm>/<run-id>`` child. When neither is supplied,
+    ``TRIOTUNE_OUTPUT_DIR`` and then ``<cwd>/output`` provide the automatic
+    root. Disabling output is intentionally represented only by
+    ``enabled=False`` so a null path never has two conflicting meanings.
+    """
+
+    enabled: bool = True
+    output_dir: str | None = None
+    root_dir: str | None = None
+    save_config: bool = True
+    save_result: bool = True
+    save_train_log: bool = True
+
+    def __post_init__(self) -> None:
+        for name in ("enabled", "save_config", "save_result", "save_train_log"):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"output.{name} must be boolean.")
+        for name in ("output_dir", "root_dir"):
+            value = getattr(self, name)
+            if value is not None:
+                _non_empty_string(f"output.{name}", value)
+        if self.output_dir is not None and self.root_dir is not None:
+            raise ValueError(
+                "output.output_dir and output.root_dir cannot both be set."
+            )
+
+
 @dataclass(frozen=True, slots=True)
 class NormConfig:
     """Select the populations used to center and scale PPO values.
@@ -655,6 +687,7 @@ class BaseTrainerConfig:
         checkpoint (`CheckpointConfig`): Periodic remote checkpoint cadence.
         evaluation (`EvaluationConfig`): Evaluation schedule and batch limits.
         reporting (`ReportingConfig`): Metric backend and experiment metadata.
+        output (`OutputConfig`): Local run directory and lifecycle artifacts.
 
     Flat attribute routes are a migration aid and are not serialized by
     ``dataclasses.asdict``.
@@ -668,6 +701,7 @@ class BaseTrainerConfig:
     checkpoint: CheckpointConfig
     evaluation: EvaluationConfig
     reporting: ReportingConfig
+    output: OutputConfig
 
     _COMMON_ROUTES: ClassVar[dict[str, tuple[str, ...]]] = {
         "batch_size": ("training", "batch_size"),
@@ -705,6 +739,7 @@ class BaseTrainerConfig:
         checkpoint: CheckpointConfig | Mapping[str, Any] | None = None,
         evaluation: EvaluationConfig | Mapping[str, Any] | None = None,
         reporting: ReportingConfig | Mapping[str, Any] | None = None,
+        output: OutputConfig | Mapping[str, Any] | None = None,
         **legacy: Any,
     ) -> None:
         self._init_common(
@@ -713,6 +748,7 @@ class BaseTrainerConfig:
             checkpoint,
             evaluation,
             reporting,
+            output,
             model=model,
             train_dataset=train_dataset,
             valid_dataset=valid_dataset,
@@ -727,6 +763,7 @@ class BaseTrainerConfig:
         checkpoint: Any,
         evaluation: Any,
         reporting: Any,
+        output: Any,
         *,
         model: Any = None,
         train_dataset: Any = None,
@@ -782,6 +819,7 @@ class BaseTrainerConfig:
             "reporting",
             _coerce_module(reporting, ReportingConfig, defaults={"project": project}),
         )
+        object.__setattr__(self, "output", _coerce_module(output, OutputConfig))
 
     @classmethod
     def _flat_routes(cls) -> dict[str, tuple[str, ...]]:
@@ -831,6 +869,7 @@ class BaseTrainerConfig:
             "checkpoint": CheckpointConfig,
             "evaluation": EvaluationConfig,
             "reporting": ReportingConfig,
+            "output": OutputConfig,
         }
         for name, module_type in expected.items():
             module = getattr(self, name)
@@ -877,6 +916,7 @@ def _common_modules(settings: Mapping[str, Any]) -> dict[str, Any]:
     checkpoint = _module_values(CheckpointConfig, settings.get("checkpoint"))
     evaluation = _module_values(EvaluationConfig, settings.get("evaluation"))
     reporting = _module_values(ReportingConfig, settings.get("reporting"))
+    output = _module_values(OutputConfig, settings.get("output"))
 
     if isinstance(training_source, Mapping):
         checkpoint.update(_module_values(CheckpointConfig, training_source))
@@ -911,6 +951,7 @@ def _common_modules(settings: Mapping[str, Any]) -> dict[str, Any]:
         "checkpoint": checkpoint,
         "evaluation": evaluation,
         "reporting": reporting,
+        "output": output,
     }
 
 
@@ -1295,9 +1336,11 @@ class PPOConfig(BaseTrainerConfig):
             does not change policy state; it samples the current actor on
             validation prompts and aggregates the configured task reward.
         reporting (`ReportingConfig`): Terminal/SwanLab metric configuration.
+        output (`OutputConfig`): Local run directory and lifecycle artifacts.
         rollout (`PPORolloutConfig`): Prompt rendering and generation requests.
         actor (`PPOActorConfig`): Reward, GAE and clipped policy objective.
         critic (`PPOCriticConfig`): Independent value model and optimizer.
+        algorithm_name (`str`): Stable preset identity used by local run artifacts.
 
     ``for_algorithm`` applies GRPO-family presets without changing the trainer
     class. ``from_modules`` is the preferred YAML boundary; direct construction
@@ -1308,6 +1351,7 @@ class PPOConfig(BaseTrainerConfig):
     actor: PPOActorConfig
     critic: PPOCriticConfig
     reference: ReferenceConfig | None
+    algorithm_name: str
 
     _PPO_ROUTES: ClassVar[dict[str, tuple[str, ...]]] = {
         "num_generations": ("rollout", "num_generations"),
@@ -1340,10 +1384,12 @@ class PPOConfig(BaseTrainerConfig):
         checkpoint=None,
         evaluation=None,
         reporting=None,
+        output=None,
         rollout=None,
         actor=None,
         critic=None,
         algorithm_plan=None,
+        algorithm_name="ppo-family",
         **legacy: Any,
     ) -> None:
         self._init_common(
@@ -1352,6 +1398,7 @@ class PPOConfig(BaseTrainerConfig):
             checkpoint,
             evaluation,
             reporting,
+            output,
             model=model,
             train_dataset=train_dataset,
             valid_dataset=valid_dataset,
@@ -1385,6 +1432,16 @@ class PPOConfig(BaseTrainerConfig):
         # Runtime plugins are Python objects and intentionally stay outside
         # YAML serialization; the trainer consumes this optional plan directly.
         self.algorithm_plan = algorithm_plan
+        _non_empty_string("algorithm_name", algorithm_name)
+        normalized_algorithm = algorithm_name.strip().lower().replace("_", "-")
+        if any(
+            character not in "abcdefghijklmnopqrstuvwxyz0123456789-"
+            for character in normalized_algorithm
+        ):
+            raise ValueError(
+                "algorithm_name must contain lowercase letters, digits or hyphens."
+            )
+        self.algorithm_name = normalized_algorithm
         self._apply_legacy(legacy)
         self.__post_init__()
 
@@ -1472,7 +1529,13 @@ class PPOConfig(BaseTrainerConfig):
             critic = {**critic_defaults, **dict(critic)}
         elif critic is None:
             critic = critic_defaults
-        return cls(actor=actor, critic=critic, **overrides)
+        algorithm_name = overrides.pop("algorithm_name", name)
+        return cls(
+            actor=actor,
+            critic=critic,
+            algorithm_name=algorithm_name,
+            **overrides,
+        )
 
     @classmethod
     def from_modules(
@@ -1633,6 +1696,7 @@ class DPOConfig(BaseTrainerConfig):
         checkpoint (`CheckpointConfig`): Periodic checkpoint cadence.
         evaluation (`EvaluationConfig`): Preference evaluation schedule.
         reporting (`ReportingConfig`): Metric backend and flush cadence.
+        output (`OutputConfig`): Local run directory and lifecycle artifacts.
         data (`DPODataConfig`): Preference validation and prompt rendering.
         objective (`DPOObjectiveConfig`): Pairwise DPO loss coefficients.
     """
@@ -1649,10 +1713,10 @@ class DPOConfig(BaseTrainerConfig):
     def __init__(
         self, *, model=None, train_dataset=None, valid_dataset=None, reference=None,
         data=None, objective=None, training=None, optimizer=None, checkpoint=None,
-        evaluation=None, reporting=None, **legacy
+        evaluation=None, reporting=None, output=None, **legacy
     ):
         self._init_common(
-            training, optimizer, checkpoint, evaluation, reporting,
+            training, optimizer, checkpoint, evaluation, reporting, output,
             model=model, train_dataset=train_dataset, valid_dataset=valid_dataset,
             learning_rate=5e-6, project="trio-cookbook-dpo",
         )
@@ -1792,6 +1856,7 @@ class SFTConfig(BaseTrainerConfig):
         checkpoint (`CheckpointConfig`): Periodic checkpoint cadence.
         evaluation (`EvaluationConfig`): Token-loss evaluation schedule.
         reporting (`ReportingConfig`): Metric backend and run metadata.
+        output (`OutputConfig`): Local run directory and lifecycle artifacts.
         data (`SFTDataConfig`): Tokenization and supervision-mask policy.
         execution (`SFTExecutionConfig`): Asynchronous request backpressure.
     """
@@ -1807,10 +1872,10 @@ class SFTConfig(BaseTrainerConfig):
     def __init__(
         self, *, model=None, train_dataset=None, valid_dataset=None, data=None,
         execution=None, training=None, optimizer=None, checkpoint=None,
-        evaluation=None, reporting=None, **legacy
+        evaluation=None, reporting=None, output=None, **legacy
     ):
         self._init_common(
-            training, optimizer, checkpoint, evaluation, reporting,
+            training, optimizer, checkpoint, evaluation, reporting, output,
             model=model, train_dataset=train_dataset, valid_dataset=valid_dataset,
             learning_rate=2e-5, project="trio-cookbook-sft",
         )
@@ -1965,6 +2030,7 @@ class OPDConfig(BaseTrainerConfig):
         checkpoint (`CheckpointConfig`): Periodic student checkpoint cadence.
         evaluation (`EvaluationConfig`): Distillation evaluation schedule.
         reporting (`ReportingConfig`): Metric backend and aggregation cadence.
+        output (`OutputConfig`): Local run directory and lifecycle artifacts.
         rollout (`OPDRolloutConfig`): Student generation and token budgets.
         execution (`OPDExecutionConfig`): Sampling/scoring concurrency limits.
         objective (`OPDObjectiveConfig`): Reverse-KL and importance weighting.
@@ -1988,10 +2054,10 @@ class OPDConfig(BaseTrainerConfig):
     def __init__(
         self, *, model=None, train_dataset=None, valid_dataset=None, teacher=None,
         rollout=None, execution=None, objective=None, training=None, optimizer=None,
-        checkpoint=None, evaluation=None, reporting=None, **legacy
+        checkpoint=None, evaluation=None, reporting=None, output=None, **legacy
     ):
         self._init_common(
-            training, optimizer, checkpoint, evaluation, reporting,
+            training, optimizer, checkpoint, evaluation, reporting, output,
             model=model, train_dataset=train_dataset, valid_dataset=valid_dataset,
             batch_size=4, project="trio-cookbook-opd",
         )
@@ -2061,6 +2127,7 @@ __all__ = [
     "OPDObjectiveConfig",
     "OPDRolloutConfig",
     "OptimizerConfig",
+    "OutputConfig",
     "PPOActorConfig",
     "PPOConfig",
     "PPOCriticConfig",

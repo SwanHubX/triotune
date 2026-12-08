@@ -23,6 +23,7 @@ from tqdm import tqdm
 
 from ..api.cli_args import PPOConfig
 from ..api.client_api import call_async
+from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, training_limit
 from ..utils.dataloader import iter_batches, num_batches
 from ..utils.exception_compat import add_exception_note
@@ -172,8 +173,17 @@ class PPOTrainer:
                 "reference": self.reference_model,
             },
         )
+        self._artifacts = RunArtifacts(
+            self.args.algorithm_name,
+            self.args,
+            model=self.model,
+            lora_rank=self.lora_rank,
+            train_dataset=self.train_dataset,
+            eval_dataset=self.eval_dataset,
+            metadata={"reference_model": self.reference_model or self.model},
+        )
         self._run_reporter = RunReporter(
-            "ppo-family",
+            self.args.algorithm_name,
             self.args,
             model=self.model,
             lora_rank=self.lora_rank,
@@ -181,6 +191,7 @@ class PPOTrainer:
             eval_dataset=self.eval_dataset,
             reference_model=self.reference_model or self.model,
             critic_enabled=self.args.use_critic,
+            artifacts=self._artifacts,
         )
         if self._checkpoint.enabled and any(
             value is not None
@@ -280,6 +291,7 @@ class PPOTrainer:
                 "components": ["actor", "critic"] if self._owns_critic else ["actor"],
             },
             logging_step=self.args.logging_step,
+            defer_start=True,
         )
         self._actor = PPOActor(
             self._client,
@@ -288,6 +300,31 @@ class PPOTrainer:
             total_steps=self._checkpoint.optimizer_horizons["actor"],
         )
         self._checkpoint.restore(self)
+
+    async def _ensure_run_started(
+        self,
+        *,
+        algorithm: str | None = None,
+        agent_config: Any | None = None,
+        episode_path: str | None = None,
+        create_episodes: bool = True,
+    ) -> None:
+        """Start artifacts and reporting before the first optimizer update."""
+
+        paths = self._artifacts.start(
+            algorithm=algorithm or self.args.algorithm_name,
+            agent_config=agent_config,
+            episode_path=episode_path,
+            create_episodes=create_episodes,
+        )
+        await self.initialize()
+        if paths is None:
+            self._metrics.start()
+        else:
+            self._metrics.start(log_dir=str(paths.logs))
+        self._artifacts.register_local(
+            "metrics", self._metrics.history_path, kind="metrics"
+        )
 
     async def _references(self, trajectories):
         """Populate fixed-reference scores for reward or actor-loss KL."""
@@ -344,7 +381,7 @@ class PPOTrainer:
 
     async def publish_metrics(self, metrics: Mapping[str, float]) -> dict[str, float]:
         """Publish custom workflow metrics through the trainer-owned reporter."""
-        await self.initialize()
+        await self._ensure_run_started()
         payload = self._metrics.publish(metrics, step=self.state.global_step)
         self.state.metrics.update(payload)
         return payload
@@ -363,6 +400,12 @@ class PPOTrainer:
         parallel.  A trainer instance must not receive concurrent ``step``
         calls.
         """
+        await self._ensure_run_started()
+        if not str(self._artifacts.run_algorithm).startswith("agent-"):
+            self._run_reporter.start(
+                metrics_path=self._metrics.history_path,
+                artifact_paths=self._artifacts.display_paths(include_result=False),
+            )
         self._checkpoint.require_training_loop()
         if not trajectories:
             raise ValueError("An update requires nonempty trajectories.")
@@ -621,6 +664,15 @@ class PPOTrainer:
             self.state.global_step
         ):
             await self.save_sampler_checkpoint_async()
+        self._artifacts.snapshot(
+            self.state, metrics_path=self._metrics.history_path
+        )
+        if not str(self._artifacts.run_algorithm).startswith("agent-"):
+            self._run_reporter.log_step(
+                step=self.state.global_step,
+                total=self.args.max_steps,
+                metrics=self.state.metrics,
+            )
         return self.state.metrics
 
     # ------------------------------------------------------------------
@@ -670,13 +722,38 @@ class PPOTrainer:
         self._checkpoint.remote_saved(self)
         return self.state.checkpoint_path
 
-    async def close(self, *, state="success", error=None, flush=True) -> None:
+    async def close(
+        self,
+        *,
+        state="success",
+        error=None,
+        flush=True,
+        finalize_artifacts=True,
+    ) -> None:
         """Finish the experiment reporter; injected critics retain ownership."""
 
         if self._metrics is not None:
             # SwanLab restores signal handlers on finish and therefore remains
             # on the main thread even though actor/critic updates are concurrent.
             self._metrics.finish(state=state, error=error, flush=flush)
+        if not finalize_artifacts:
+            return
+        if state == "success":
+            self._artifacts.finish(
+                self.state,
+                metrics_path=(
+                    self._metrics.history_path if self._metrics is not None else None
+                ),
+                sampler_step=self._sampler_checkpoint.saved_step,
+            )
+            self._run_reporter.complete(
+                self.state,
+                metrics_path=(
+                    self._metrics.history_path if self._metrics is not None else None
+                ),
+                artifact_paths=self._artifacts.display_paths(include_result=True),
+                sampler_step=self._sampler_checkpoint.saved_step,
+            )
 
     # ------------------------------------------------------------------
     # Dataset-driven rollout collection and training entry point
@@ -900,8 +977,11 @@ class PPOTrainer:
         started = time.perf_counter()
         progress = None
         try:
-            await self.initialize()
-            self._run_reporter.start(metrics_path=self._metrics.history_path)
+            await self._ensure_run_started()
+            self._run_reporter.start(
+                metrics_path=self._metrics.history_path,
+                artifact_paths=self._artifacts.display_paths(include_result=False),
+            )
             limit, paused = training_limit(
                 self.args, self.state.global_step, stop_after_step
             )
@@ -946,7 +1026,12 @@ class PPOTrainer:
                     )
                 )
                 progress.update(1)
-                write_step_progress(progress, self.state.metrics, PPO_TRAIN_FIELDS)
+                write_step_progress(
+                    progress,
+                    self.state.metrics,
+                    PPO_TRAIN_FIELDS,
+                    log_callback=self._run_reporter.log_step,
+                )
                 self.state.metrics.update(
                     self._metrics.publish(
                         {
@@ -1003,32 +1088,52 @@ class PPOTrainer:
             if not paused and self._sampler_checkpoint.due(self.state.global_step, final=True):
                 await self.save_sampler_checkpoint_async()
             self._checkpoint.publish(self)
-            await self.close(flush=not paused)
+            await self.close(flush=not paused, finalize_artifacts=False)
         except BaseException as error:
             try:
-                await self.close(state="crashed", error=str(error))
+                await self.close(
+                    state="crashed",
+                    error=str(error),
+                    finalize_artifacts=False,
+                )
             except Exception as cleanup_error:
                 add_exception_note(
                     error, f"Reporter cleanup also failed: {cleanup_error}"
                 )
             if progress is not None:
                 progress.close()
-            self._run_reporter.failed(
+            self._artifacts.fail_safely(
                 error,
                 self.state,
                 metrics_path=(
                     self._metrics.history_path if self._metrics is not None else None
                 ),
             )
+            self._run_reporter.failed(
+                error,
+                self.state,
+                metrics_path=(
+                    self._metrics.history_path if self._metrics is not None else None
+                ),
+                artifact_paths=self._artifacts.display_paths(include_result=True),
+            )
             raise
         finally:
             self._checkpoint.end()
             if progress is not None:
                 progress.close()
+        self._artifacts.finish(
+            self.state,
+            status="paused" if paused else "success",
+            metrics_path=self._metrics.history_path,
+            sampler_step=self._sampler_checkpoint.saved_step,
+        )
         self._run_reporter.complete(
             self.state,
             paused=paused,
             metrics_path=self._metrics.history_path,
+            artifact_paths=self._artifacts.display_paths(include_result=True),
+            sampler_step=self._sampler_checkpoint.saved_step,
         )
         return self.state
 

@@ -15,6 +15,7 @@ from ..api.cli_args import SFTConfig
 from ..api.client_api import call_async, optimizer_params, submit_async, wait_async
 from ..api.loss_api import BuiltinPyTrioObjective, LossSpec, SupervisedLossInput
 from ..dataset import SupervisedExample, prepare_sft
+from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import TrainingCheckpoint, checkpoint_path, training_limit
 from ..utils.dataloader import iter_batches, num_batches
 from ..utils.lifecycle import RunReporter
@@ -65,6 +66,7 @@ class SFTTrainer:
         if not isinstance(model, str) or not model.strip():
             raise ValueError("model must be a PyTRIO base-model ID.")
         self.model = model.strip()
+        self.lora_rank = lora_rank
         self.train_dataset = train_dataset
         self.eval_dataset = eval_dataset
         self._checkpoint = TrainingCheckpoint(
@@ -86,6 +88,15 @@ class SFTTrainer:
             default_name=f"{self.model.rsplit('/', 1)[-1]}-sft",
             metadata={"model": self.model, "lora_rank": lora_rank},
             logging_step=self.args.logging_step,
+            defer_start=True,
+        )
+        self._artifacts = RunArtifacts(
+            "sft",
+            self.args,
+            model=self.model,
+            lora_rank=lora_rank,
+            train_dataset=self.train_dataset,
+            eval_dataset=self.eval_dataset,
         )
         self._run_reporter = RunReporter(
             "sft",
@@ -94,12 +105,34 @@ class SFTTrainer:
             lora_rank=lora_rank,
             train_dataset=self.train_dataset,
             eval_dataset=self.eval_dataset,
+            artifacts=self._artifacts,
         )
 
         self._checkpoint.restore(self)
         # Reserve submission indices independently of asynchronously collected
         # results. Restarts begin at the last acknowledged optimizer count.
         self._submitted_optimizer_steps = self.state.optimizer_steps
+
+    def set_result_path(self, path: str) -> None:
+        """Select an explicit result JSON destination before training starts."""
+
+        self._artifacts.set_result_path(path)
+
+    def _ensure_run_started(self) -> None:
+        """Start local artifacts, metrics, and terminal reporting idempotently."""
+
+        paths = self._artifacts.start()
+        if paths is None:
+            self._metrics_api.start()
+        else:
+            self._metrics_api.start(log_dir=str(paths.logs))
+        self._artifacts.register_local(
+            "metrics", self._metrics_api.history_path, kind="metrics"
+        )
+        self._run_reporter.start(
+            metrics_path=self._metrics_api.history_path,
+            artifact_paths=self._artifacts.display_paths(include_result=False),
+        )
 
     # ------------------------------------------------------------------
     # Dataset conversion
@@ -231,7 +264,18 @@ class SFTTrainer:
 
     async def step(self, rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:
         """Submit one batch and wait for it; train() pipelines multiple batches."""
-        return await (await self._submit_step(rows, self.state.global_step + 1))
+        self._ensure_run_started()
+        metrics = await (await self._submit_step(rows, self.state.global_step + 1))
+        self._artifacts.snapshot(
+            self.state,
+            metrics_path=self._metrics_api.history_path,
+        )
+        self._run_reporter.log_step(
+            step=self.state.global_step,
+            total=self.args.max_steps,
+            metrics=metrics,
+        )
+        return metrics
 
     async def _submit_step(
         self,
@@ -369,6 +413,22 @@ class SFTTrainer:
         self._checkpoint.publish(self)
         return path
 
+    async def close(self) -> None:
+        """Finalize metrics and artifacts for callers driving individual steps."""
+
+        self._metrics_api.finish()
+        self._artifacts.finish(
+            self.state,
+            metrics_path=self._metrics_api.history_path,
+            sampler_step=self._sampler_checkpoint.saved_step,
+        )
+        self._run_reporter.complete(
+            self.state,
+            metrics_path=self._metrics_api.history_path,
+            artifact_paths=self._artifacts.display_paths(include_result=True),
+            sampler_step=self._sampler_checkpoint.saved_step,
+        )
+
     async def _save_state(self) -> None:
         """Save weights and optimizer state at the current completed step."""
 
@@ -390,7 +450,7 @@ class SFTTrainer:
         if self.train_dataset is None:
             raise ValueError("train_dataset is required for train().")
         limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
-        self._run_reporter.start(metrics_path=self._metrics_api.history_path)
+        self._ensure_run_started()
         self._checkpoint.begin()
         batches = iter_batches(self._checkpoint.rows(self), self.args.batch_size)
         progress = tqdm(
@@ -413,7 +473,12 @@ class SFTTrainer:
             if not task.cancelled() and task.exception() is None:
                 metrics = task.result()
                 progress.update(1)
-                write_step_progress(progress, metrics, SFT_TRAIN_FIELDS)
+                write_step_progress(
+                    progress,
+                    metrics,
+                    SFT_TRAIN_FIELDS,
+                    log_callback=self._run_reporter.log_step,
+                )
 
         try:
             if (
@@ -490,19 +555,33 @@ class SFTTrainer:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
             self._metrics_api.finish(state="crashed", error=str(error))
+            self._artifacts.fail_safely(
+                error,
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+            )
             progress.close()
             self._run_reporter.failed(
                 error,
                 self.state,
                 metrics_path=self._metrics_api.history_path,
+                artifact_paths=self._artifacts.display_paths(include_result=True),
             )
             raise
         finally:
             self._checkpoint.end()
             progress.close()
+        self._artifacts.finish(
+            self.state,
+            status="paused" if paused else "success",
+            metrics_path=self._metrics_api.history_path,
+            sampler_step=self._sampler_checkpoint.saved_step,
+        )
         self._run_reporter.complete(
             self.state,
             paused=paused,
             metrics_path=self._metrics_api.history_path,
+            artifact_paths=self._artifacts.display_paths(include_result=True),
+            sampler_step=self._sampler_checkpoint.saved_step,
         )
         return self.state

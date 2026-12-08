@@ -2,14 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import json
 import math
-from types import SimpleNamespace
+import tempfile
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from triotune.trainer import DPOConfig, DPOTrainer
-from triotune.trainer.dpo.loss import make_loss_fn as _loss_fn
 from triotune.trainer.dpo.datum import build_dpo_datum
+from triotune.trainer.dpo.loss import make_loss_fn as _loss_fn
 
 
 class _Tokenizer:
@@ -222,6 +225,26 @@ class DPOTrainerTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, "logging_step"):
                 DPOConfig(logging_step=value)
 
+    def test_step_starts_artifacts_and_close_finalizes_result(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "runs"
+            trainer = self.trainer(output={"root_dir": str(root)})
+            self.assertFalse(root.exists())
+
+            trainer.step([{"messages": "P", "chosen": "A", "rejected": "B"}])
+            paths = trainer._artifacts.paths
+            self.assertEqual(json.loads(paths.run.read_text())["status"], "running")
+            self.assertIn(" STEP ", paths.train_log.read_text(encoding="utf-8"))
+
+            trainer.close()
+            self.assertEqual(
+                json.loads(paths.result.read_text())["status"], "success"
+            )
+            self.assertIn(
+                "INFO status=success",
+                paths.train_log.read_text(encoding="utf-8"),
+            )
+
     def test_step_aligns_pair_and_scores_only_completion(self) -> None:
         trainer = self.trainer()
         result = trainer.step([{"messages": "P", "chosen": "A", "rejected": "B"}])
@@ -367,7 +390,8 @@ class DPOTrainerTests(unittest.TestCase):
 
     def test_swanlab_mode_initializes_run_without_sdk_mode_override(self) -> None:
         with patch("triotune.utils.metrics.swanlab.init") as init:
-            self.trainer()
+            trainer = self.trainer(output={"enabled": False})
+            trainer._ensure_run_started()
         self.assertNotIn("mode", init.call_args.kwargs)
 
     def test_forward_failure_does_not_optimize_or_advance_step(self) -> None:
@@ -445,6 +469,7 @@ class DPOTrainerTests(unittest.TestCase):
 
     def test_final_samples_cap_at_four_and_decode_missing_text(self) -> None:
         trainer = self.trainer(max_length=4)
+        trainer._ensure_run_started()
         trainer.state.global_step = 5
         self.service.training.sampler.text = None
         trainer._log_final_samples([{"messages": f"P{i}"} for i in range(5)])
@@ -458,6 +483,7 @@ class DPOTrainerTests(unittest.TestCase):
 
     def test_final_samples_use_configured_chat_template(self) -> None:
         trainer = self.trainer(chat_template_kwargs={"enable_thinking": False})
+        trainer._ensure_run_started()
         tokenizer = _ChatTokenizer()
         trainer._tokenizer = tokenizer
         trainer.state.global_step = 1
@@ -472,12 +498,14 @@ class DPOTrainerTests(unittest.TestCase):
 
     def test_final_samples_skip_empty_rows_and_reject_empty_response(self) -> None:
         trainer = self.trainer()
+        trainer._ensure_run_started()
         trainer.train_dataset = []
         trainer.train()
         self.assertEqual(self.service.training.sampling_client_calls, 0)
         self.assertEqual(self.run.texts, [])
 
         trainer = self.trainer()
+        trainer._ensure_run_started()
         self.service.training.sampler.sequences = []
         with self.assertRaisesRegex(ValueError, "no sequences"):
             trainer._log_final_samples([{"messages": "P"}])

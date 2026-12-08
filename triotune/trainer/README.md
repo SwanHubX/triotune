@@ -22,6 +22,7 @@ triotune/
 │   ├── prepare.py       # Validation, tokenization, masking, and length handling for fixed row formats
 │   └── examples.py      # Standardized training examples shared across algorithms
 ├── utils/
+│   ├── artifacts.py     # Atomic run manifests and local/remote artifact index
 │   ├── checkpoint.py    # Checkpoint naming, saving, and response validation
 │   ├── lifecycle.py     # Truthful pre/post-training terminal summaries
 │   ├── dataloader.py    # Batch iteration over streaming datasets
@@ -62,6 +63,7 @@ triotune/
 | [Data preparation](../dataset/prepare.py) | Converts rows with fixed formats into prompts, supervised sequences, or preference pairs, and validates tokens, masks, EOS, and lengths. |
 | [Training examples](../dataset/examples.py) | Provides PromptExample, SupervisedExample, and PreferenceExample, separating data preparation from remote PyTRIO clients. |
 | [Shared metrics](../utils/metrics.py) | Accepts arbitrary numerical metrics from algorithms and handles validation, naming, log_dir JSONL history, window aggregation, SwanLab submission, checkpoint URI recording, and run finalization. |
+| [Run artifacts](../utils/artifacts.py) | Creates one working-directory-relative run folder at the first train/step operation, atomically saves effective configuration and final state, and indexes existing local files plus exact PyTRIO checkpoint URIs. |
 | [Run lifecycle summaries](../utils/lifecycle.py) | Reports the effective model and limits, non-consuming dataset metadata, and paths already returned by trainers. It redacts command-line secrets and never loads models, previews examples, tokenizes data, or predicts remote checkpoint URIs. |
 | [Shared saving](../utils/checkpoint.py) | Handles synchronous/asynchronous saving and path validation; each algorithm determines save cadence and state updates. |
 | [Shared batching](../utils/dataloader.py) | Lazily batches examples from datasets and limits validation batches; does not handle tokenization or Datum construction. |
@@ -82,10 +84,25 @@ Training entry points also print one shared lifecycle summary before work and a
 success, pause, or failure summary afterward. The local metrics history,
 checkpoint manifest, actor/critic checkpoint, sampler export, and AgentRL
 episode path are shown only when the corresponding existing configuration or
-public state provides them. PPO-family presets are labeled ``PPO-family``
-because the selected preset name is not retained as a runtime configuration
-fact. Parameter counts, local accelerator memory, training examples, token IDs,
+public state provides them. PPO-family preset names are retained as run
+identity, so GRPO, DAPO, RLOO, and other supported presets receive distinct
+directories. Parameter counts, local accelerator memory, training examples, token IDs,
 and inferred system prompts are deliberately excluded.
+
+## Automatic run artifacts
+
+Training and the first direct step/step_async call create one directory.
+
+```text
+<working directory>/output/<algorithm>/<timestamp>-<short-id>/
+├── config.json
+├── run.json
+├── result.json
+├── artifacts.json
+└── logs/
+    ├── train.log
+    └── metrics-*.jsonl
+```
 
 Metrics are aggregated using their natural sample counts: language-model loss is weighted by valid tokens, DPO by pairs, PPO policy/critic
 by valid actions, and OPD distillation metrics by completion tokens. Standard deviations are combined using first and second moments,

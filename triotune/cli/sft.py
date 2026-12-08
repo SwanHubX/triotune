@@ -74,6 +74,23 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
         type=Path,
         help="Write the final SFTState as JSON without redirecting stdout.",
     )
+    parser.add_argument(
+        "--output-dir",
+        default=argparse.SUPPRESS,
+        help="Use this exact directory for run artifacts.",
+    )
+    parser.add_argument(
+        "--output-root",
+        default=argparse.SUPPRESS,
+        help="Create a new <algorithm>/<run-id> directory under this root.",
+    )
+    parser.add_argument(
+        "--no-output",
+        action="store_false",
+        dest="output_enabled",
+        default=argparse.SUPPRESS,
+        help="Disable automatic run artifacts and default metric history.",
+    )
     parser.add_argument("--debug", action="store_true", default=argparse.SUPPRESS)
     parser.set_defaults(command_handler=run)
     return parser
@@ -141,15 +158,28 @@ def run(namespace: argparse.Namespace) -> int:
         train_dataset=train_dataset,
         eval_dataset=eval_dataset,
     )
+    result_path = getattr(namespace, "result_path", None)
+    result_setter = getattr(trainer, "set_result_path", None)
+    if result_path is not None and callable(result_setter):
+        result_setter(result_path)
 
     # SFTTrainer owns all pending PyTRIO futures. Await only its public train
     # coroutine so evaluation and checkpoint barriers remain ordered.
     state = asyncio.run(
         trainer.train(stop_after_step=getattr(namespace, "stop_after_step", None))
     )
-    result_path = getattr(namespace, "result_path", None)
     if result_path is not None:
-        saved_path = save_result(state, result_path)
+        artifacts = getattr(trainer, "_artifacts", None)
+        artifact_result = (
+            artifacts.paths.result
+            if artifacts is not None and artifacts.paths is not None
+            else None
+        )
+        saved_path = (
+            artifact_result
+            if artifact_result is not None and artifact_result.exists()
+            else save_result(state, result_path)
+        )
         print(f"[INFO:triotune] result: {saved_path}", file=sys.stderr)
     render_result(state, namespace.output_format)
     return 0

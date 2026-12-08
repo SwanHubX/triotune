@@ -21,12 +21,13 @@ from triotune.trainer import (
     ModelConfig,
     OPDConfig,
     OptimizerConfig,
+    OutputConfig,
     PPOActorConfig,
     PPOConfig,
     PPOCriticConfig,
     PPORolloutConfig,
-    ReportingConfig,
     ReferenceConfig,
+    ReportingConfig,
     SFTConfig,
     TeacherConfig,
     TrainingConfig,
@@ -71,6 +72,24 @@ class TrainerConfigTests(unittest.TestCase):
             with self.subTest(config=config_class.__name__, field="tags"):
                 with self.assertRaisesRegex(ValueError, "tags"):
                     config_class(tags=[""])
+
+    def test_output_configuration_has_one_explicit_disable_switch(self) -> None:
+        config = SFTConfig(output={"root_dir": None})
+        self.assertTrue(config.output.enabled)
+        self.assertIsNone(config.output.root_dir)
+        self.assertIsInstance(config.output, OutputConfig)
+        self.assertFalse(SFTConfig(output={"enabled": False}).output.enabled)
+        for values in (
+            {"enabled": "false"},
+            {"root_dir": " "},
+            {"output_dir": " "},
+            {"output_dir": "run", "root_dir": "runs"},
+            {"save_config": 1},
+            {"save_result": None},
+            {"save_train_log": 1},
+        ):
+            with self.subTest(values=values), self.assertRaises(ValueError):
+                SFTConfig(output=values)
 
     def test_ppo_config_is_defined_by_the_public_api_contract(self) -> None:
         from triotune.trainer.ppo import NormConfig, PPOConfig
