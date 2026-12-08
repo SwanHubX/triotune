@@ -1,5 +1,6 @@
 """PPO-family numerical, SDK-gradient and asynchronous integration contracts."""
 
+import ast
 import asyncio
 import json
 import math
@@ -602,8 +603,13 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
                 rows = [json.loads(line) for line in stream]
 
         progress.return_value.update.assert_called_once_with(1)
-        postfix = progress.return_value.set_postfix.call_args.args[0]
-        self.assertEqual(set(postfix), {"loss", "reward", "grad_norm", "tokens"})
+        printed = ast.literal_eval(
+            progress.return_value.fp.write.call_args_list[-1].args[0].strip()
+        )
+        self.assertEqual(
+            set(printed),
+            {"reward", "loss", "kl", "lr", "grad_norm", "train_tokens_total"},
+        )
         self.assertEqual(rows[0]["event"], "run")
         self.assertEqual(rows[-1]["event"], "finish")
         self.assertEqual(rows[-1]["metrics"]["reward/mean"], 0.5)
@@ -660,7 +666,12 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(any("optim" in event for event in client.trace))
         self.assertEqual(
             progress.call_args.kwargs,
-            {"total": 2, "desc": "PPO eval", "unit": "batch"},
+            {
+                "total": 2,
+                "desc": "PPO eval",
+                "unit": "batch",
+                "dynamic_ncols": True,
+            },
         )
 
     async def test_train_schedules_before_periodic_and_final_evaluation(self):

@@ -131,6 +131,26 @@ curl --fail --location https://raw.githubusercontent.com/KMnO4-zx/huanhuan-chat/
 bash tests/scripts/train_sft_huanhuan.sh
 ```
 
+## ms-swift SFT 终端对照
+
+下面的独立脚本使用仓库内的三条微型数据执行 5 个 ms-swift LoRA SFT
+global step，并在每个 step 记录日志、每 2 个 step 执行验证。它只用于观察
+ms-swift 的终端打印，不用于衡量模型质量。
+
+```bash
+uv pip install --upgrade ms-swift --torch-backend=auto
+bash tests/scripts/train_ms_swift_sft.sh
+```
+
+默认模型为 `Qwen/Qwen2.5-0.5B-Instruct`，首次运行会下载模型，并要求可用的
+CUDA 设备。可通过环境变量缩短或更换运行配置：
+
+```bash
+MS_SWIFT_STEPS=3 \
+MS_SWIFT_MODEL=/path/to/local/model \
+bash tests/scripts/train_ms_swift_sft.sh
+```
+
 ## DeepMath OPD 异步案例
 
 准备和检查数据，不创建 PyTRIO 客户端：

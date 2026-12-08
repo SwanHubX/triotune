@@ -28,6 +28,12 @@ from tqdm import tqdm
 
 from ...trainer.opd.contracts import OPDResult, OPDRollout
 from ...utils.checkpoint import training_limit
+from ...utils.terminal import (
+    AGENT_EVAL_FIELDS,
+    AGENT_OPD_TRAIN_FIELDS,
+    write_progress_metrics,
+    write_step_progress,
+)
 from ...utils.exception_compat import add_exception_note
 from ..config import AgentConfig
 from ..diagnostics.logging import JsonlEvaluationSummaryLogger
@@ -367,7 +373,8 @@ class AgentOPDTrainingLoop:
             total=len(rows),
             desc="Agent OPD eval",
             unit="task",
-            leave=False,
+            leave=True,
+            dynamic_ncols=True,
         ) as progress:
             # A single queue spans the entire validation set. Completed tasks
             # immediately free a model slot instead of waiting for every task
@@ -398,6 +405,7 @@ class AgentOPDTrainingLoop:
                 prefix="eval/agent",
             )
         )
+        write_progress_metrics(progress, metrics, AGENT_EVAL_FIELDS)
         await trainer.publish_metrics(metrics)
         self._last_eval_step = trainer.state.global_step
         return metrics
@@ -430,25 +438,20 @@ class AgentOPDTrainingLoop:
                 initial=initial_step,
                 desc="Agent OPD train",
                 unit="step",
+                dynamic_ncols=True,
+                leave=False,
             ) as progress:
                 while limit is None or trainer.state.global_step < limit:
                     batch_rows = list(itertools.islice(rows, trainer.args.batch_size))
                     if not batch_rows:
                         break
                     update = await self.collect_and_update(batch_rows)
-                    progress.set_postfix(
-                        {
-                            label: f"{update.result.metrics[name]:.4f}"
-                            for label, name in (
-                                ("loss", "train/loss"),
-                                ("reverse_kl", "distill/reverse_kl_sampled"),
-                                ("turns", "data/completions"),
-                            )
-                            if name in update.result.metrics
-                        },
-                        refresh=False,
-                    )
                     progress.update(1)
+                    write_step_progress(
+                        progress,
+                        update.result.metrics,
+                        AGENT_OPD_TRAIN_FIELDS,
+                    )
                     if (
                         trainer.eval_dataset is not None
                         and trainer.args.eval_steps > 0

@@ -417,6 +417,6 @@ class RealReportingTests(unittest.TestCase):
                 "PPO train",
                 "Agent PPO train",
                 "Agent OPD train",
-                "loss=",
+                "'loss':",
             ):
                 self.assertIn(text, terminal)

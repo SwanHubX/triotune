@@ -19,6 +19,12 @@ from ..utils.checkpoint import TrainingCheckpoint, checkpoint_path, training_lim
 from ..utils.dataloader import iter_batches, num_batches
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
+from ..utils.terminal import (
+    SFT_EVAL_FIELDS,
+    SFT_TRAIN_FIELDS,
+    write_progress_metrics,
+    write_step_progress,
+)
 from ..utils.token_usage import compute_train_tokens
 from .sft.state import SFTState
 
@@ -164,7 +170,7 @@ class SFTTrainer:
         example_count = 0
         batch_count = 0
         batch_size = self.args.eval_batch_size or self.args.batch_size
-        for rows in tqdm(
+        progress = tqdm(
             self._evaluation_batches(dataset),
             total=num_batches(
                 dataset,
@@ -173,7 +179,9 @@ class SFTTrainer:
             ),
             desc="SFT eval",
             unit="batch",
-        ):
+            dynamic_ncols=True,
+        )
+        for rows in progress:
             examples, datums = self._prepare_datums(rows)
             response = await self._objective.forward_async(self._client, datums)
             raw = getattr(response, "metrics", {})
@@ -203,6 +211,9 @@ class SFTTrainer:
             "eval/examples": float(example_count),
             "eval/batches": float(batch_count),
         }
+        # Evaluation reports only its final validation aggregates. Optimizer
+        # values from the preceding training step would be stale here.
+        write_progress_metrics(progress, metrics, SFT_EVAL_FIELDS)
         return self._publish_evaluation(metrics)
 
     # ------------------------------------------------------------------
@@ -377,6 +388,8 @@ class SFTTrainer:
             initial=self.state.global_step,
             desc="SFT train",
             unit="step",
+            dynamic_ncols=True,
+            leave=False,
         )
         pending: list[asyncio.Task[dict[str, float]]] = []
         previous = None
@@ -389,19 +402,8 @@ class SFTTrainer:
 
             if not task.cancelled() and task.exception() is None:
                 metrics = task.result()
-                progress.set_postfix(
-                    {
-                        label: f"{metrics[name]:.4f}"
-                        for label, name in (
-                            ("loss", "train/loss"),
-                            ("grad_norm", "grad_norm"),
-                            ("tokens", "usage/train_tokens_total"),
-                        )
-                        if name in metrics
-                    },
-                    refresh=False,
-                )
                 progress.update(1)
+                write_step_progress(progress, metrics, SFT_TRAIN_FIELDS)
 
         try:
             if (

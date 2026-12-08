@@ -401,7 +401,12 @@ class OPDTrainerTests(unittest.TestCase):
         self.assertEqual(trainer.state.global_step, 0)
         self.assertEqual(
             progress.call_args.kwargs,
-            {"total": 1, "desc": "OPD eval", "unit": "batch"},
+            {
+                "total": 1,
+                "desc": "OPD eval",
+                "unit": "batch",
+                "dynamic_ncols": True,
+            },
         )
 
     def test_identical_teacher_student_keeps_zero_signal_without_group_filtering(self):

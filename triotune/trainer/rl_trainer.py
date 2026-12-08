@@ -28,6 +28,12 @@ from ..utils.dataloader import iter_batches, num_batches
 from ..utils.exception_compat import add_exception_note
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
+from ..utils.terminal import (
+    PPO_EVAL_FIELDS,
+    PPO_TRAIN_FIELDS,
+    write_progress_metrics,
+    write_step_progress,
+)
 from ..utils.token_usage import SampleTokens
 from .ppo.actor import PPOActor
 from .ppo.advantages import PPOAlgorithmPlan
@@ -793,7 +799,7 @@ class PPOTrainer:
             sample_output_tokens += usage.output_tokens
 
         batch_size = self.args.eval_batch_size or self.args.batch_size
-        for rows in tqdm(
+        progress = tqdm(
             self._evaluation_batches(dataset),
             total=num_batches(
                 dataset,
@@ -802,7 +808,9 @@ class PPOTrainer:
             ),
             desc="PPO eval",
             unit="batch",
-        ):
+            dynamic_ncols=True,
+        )
+        for rows in progress:
             batch = await generate_rollouts(
                 sampler,
                 self._tokenizer,
@@ -868,6 +876,7 @@ class PPOTrainer:
             metrics[f"eval/reward_{name}_mean"] = float(np.mean(values))
         if "success" in components:
             metrics["eval/success_rate"] = float(np.mean(components["success"]))
+        write_progress_metrics(progress, metrics, PPO_EVAL_FIELDS)
         return self._publish_evaluation(metrics)
 
     async def train(self, *, stop_after_step: int | None = None) -> PPOState:
@@ -891,6 +900,8 @@ class PPOTrainer:
                 initial=initial_step,
                 desc="PPO train",
                 unit="step",
+                dynamic_ncols=True,
+                leave=False,
             )
             if self._checkpoint.evaluation_due(self, self._last_eval_step):
                 await self.evaluate()
@@ -922,21 +933,8 @@ class PPOTrainer:
                         step=self.state.global_step,
                     )
                 )
-                progress.set_postfix(
-                    {
-                        label: f"{self.state.metrics[name]:.4f}"
-                        for label, name in (
-                            ("loss", "train/loss"),
-                            ("reward", "reward/mean"),
-                            ("critic_loss", "critic/loss"),
-                            ("grad_norm", "train/grad_norm"),
-                            ("tokens", "usage/train_tokens_total"),
-                        )
-                        if name in self.state.metrics
-                    },
-                    refresh=False,
-                )
                 progress.update(1)
+                write_step_progress(progress, self.state.metrics, PPO_TRAIN_FIELDS)
                 self.state.metrics.update(
                     self._metrics.publish(
                         {

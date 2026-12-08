@@ -25,6 +25,12 @@ from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, traini
 from ..utils.dataloader import iter_batches, num_batches
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
+from ..utils.terminal import (
+    OPD_EVAL_FIELDS,
+    OPD_TRAIN_FIELDS,
+    write_progress_metrics,
+    write_step_progress,
+)
 from ..utils.token_usage import compute_train_tokens
 from ..utils.updates import run_update_async
 from .opd.contracts import (
@@ -981,7 +987,7 @@ class OPDTrainer:
         )
         totals = _OPDMetricTotals()
         batch_size = self.args.eval_batch_size or self.args.batch_size
-        for rows in tqdm(
+        progress = tqdm(
             self._evaluation_batches(dataset),
             total=num_batches(
                 dataset,
@@ -990,13 +996,16 @@ class OPDTrainer:
             ),
             desc="OPD eval",
             unit="batch",
-        ):
+            dynamic_ncols=True,
+        )
+        for rows in progress:
             prompts = await asyncio.to_thread(self._prompts, rows)
             scored = await self._rollout_and_score(prompts, sampler)
             totals.add(scored, prompt_count=len(prompts))
         if totals.prompt_count == 0 or totals.token_count == 0:
             raise ValueError("eval_dataset must contain trainable OPD prompts.")
         metrics = self._metric_reducer.evaluation_totals(totals)
+        write_progress_metrics(progress, metrics, OPD_EVAL_FIELDS)
         return self._publish_evaluation(metrics)
 
     async def evaluate_async(
@@ -1040,6 +1049,8 @@ class OPDTrainer:
             initial=initial_step,
             desc="OPD train",
             unit="step",
+            dynamic_ncols=True,
+            leave=False,
         )
         try:
             if self.train_dataset is None:
@@ -1052,20 +1063,8 @@ class OPDTrainer:
                 if not rows:
                     break
                 result = await self._step_async(rows)
-                progress.set_postfix(
-                    {
-                        label: f"{result.metrics[name]:.4f}"
-                        for label, name in (
-                            ("loss", "train/loss"),
-                            ("reverse_kl", "distill/reverse_kl_sampled"),
-                            ("grad_norm", "optim/grad_norm"),
-                            ("tokens", "usage/train_tokens_total"),
-                        )
-                        if name in result.metrics
-                    },
-                    refresh=False,
-                )
                 progress.update(1)
+                write_step_progress(progress, result.metrics, OPD_TRAIN_FIELDS)
                 if (
                     self.eval_dataset is not None
                     and self.args.eval_steps > 0

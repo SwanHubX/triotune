@@ -3,7 +3,10 @@
 import argparse
 import contextlib
 import io
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -49,13 +52,36 @@ class CLISFTTests(unittest.TestCase):
             output_format="json",
         )
         output = io.StringIO()
-        with contextlib.redirect_stdout(output):
+        errors = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
             result = run(namespace)
 
         self.assertEqual(result, 0)
         self.assertEqual(load_source.call_count, 2)
         self.assertEqual(_FakeTrainer.instances[0].stop_after_step, 2)
-        self.assertIn('"global_step": 2', output.getvalue())
+        self.assertEqual(json.loads(output.getvalue())["global_step"], 2)
+        self.assertIn("[INFO] Starting SFT", errors.getvalue())
+        self.assertIn("[INFO] checkpoint_path: checkpoint://final", errors.getvalue())
+
+    @patch("triotune.cli.sft.load_dataset_source", side_effect=([{"text": "ab"}], None))
+    @patch("triotune.cli.sft.SFTTrainer", _FakeTrainer)
+    def test_result_path_writes_state_without_polluting_json_stdout(self, load_source) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            result_path = Path(directory) / "nested" / "train_results.json"
+            namespace = argparse.Namespace(
+                base_model="example/model",
+                dataset="data.jsonl",
+                print_config=False,
+                output_format="json",
+                result_path=result_path,
+            )
+            output = io.StringIO()
+            errors = io.StringIO()
+            with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+                self.assertEqual(run(namespace), 0)
+
+            self.assertEqual(json.loads(output.getvalue()), json.loads(result_path.read_text()))
+            self.assertIn(f"[INFO] result_path: {result_path.resolve()}", errors.getvalue())
 
     @patch("triotune.cli.sft.SFTTrainer", side_effect=AssertionError("must not construct"))
     def test_print_config_stops_before_trainer_construction(self, trainer) -> None:

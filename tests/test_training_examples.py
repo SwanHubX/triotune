@@ -24,6 +24,11 @@ CASES = (
 )
 ROOT = gsm8k_dpo.ROOT
 SUPPORTED_PYTRIO_MODELS = {"Qwen/Qwen3.5-4B", "Qwen/Qwen3.8-27B"}
+MS_SWIFT_PREVIEW_MODEL = "Qwen/" + "Qwen2.5-0.5B-Instruct"
+EXTERNAL_MODEL_REFERENCES = {
+    "tests/scripts/README.md": {MS_SWIFT_PREVIEW_MODEL},
+    "tests/scripts/train_ms_swift_sft.sh": {MS_SWIFT_PREVIEW_MODEL},
+}
 
 
 class TrainingExampleTests(unittest.TestCase):
@@ -43,9 +48,14 @@ class TrainingExampleTests(unittest.TestCase):
             if not path.is_file() or path.suffix not in checked_suffixes:
                 continue
             models = set(concrete_model.findall(path.read_text()))
-            unexpected = models - SUPPORTED_PYTRIO_MODELS
+            relative_path = str(path.relative_to(ROOT))
+            unexpected = (
+                models
+                - SUPPORTED_PYTRIO_MODELS
+                - EXTERNAL_MODEL_REFERENCES.get(relative_path, set())
+            )
             if unexpected:
-                unsupported[str(path.relative_to(ROOT))] = sorted(unexpected)
+                unsupported[relative_path] = sorted(unexpected)
         self.assertEqual(unsupported, {})
 
     def test_configs_bind_the_intended_algorithm(self):

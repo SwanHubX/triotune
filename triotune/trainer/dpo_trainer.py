@@ -34,6 +34,12 @@ from ..utils.checkpoint import (
 from ..utils.dataloader import iter_batches, num_batches
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
+from ..utils.terminal import (
+    DPO_EVAL_FIELDS,
+    DPO_TRAIN_FIELDS,
+    write_progress_metrics,
+    write_step_progress,
+)
 from ..utils.scoring import (
     score_completion,
     score_completion_async,
@@ -272,7 +278,7 @@ class DPOTrainer:
         totals: dict[str, float] = {}
         pairs_total = 0
         batch_size = self.args.eval_batch_size or self.args.batch_size
-        for rows in tqdm(
+        progress = tqdm(
             self._evaluation_batches(dataset),
             total=num_batches(
                 dataset,
@@ -281,7 +287,9 @@ class DPOTrainer:
             ),
             desc="DPO eval",
             unit="batch",
-        ):
+            dynamic_ncols=True,
+        )
+        for rows in progress:
             pairs = self._preferences(rows)
             metrics = self._evaluation_metrics(
                 self._scores(policy_client, pairs), self._reference_scores(pairs)
@@ -297,6 +305,7 @@ class DPOTrainer:
             name: value / pairs_total for name, value in totals.items()
         }
         metrics["eval/pairs"] = float(pairs_total)
+        write_progress_metrics(progress, metrics, DPO_EVAL_FIELDS)
         return self._publish_evaluation(metrics)
 
     async def evaluate_async(
@@ -314,7 +323,7 @@ class DPOTrainer:
         totals: dict[str, float] = {}
         pairs_total = 0
         batch_size = self.args.eval_batch_size or self.args.batch_size
-        for rows in tqdm(
+        progress = tqdm(
             self._evaluation_batches(dataset),
             total=num_batches(
                 dataset,
@@ -323,7 +332,9 @@ class DPOTrainer:
             ),
             desc="DPO eval",
             unit="batch",
-        ):
+            dynamic_ncols=True,
+        )
+        for rows in progress:
             pairs = self._preferences(rows)
             policy, reference = await asyncio.gather(
                 self._scores_async(policy_client, pairs),
@@ -341,6 +352,7 @@ class DPOTrainer:
             name: value / pairs_total for name, value in totals.items()
         }
         metrics["eval/pairs"] = float(pairs_total)
+        write_progress_metrics(progress, metrics, DPO_EVAL_FIELDS)
         return self._publish_evaluation(metrics)
 
     # ------------------------------------------------------------------
@@ -552,21 +564,6 @@ class DPOTrainer:
             await self.save_sampler_checkpoint_async()
         return result
 
-    @staticmethod
-    def _progress_postfix(result: DPOResult) -> dict[str, str]:
-        """Select compact scalars for the terminal progress bar."""
-
-        return {
-            label: f"{result.metrics[name]:.4f}"
-            for label, name in (
-                ("loss", "train/loss"),
-                ("accuracy", "reward/accuracy"),
-                ("grad_norm", "optim/grad_norm"),
-                ("tokens", "usage/train_tokens_total"),
-            )
-            if name in result.metrics
-        }
-
     def _log_final_checkpoint(self) -> None:
         """Record the final checkpoint URI in configured metric outputs."""
 
@@ -724,6 +721,8 @@ class DPOTrainer:
             initial=self.state.global_step,
             desc="DPO train",
             unit="step",
+            dynamic_ncols=True,
+            leave=False,
         )
         last_rows: list[Mapping[str, Any]] = []
         try:
@@ -737,8 +736,8 @@ class DPOTrainer:
                     break
                 result = self.step(rows)
                 last_rows = rows
-                progress.set_postfix(self._progress_postfix(result), refresh=False)
                 progress.update(1)
+                write_step_progress(progress, result.metrics, DPO_TRAIN_FIELDS)
                 if (
                     self.eval_dataset is not None
                     and self.args.eval_steps > 0
@@ -792,6 +791,8 @@ class DPOTrainer:
             initial=self.state.global_step,
             desc="DPO train",
             unit="step",
+            dynamic_ncols=True,
+            leave=False,
         )
         last_rows: list[Mapping[str, Any]] = []
         try:
@@ -805,8 +806,8 @@ class DPOTrainer:
                     break
                 result = await self.step_async(rows)
                 last_rows = rows
-                progress.set_postfix(self._progress_postfix(result), refresh=False)
                 progress.update(1)
+                write_step_progress(progress, result.metrics, DPO_TRAIN_FIELDS)
                 if (
                     self.eval_dataset is not None
                     and self.args.eval_steps > 0

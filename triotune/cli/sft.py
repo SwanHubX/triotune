@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import sys
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -68,6 +69,11 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser.add_argument("--stop-after-step", type=int)
     parser.add_argument("--print-config", action="store_true")
     parser.add_argument("--output-format", choices=("text", "json"), default="text")
+    parser.add_argument(
+        "--result-path",
+        type=Path,
+        help="Write the final SFTState as JSON without redirecting stdout.",
+    )
     parser.add_argument("--debug", action="store_true", default=argparse.SUPPRESS)
     parser.set_defaults(command_handler=run)
     return parser
@@ -85,6 +91,23 @@ def render_result(state: SFTState, output_format: str) -> None:
         print(json.dumps(asdict(state), sort_keys=True))
         return
     print(f"Completed {state.global_step} updates; checkpoint: {state.checkpoint_path}")
+
+
+def save_result(state: SFTState, path: Path) -> Path:
+    """Write the complete public trainer state to one explicit JSON path.
+
+    The CLI owns this presentation artifact; trainer checkpoints and metric
+    history keep their existing storage contracts. Creating only the selected
+    parent directory avoids introducing a second, ambiguous output directory.
+    """
+
+    target = path.expanduser().resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(
+        json.dumps(asdict(state), indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+    return target
 
 
 def run(namespace: argparse.Namespace) -> int:
@@ -111,6 +134,14 @@ def run(namespace: argparse.Namespace) -> int:
         default_seed=config.training.seed,
     )
 
+    model_name = config.model.name if config.model is not None else None
+    print(
+        "[INFO] Starting SFT: "
+        f"model={model_name}, max_steps={config.max_steps}, "
+        f"batch_size={config.batch_size}",
+        file=sys.stderr,
+    )
+
     # Trainer construction intentionally remains synchronous: it owns PyTRIO
     # client and tokenizer initialization, while train() owns CLI asyncio tasks.
     trainer = SFTTrainer(
@@ -124,5 +155,10 @@ def run(namespace: argparse.Namespace) -> int:
     state = asyncio.run(
         trainer.train(stop_after_step=getattr(namespace, "stop_after_step", None))
     )
+    print(f"[INFO] checkpoint_path: {state.checkpoint_path}", file=sys.stderr)
+    result_path = getattr(namespace, "result_path", None)
+    if result_path is not None:
+        saved_path = save_result(state, result_path)
+        print(f"[INFO] result_path: {saved_path}", file=sys.stderr)
     render_result(state, namespace.output_format)
     return 0
