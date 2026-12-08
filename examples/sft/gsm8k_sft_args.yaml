@@ -49,6 +49,14 @@ optimizer:
 checkpoint:
   # Count optimizer updates; zero disables periodic saves, not final saving.
   save_every: 20
+  # Sampler exports contain inference weights only and use an independent
+  # cadence. A successful run always exports the final completed step.
+  sampler:
+    enabled: true
+    save_every: 20
+    # Null delegates retention to PyTRIO; set a positive number of seconds to
+    # request an explicit lifetime for each exported sampler checkpoint.
+    ttl_seconds: null
 
 evaluation:
   # With valid_dataset present: before, every 20 updates, and after training.

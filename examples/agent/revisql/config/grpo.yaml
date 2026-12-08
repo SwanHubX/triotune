@@ -71,6 +71,8 @@ trainer:
     sampler:
       enabled: true
       save_every: 0
+      # Null uses PyTRIO's retention policy; positive values are seconds.
+      ttl_seconds: null
   reporting:
     report_to: swanlab
     workspace: pytrio

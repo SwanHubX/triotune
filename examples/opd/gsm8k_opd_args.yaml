@@ -49,6 +49,14 @@ optimizer:
 checkpoint:
   # Count optimizer updates; zero disables periodic saves, not final saving.
   save_every: 20
+  # Export only the trainable student for sampling. Teacher weights and remote
+  # optimizer state remain outside this inference checkpoint.
+  sampler:
+    enabled: true
+    save_every: 20
+    # Null delegates retention to PyTRIO; use a positive number of seconds to
+    # request a specific lifetime for every exported sampler checkpoint.
+    ttl_seconds: null
 
 evaluation:
   # With valid_dataset present: before, every 20 updates, and after training.

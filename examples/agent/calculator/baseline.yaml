@@ -29,6 +29,12 @@ evaluation:
   max_batches: 1
 checkpoint:
   save_every: 0
+  # Keep the two-step remote baseline to one final actor inference export.
+  sampler:
+    enabled: true
+    save_every: 0
+    # Null delegates the exported checkpoint lifetime to PyTRIO.
+    ttl_seconds: null
 reporting:
   report_to: null
   logging_step: 1

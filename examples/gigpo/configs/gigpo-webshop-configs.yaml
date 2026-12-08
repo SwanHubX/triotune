@@ -50,6 +50,14 @@ trainer:
     max_batches: null
   checkpoint:
     save_every: 25
+    # Export actor inference weights every 25 completed policy updates and at
+    # successful training completion, independently of optimizer checkpoints.
+    sampler:
+      enabled: true
+      save_every: 25
+      # Null delegates retention to PyTRIO. Set a positive lifetime in seconds
+      # when downstream evaluation requires an explicit retention window.
+      ttl_seconds: null
   reporting:
     log_dir: ../../../output/webshop-gigpo-qwen3.5-4b-s150-b8-g8-seed42/metrics
     report_to: swanlab

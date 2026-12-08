@@ -3,7 +3,7 @@
 import json
 from types import SimpleNamespace
 
-from test_ppo_family import TrainingClient
+from test_ppo_family import Future, TrainingClient
 
 
 class AgentTokenizer:
@@ -82,6 +82,12 @@ class CalculatorSampler:
 
 
 class AgentTrainingClient(TrainingClient):
+    def __init__(self):
+        super().__init__()
+        # Keep sampler exports separate from optimizer checkpoints so agent
+        # integration tests can verify the actor-only inference contract.
+        self.sampler_exports = []
+
     def get_tokenizer(self):
         return AgentTokenizer()
 
@@ -89,3 +95,13 @@ class AgentTrainingClient(TrainingClient):
         sampler = CalculatorSampler(self.get_tokenizer(), self.trace, self.version)
         self.snapshots.append(sampler)
         return sampler
+
+    async def save_weights_for_sampler_async(self, *, name, ttl_seconds=None):
+        """Model PyTRIO's named actor export without copying optimizer state."""
+
+        self.trace.append("submit:sampler_save")
+        self.sampler_exports.append(
+            {"name": name, "ttl_seconds": ttl_seconds, "version": self.version}
+        )
+        saved = SimpleNamespace(path=f"trio://sampler/{name}")
+        return Future(saved, self.trace, "sampler_save")

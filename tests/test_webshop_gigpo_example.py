@@ -774,8 +774,19 @@ class EnvironmentTests(unittest.IsolatedAsyncioTestCase):
                     state = await loop.train()
                 self.assertEqual(state.optimizer_steps, 1)
                 self.assertEqual(state.critic_optimizer_steps, int(algorithm == "ppo"))
+                self.assertEqual(
+                    actor.sampler_exports,
+                    [
+                        {
+                            "name": "ppo-sampler-step-00000001",
+                            "ttl_seconds": None,
+                            "version": 1,
+                        }
+                    ],
+                )
                 if critic is not None:
                     self.assertIn("submit:optim", critic.trace)
+                    self.assertEqual(critic.sampler_exports, [])
                     self.assertIsNot(actor, critic)
 
 

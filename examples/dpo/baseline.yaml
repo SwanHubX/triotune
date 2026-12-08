@@ -23,6 +23,12 @@ evaluation:
   max_batches: 1
 checkpoint:
   save_every: 0
+  # Keep the minimal baseline to one sampler export after successful training.
+  sampler:
+    enabled: true
+    save_every: 0
+    # Null delegates the exported checkpoint lifetime to PyTRIO.
+    ttl_seconds: null
 reporting:
   report_to: null
   logging_step: 1
