@@ -1,0 +1,308 @@
+"""Filesystem and state-transition contracts for unified run artifacts."""
+
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from triotune.agentrl import AgentConfig
+from triotune.api import ModelConfig, OutputConfig, PPOConfig, SFTConfig
+from triotune.trainer.sft.state import SFTState
+from triotune.utils.artifacts import RunArtifacts
+
+
+class _StreamingRows:
+    def __init__(self) -> None:
+        self.iterations = 0
+
+    def __iter__(self):
+        self.iterations += 1
+        yield {"text": "private"}
+
+
+class RunArtifactsTests(unittest.TestCase):
+    def artifacts(self, root: Path, **config_overrides) -> RunArtifacts:
+        output = config_overrides.pop(
+            "output", OutputConfig(root_dir=str(root))
+        )
+        config = SFTConfig(
+            model=ModelConfig("example/model", 8),
+            output=output,
+            **config_overrides,
+        )
+        return RunArtifacts(
+            "sft",
+            config,
+            model="example/model",
+            lora_rank=8,
+            train_dataset=[{"text": "a"}],
+            eval_dataset=None,
+        )
+
+    def test_construction_is_side_effect_free_and_start_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "runs"
+            artifacts = self.artifacts(root)
+
+            self.assertFalse(root.exists())
+            first = artifacts.start()
+            second = artifacts.start()
+
+            self.assertEqual(first, second)
+            self.assertEqual(first.run_dir.parent, root / "sft")
+            self.assertTrue(first.config.is_file())
+            self.assertTrue(first.run.is_file())
+            self.assertTrue(first.artifacts.is_file())
+            self.assertFalse(first.result.exists())
+            self.assertIsNone(artifacts.config.checkpoint.state_dir)
+            self.assertIsNone(artifacts.config.reporting.log_dir)
+            self.assertEqual(len(list((root / "sft").iterdir())), 1)
+
+    def test_environment_root_and_explicit_root_precedence(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = Path(directory)
+            environment_root = cwd / "environment"
+            with (
+                patch("triotune.utils.artifacts.Path.cwd", return_value=cwd),
+                patch.dict(
+                    os.environ,
+                    {"TRIOTUNE_OUTPUT_DIR": str(environment_root)},
+                ),
+            ):
+                config = SFTConfig(model=ModelConfig("example/model", 8))
+                automatic = RunArtifacts(
+                    "sft",
+                    config,
+                    model="example/model",
+                    lora_rank=8,
+                    train_dataset=[],
+                    eval_dataset=None,
+                )
+                self.assertEqual(
+                    automatic.start().run_dir.parents[1], environment_root
+                )
+
+                explicit_root = cwd / "explicit"
+                explicit = self.artifacts(explicit_root)
+                self.assertEqual(
+                    explicit.start().run_dir.parents[1], explicit_root
+                )
+
+    def test_disabled_output_creates_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "runs"
+            artifacts = self.artifacts(
+                root,
+                output=OutputConfig(enabled=False, root_dir=str(root)),
+            )
+
+            self.assertIsNone(artifacts.start())
+            artifacts.snapshot(SFTState(global_step=1))
+            artifacts.finish(SFTState(global_step=1))
+            self.assertFalse(root.exists())
+
+    def test_success_indexes_exact_remote_uris_and_existing_local_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts = self.artifacts(Path(directory) / "runs")
+            paths = artifacts.start()
+            paths.logs.mkdir(parents=True)
+            metrics = paths.logs / "metrics-test.jsonl"
+            metrics.write_text("{}\n", encoding="utf-8")
+            state = SFTState(
+                global_step=3,
+                optimizer_steps=3,
+                checkpoint_path="trio://actual/actor",
+                sampler_checkpoint_path="trio://actual/sampler",
+                metrics={"train/loss": 0.25},
+            )
+
+            artifacts.finish(
+                state,
+                metrics_path=str(metrics),
+                sampler_step=3,
+            )
+
+            result = json.loads(paths.result.read_text())
+            run = json.loads(paths.run.read_text())
+            index = json.loads(paths.artifacts.read_text())
+            items = {item["name"]: item for item in index["artifacts"]}
+            self.assertEqual(result["status"], "success")
+            self.assertEqual(result["state"]["checkpoint_path"], "trio://actual/actor")
+            self.assertEqual(run["status"], "success")
+            self.assertEqual(items["actor_checkpoint"]["uri"], "trio://actual/actor")
+            self.assertEqual(
+                items["sampler_checkpoint"]["uri"], "trio://actual/sampler"
+            )
+            self.assertEqual(items["metrics"]["path"], "logs/metrics-test.jsonl")
+            self.assertTrue(items["result"]["path"].endswith("result.json"))
+
+    def test_success_omits_a_sampler_uri_from_an_older_step(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts = self.artifacts(Path(directory) / "runs")
+            paths = artifacts.start()
+            state = SFTState(
+                global_step=4,
+                optimizer_steps=4,
+                sampler_checkpoint_path="trio://sampler/from-step-2",
+            )
+
+            artifacts.finish(state, sampler_step=2)
+
+            names = {
+                item["name"]
+                for item in json.loads(paths.artifacts.read_text())["artifacts"]
+            }
+            self.assertNotIn("sampler_checkpoint", names)
+
+    def test_explicit_result_path_is_preserved_and_indexed_as_external(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifacts = self.artifacts(root / "runs")
+            explicit = root / "reports" / "result.json"
+            artifacts.set_result_path(explicit)
+
+            paths = artifacts.start()
+            artifacts.finish(SFTState(global_step=1, optimizer_steps=1))
+
+            items = {
+                item["name"]: item
+                for item in json.loads(paths.artifacts.read_text())["artifacts"]
+            }
+            self.assertEqual(paths.result, explicit)
+            self.assertTrue(explicit.is_file())
+            self.assertEqual(items["result"]["path"], str(explicit))
+            self.assertTrue(items["result"]["external"])
+
+    def test_explicit_metric_directory_is_preserved_without_mutating_config(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            external_logs = root / "external-logs"
+            artifacts = self.artifacts(
+                root / "runs",
+                reporting={"log_dir": str(external_logs)},
+            )
+
+            paths = artifacts.start()
+            saved = json.loads(paths.config.read_text())
+
+            self.assertEqual(paths.logs, external_logs)
+            self.assertEqual(artifacts.config.reporting.log_dir, str(external_logs))
+            self.assertEqual(saved["reporting"]["log_dir"], str(external_logs))
+
+    def test_failure_marks_previous_checkpoint_as_latest_not_final(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts = self.artifacts(Path(directory) / "runs")
+            paths = artifacts.start()
+            manifest = Path(directory) / "state.json"
+            manifest.write_text("{}\n", encoding="utf-8")
+            state = SFTState(
+                global_step=2,
+                checkpoint_path="trio://previous/actor",
+                checkpoint_manifest_path=str(manifest),
+            )
+
+            artifacts.fail(RuntimeError("remote\nfailed"), state)
+
+            result = json.loads(paths.result.read_text())
+            index = json.loads(paths.artifacts.read_text())
+            items = {item["name"]: item for item in index["artifacts"]}
+            self.assertEqual(result["status"], "failed")
+            self.assertEqual(result["error"]["message"], "remote failed")
+            self.assertNotIn("actor_checkpoint", items)
+            self.assertFalse(items["latest_actor_checkpoint"]["final"])
+            self.assertIn("latest_state_manifest", items)
+            self.assertNotIn("state_manifest", items)
+
+    def test_failure_persistence_never_replaces_the_training_exception(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts = self.artifacts(Path(directory) / "runs")
+            artifacts.start()
+            training_error = RuntimeError("training failed")
+
+            with patch(
+                "triotune.utils.artifacts.write_json_atomic",
+                side_effect=OSError("disk unavailable"),
+            ):
+                artifacts.fail_safely(training_error, SFTState(global_step=1))
+
+            notes = getattr(training_error, "__notes__", [])
+            self.assertTrue(
+                any("Artifact failure reporting also failed" in note for note in notes)
+            )
+
+    def test_agent_episode_path_and_config_secrets_are_resolved_safely(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "runs"
+            config = SFTConfig(
+                model=ModelConfig("example/model", 8),
+                train_dataset={
+                    "loader_options": {"api_key": "private-value"}
+                },
+                output={"root_dir": str(root)},
+            )
+            artifacts = RunArtifacts(
+                "agent-sft",
+                config,
+                model="example/model",
+                lora_rank=8,
+                train_dataset=[],
+                eval_dataset=None,
+            )
+
+            paths = artifacts.start(agent_config=AgentConfig())
+            saved = json.loads(paths.config.read_text())
+
+            self.assertFalse(paths.episodes.exists())
+            self.assertEqual(saved["agent"]["log_path"], str(paths.episodes))
+            self.assertEqual(
+                saved["train_dataset"]["loader_options"]["api_key"],
+                "<redacted>",
+            )
+
+    def test_custom_non_file_agent_logger_does_not_claim_an_episode_path(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            artifacts = self.artifacts(Path(directory) / "runs")
+
+            paths = artifacts.start(
+                agent_config=AgentConfig(),
+                create_episodes=False,
+            )
+            saved = json.loads(paths.config.read_text())
+
+            self.assertIsNone(paths.episodes)
+            self.assertIsNone(saved["agent"]["log_path"])
+            self.assertNotIn(
+                "episodes",
+                {item["name"] for item in json.loads(paths.artifacts.read_text())["artifacts"]},
+            )
+
+    def test_streaming_metadata_does_not_advance_the_dataset(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            rows = _StreamingRows()
+            config = SFTConfig(output={"root_dir": str(Path(directory) / "runs")})
+            artifacts = RunArtifacts(
+                "sft",
+                config,
+                model="example/model",
+                lora_rank=8,
+                train_dataset=rows,
+                eval_dataset=None,
+            )
+
+            paths = artifacts.start()
+            run = json.loads(paths.run.read_text())
+
+            self.assertEqual(rows.iterations, 0)
+            self.assertEqual(run["datasets"]["train"]["source"], "iterable")
+            self.assertIsNone(run["datasets"]["train"]["rows"])
+
+    def test_ppo_preset_name_is_retained_for_directory_identity(self) -> None:
+        config = PPOConfig.for_algorithm("reinforce_baseline")
+        self.assertEqual(config.algorithm_name, "reinforce-baseline")
+        self.assertEqual(PPOConfig().algorithm_name, "ppo-family")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,7 +1,9 @@
 """Contracts for truthful, side-effect-free run lifecycle summaries."""
 
 import io
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from triotune.agentrl import AgentConfig
@@ -82,6 +84,7 @@ class RunLifecycleTests(unittest.TestCase):
                 sampler_checkpoint_path="trio://sampler/10",
             ),
             metrics_path="output/logs/metrics-run.jsonl",
+            sampler_step=10,
         )
 
         output = stream.getvalue()
@@ -143,7 +146,8 @@ class RunLifecycleTests(unittest.TestCase):
         output = stream.getvalue()
         self.assertIn("RuntimeError: remote request failed", output)
         self.assertIn("last_completed_step: 3", output)
-        self.assertNotIn("actor_checkpoint", output)
+        self.assertIn("last_actor_checkpoint: trio://previous", output)
+        self.assertNotIn("[INFO:triotune] actor_checkpoint:", output)
         self.assertNotIn("final checkpoint", output)
 
     def test_pause_labels_the_manifest_as_a_resume_point(self) -> None:
@@ -178,6 +182,10 @@ class RunLifecycleTests(unittest.TestCase):
 
     def test_agent_summary_uses_explicit_episode_limits(self) -> None:
         stream = io.StringIO()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        episodes = Path(directory.name) / "episodes.jsonl"
+        episodes.touch()
         config = PPOConfig(model=ModelConfig("example/model", 8))
         agent = AgentConfig(
             limits={
@@ -187,7 +195,7 @@ class RunLifecycleTests(unittest.TestCase):
                 "max_context_tokens": 1024,
             },
             max_concurrency=6,
-            log_path="output/episodes.jsonl",
+            log_path=str(episodes),
         )
         reporter = RunReporter(
             "agent-ppo-family",
@@ -207,7 +215,7 @@ class RunLifecycleTests(unittest.TestCase):
         self.assertIn("max_turns: 4", output)
         self.assertIn("max_generated_tokens: 512", output)
         self.assertIn("rollout_concurrency: 6", output)
-        self.assertIn("episodes: output/episodes.jsonl", output)
+        self.assertIn(f"episodes: {episodes}", output)
 
 
 if __name__ == "__main__":

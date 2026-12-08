@@ -67,6 +67,25 @@ optimizer: {learning_rate: 0.0001}
         with self.assertRaisesRegex(ValueError, "either positionally"):
             resolve_sft_settings(namespace)
 
+    def test_output_options_override_automatic_defaults(self) -> None:
+        namespace = build_parser().parse_args(
+            [
+                "sft",
+                "--base-model",
+                "example/model",
+                "--dataset",
+                "data.jsonl",
+                "--output-dir",
+                "/workspace/runs",
+                "--no-output",
+            ]
+        )
+
+        config = build_sft_config(namespace)
+
+        self.assertEqual(config.output.root_dir, "/workspace/runs")
+        self.assertFalse(config.output.enabled)
+
 
 if __name__ == "__main__":
     unittest.main()

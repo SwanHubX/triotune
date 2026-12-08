@@ -5,6 +5,7 @@ import json
 import math
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -32,6 +33,28 @@ from triotune.utils.scoring import (
 
 
 class LoggingTests(unittest.TestCase):
+    def test_deferred_metrics_create_no_backend_or_history_until_start(self):
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "triotune.utils.metrics.swanlab.init"
+        ) as init:
+            log_dir = f"{directory}/logs"
+            config = PPOConfig(report_to="swanlab", log_dir=log_dir)
+            api = MetricsAPI.from_config(
+                config,
+                default_name="deferred",
+                metadata={"model": "example/model"},
+                defer_start=True,
+            )
+
+            self.assertIsNone(api.history_path)
+            self.assertFalse(Path(log_dir).exists())
+            init.assert_not_called()
+
+            api.start()
+
+            self.assertTrue(Path(api.history_path).is_file())
+            init.assert_called_once()
+
     def test_sparse_metrics_have_independent_counts_and_windows(self):
         window = {}
         accumulate_metrics(window, {"loss": 2.0, "grad_norm": 4.0})

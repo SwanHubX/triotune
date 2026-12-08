@@ -21,6 +21,7 @@ from tqdm import tqdm
 from ..api.cli_args import OPDConfig
 from ..api.client_api import call_async, optimizer_params
 from ..dataset import prepare_prompt
+from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, training_limit
 from ..utils.dataloader import iter_batches, num_batches
 from ..utils.lifecycle import RunReporter
@@ -499,6 +500,18 @@ class OPDTrainer:
                 "sampling_top_k": -1,
             },
             logging_step=self.args.logging_step,
+            defer_start=True,
+        )
+        self._artifacts = RunArtifacts(
+            "opd",
+            self.args,
+            model=self.model,
+            lora_rank=lora_rank,
+            train_dataset=self.train_dataset,
+            eval_dataset=self.eval_dataset,
+            metadata={
+                "teachers": [spec.model for spec in self.teacher_specs],
+            },
         )
         self._run_reporter = RunReporter(
             "opd",
@@ -511,6 +524,30 @@ class OPDTrainer:
         )
 
         self._checkpoint.restore(self)
+
+    def _ensure_run_started(
+        self,
+        *,
+        algorithm: str = "opd",
+        agent_config: Any | None = None,
+        episode_path: str | None = None,
+        create_episodes: bool = True,
+    ) -> None:
+        """Start local artifacts and metrics for built-in or AgentRL loops."""
+
+        paths = self._artifacts.start(
+            algorithm=algorithm,
+            agent_config=agent_config,
+            episode_path=episode_path,
+            create_episodes=create_episodes,
+        )
+        if paths is None:
+            self._metrics_api.start()
+        else:
+            self._metrics_api.start(log_dir=str(paths.logs))
+        self._artifacts.register_local(
+            "metrics", self._metrics_api.history_path, kind="metrics"
+        )
 
     @property
     def tokenizer(self):
@@ -815,9 +852,18 @@ class OPDTrainer:
 
     async def step_async(self, rows: Sequence[Mapping[str, Any]]) -> OPDResult:
         """Generate fresh student completions and perform one optimizer update."""
+        self._ensure_run_started()
+        self._run_reporter.start(
+            metrics_path=self._metrics_api.history_path,
+            artifact_paths=self._artifacts.display_paths(include_result=False),
+        )
         self._enter()
         try:
-            return await self._step_async(rows)
+            result = await self._step_async(rows)
+            self._artifacts.snapshot(
+                self.state, metrics_path=self._metrics_api.history_path
+            )
+            return result
         finally:
             self._busy = False
 
@@ -911,12 +957,17 @@ class OPDTrainer:
     ) -> OPDResult:
         """Public update entry point for turns collected by AgentRL."""
 
+        self._ensure_run_started()
         self._enter()
         try:
-            return await self._step_rollouts_async(
+            result = await self._step_rollouts_async(
                 rollouts,
                 prompt_count=prompt_count,
             )
+            self._artifacts.snapshot(
+                self.state, metrics_path=self._metrics_api.history_path
+            )
+            return result
         finally:
             self._busy = False
 
@@ -956,12 +1007,27 @@ class OPDTrainer:
         state: str = "success",
         error: str | None = None,
         flush: bool = True,
+        finalize_artifacts: bool = True,
     ) -> None:
         """Finalize the reporter owned by an external AgentRL training loop."""
 
         if flush:
             self._flush_log()
         self._finish_run(state, error, flush=False)
+        if not finalize_artifacts:
+            return
+        if state == "success":
+            self._artifacts.finish(
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+                sampler_step=self._sampler_checkpoint.saved_step,
+            )
+            self._run_reporter.complete(
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+                artifact_paths=self._artifacts.display_paths(include_result=True),
+                sampler_step=self._sampler_checkpoint.saved_step,
+            )
 
     # ------------------------------------------------------------------
     # Validation: sampled student versus fixed teacher
@@ -1051,7 +1117,11 @@ class OPDTrainer:
         limit, paused = training_limit(
             self.args, self.state.global_step, stop_after_step
         )
-        self._run_reporter.start(metrics_path=self._metrics_api.history_path)
+        self._ensure_run_started()
+        self._run_reporter.start(
+            metrics_path=self._metrics_api.history_path,
+            artifact_paths=self._artifacts.display_paths(include_result=False),
+        )
         self._checkpoint.begin()
         self._enter()
         started = time.perf_counter()
@@ -1133,11 +1203,17 @@ class OPDTrainer:
                 self._checkpoint.publish(self)
         except BaseException as error:
             self._finish_run("crashed", str(error))
+            self._artifacts.fail_safely(
+                error,
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+            )
             progress.close()
             self._run_reporter.failed(
                 error,
                 self.state,
                 metrics_path=self._metrics_api.history_path,
+                artifact_paths=self._artifacts.display_paths(include_result=True),
             )
             raise
         else:
@@ -1148,10 +1224,18 @@ class OPDTrainer:
             self._busy = False
             self._checkpoint.end()
             progress.close()
+        self._artifacts.finish(
+            self.state,
+            status="paused" if paused else "success",
+            metrics_path=self._metrics_api.history_path,
+            sampler_step=self._sampler_checkpoint.saved_step,
+        )
         self._run_reporter.complete(
             self.state,
             paused=paused,
             metrics_path=self._metrics_api.history_path,
+            artifact_paths=self._artifacts.display_paths(include_result=True),
+            sampler_step=self._sampler_checkpoint.saved_step,
         )
         return self.state
 

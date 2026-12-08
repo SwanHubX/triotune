@@ -37,7 +37,7 @@ from ...utils.terminal import (
 from ...utils.exception_compat import add_exception_note
 from ...utils.lifecycle import RunReporter
 from ..config import AgentConfig
-from ..diagnostics.logging import JsonlEvaluationSummaryLogger
+from ..diagnostics.logging import JsonlEpisodeLogger, JsonlEvaluationSummaryLogger
 from ..rollout.workflow import AgentRolloutBatch, AgentRolloutWorkflow
 from ..runtime.sampling import (
     SamplingSnapshot,
@@ -172,6 +172,7 @@ class AgentOPDTrainingLoop:
             self.config,
             limits=self.workflow.runner.limits,
         )
+        self._reporting_agent = reporting_agent
         self._run_reporter = RunReporter(
             "agent-opd",
             trainer.args,
@@ -247,6 +248,41 @@ class AgentOPDTrainingLoop:
         self._seed_offset = seed_offset
         self._last_eval_step = state["last_eval_step"]
         self.update_history = list(state["updates"])
+
+    def _ensure_artifacts(self, *, training: bool = False):
+        """Bind one Agent OPD run and preserve any explicit episode logger."""
+
+        configured_logger_path = getattr(self.workflow.logger, "path", None)
+        self.trainer._ensure_run_started(
+            algorithm="agent-opd",
+            agent_config=self._reporting_agent,
+            episode_path=(
+                str(configured_logger_path)
+                if configured_logger_path is not None
+                else None
+            ),
+            create_episodes=(
+                self.workflow.logger is None or configured_logger_path is not None
+            ),
+        )
+        artifact_paths = self.trainer._artifacts.paths
+        if (
+            training
+            and artifact_paths is not None
+            and artifact_paths.episodes is not None
+        ):
+            artifact_paths.episodes.touch(exist_ok=True)
+        if self.workflow.logger is None and artifact_paths is not None:
+            self.workflow.logger = JsonlEpisodeLogger(artifact_paths.episodes)
+        episodes_path = getattr(self.workflow.logger, "path", None)
+        if self.evaluation_logger is None and episodes_path is not None:
+            self.evaluation_logger = JsonlEvaluationSummaryLogger(
+                Path(episodes_path).with_name("eval-episodes.jsonl")
+            )
+        self.trainer._artifacts.register_local(
+            "episodes", episodes_path, kind="episodes"
+        )
+        return episodes_path
 
     def _seed(self, row_count: int, attempts: int) -> int | None:
         """Reserve disjoint per-turn seed ranges for future collection calls."""
@@ -349,6 +385,7 @@ class AgentOPDTrainingLoop:
         dataset = trainer.eval_dataset if dataset is None else dataset
         if dataset is None:
             raise ValueError("Agent OPD evaluation requires an eval dataset.")
+        self._ensure_artifacts()
         attempts = (
             self.config.evaluation.num_generations or trainer.args.num_generations
         )
@@ -422,6 +459,11 @@ class AgentOPDTrainingLoop:
         )
         write_progress_metrics(progress, metrics, AGENT_EVAL_FIELDS)
         await trainer.publish_metrics(metrics)
+        trainer._artifacts.register_local(
+            "evaluation_episodes",
+            getattr(self.evaluation_logger, "path", None),
+            kind="evaluation_episodes",
+        )
         self._last_eval_step = trainer.state.global_step
         return metrics
 
@@ -429,6 +471,7 @@ class AgentOPDTrainingLoop:
         """Consume task rows once and return the trainer's final OPD state."""
 
         trainer = self.trainer
+        episodes_path = None
         if trainer.train_dataset is None:
             raise ValueError("Agent OPD training requires a train dataset.")
         if (
@@ -442,7 +485,11 @@ class AgentOPDTrainingLoop:
             trainer.state.global_step,
             stop_after_step,
         )
-        self._run_reporter.start(metrics_path=trainer._metrics_api.history_path)
+        episodes_path = self._ensure_artifacts(training=True)
+        self._run_reporter.start(
+            metrics_path=trainer._metrics_api.history_path,
+            artifact_paths=trainer._artifacts.display_paths(include_result=False),
+        )
         trainer._checkpoint.begin()
         initial_step = trainer.state.global_step
         try:
@@ -507,10 +554,17 @@ class AgentOPDTrainingLoop:
             # Final evaluation progress belongs to the same saved weights even
             # when sampler exports are disabled or already saved this step.
             trainer._checkpoint.publish(trainer)
-            await trainer.close(flush=not paused)
+            await trainer.close(
+                flush=not paused,
+                finalize_artifacts=False,
+            )
         except BaseException as error:
             try:
-                await trainer.close(state="crashed", error=str(error))
+                await trainer.close(
+                    state="crashed",
+                    error=str(error),
+                    finalize_artifacts=False,
+                )
             except Exception as cleanup_error:  # noqa: BLE001
                 add_exception_note(
                     error, f"Reporter cleanup also failed: {cleanup_error}"
@@ -521,20 +575,46 @@ class AgentOPDTrainingLoop:
                 add_exception_note(
                     error, f"Agent resource cleanup also failed: {cleanup_error}"
                 )
+            trainer._artifacts.register_local(
+                "evaluation_episodes",
+                getattr(self.evaluation_logger, "path", None),
+                kind="evaluation_episodes",
+            )
+            trainer._artifacts.fail_safely(
+                error,
+                trainer.state,
+                metrics_path=trainer._metrics_api.history_path,
+                episodes_path=str(episodes_path) if episodes_path is not None else None,
+            )
             self._run_reporter.failed(
                 error,
                 trainer.state,
                 metrics_path=trainer._metrics_api.history_path,
-                episodes_path=self.config.log_path,
+                episodes_path=str(episodes_path) if episodes_path is not None else None,
+                artifact_paths=trainer._artifacts.display_paths(include_result=True),
             )
             raise
         else:
             await self.workflow.close()
+            trainer._artifacts.register_local(
+                "evaluation_episodes",
+                getattr(self.evaluation_logger, "path", None),
+                kind="evaluation_episodes",
+            )
+            trainer._artifacts.finish(
+                trainer.state,
+                status="paused" if paused else "success",
+                metrics_path=trainer._metrics_api.history_path,
+                episodes_path=str(episodes_path) if episodes_path is not None else None,
+                sampler_step=trainer._sampler_checkpoint.saved_step,
+            )
             self._run_reporter.complete(
                 trainer.state,
                 paused=paused,
                 metrics_path=trainer._metrics_api.history_path,
-                episodes_path=self.config.log_path,
+                episodes_path=str(episodes_path) if episodes_path is not None else None,
+                artifact_paths=trainer._artifacts.display_paths(include_result=True),
+                sampler_step=trainer._sampler_checkpoint.saved_step,
             )
         finally:
             trainer._checkpoint.end()

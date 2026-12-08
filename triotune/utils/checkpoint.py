@@ -404,6 +404,8 @@ class TrainingCheckpoint:
         # may extend the run; inferred decay horizons must remain unchanged.
         values.pop("checkpoint")
         reporting = values.pop("reporting")
+        values.pop("output", None)
+        values.pop("algorithm_name", None)
         values["logging_step"] = reporting["logging_step"]
         values["training"].pop("max_steps")
         # Zero disables the opt-in objective and is semantically identical to

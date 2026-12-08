@@ -210,7 +210,12 @@ class RunReporter:
             self._info("generations_per_prompt", args.num_generations)
             self._info("max_completion_tokens", args.max_tokens)
 
-    def start(self, *, metrics_path: str | None = None) -> None:
+    def start(
+        self,
+        *,
+        metrics_path: str | None = None,
+        artifact_paths: Mapping[str, str] | None = None,
+    ) -> None:
         """Print the pre-training summary once."""
 
         if self._started:
@@ -218,6 +223,10 @@ class RunReporter:
         self._started = True
         self._write(f"***** TrioTune {self._display_name} run *****")
         self._info("command", launch_command())
+        for name in ("run_dir", "config", "run", "artifacts", "episodes"):
+            value = (artifact_paths or {}).get(name)
+            if value is not None:
+                self._info(name, value)
         self._write()
         self._info("model", self.model)
         if self.reference_model is not None:
@@ -278,7 +287,12 @@ class RunReporter:
             self._info("metrics", metrics_path)
         if self.args.checkpoint.state_dir is not None:
             self._info("state_manifests", self.args.checkpoint.state_dir)
-        if self.agent_config is not None and self.agent_config.log_path is not None:
+        if (
+            self.agent_config is not None
+            and self.agent_config.log_path is not None
+            and "episodes" not in (artifact_paths or {})
+            and Path(self.agent_config.log_path).expanduser().exists()
+        ):
             self._info("episodes", self.agent_config.log_path)
 
     def _artifact_fields(
@@ -288,6 +302,7 @@ class RunReporter:
         metrics_path: str | None,
         episodes_path: str | None,
         manifest_label: str = "state_manifest",
+        sampler_step: int | None = None,
     ) -> None:
         """Print only paths that exist in public state or configured logging."""
 
@@ -298,6 +313,8 @@ class RunReporter:
             (manifest_label, "checkpoint_manifest_path"),
         ):
             value = getattr(state, attribute, None)
+            if label == "sampler_checkpoint" and sampler_step != state.global_step:
+                continue
             if value is not None:
                 self._info(label, value)
         if metrics_path is not None:
@@ -312,6 +329,8 @@ class RunReporter:
         paused: bool = False,
         metrics_path: str | None = None,
         episodes_path: str | None = None,
+        artifact_paths: Mapping[str, str] | None = None,
+        sampler_step: int | None = None,
     ) -> None:
         """Print a success or orderly-pause summary once."""
 
@@ -334,7 +353,12 @@ class RunReporter:
             metrics_path=metrics_path,
             episodes_path=episodes_path,
             manifest_label="resume_manifest" if paused else "state_manifest",
+            sampler_step=sampler_step,
         )
+        for name in ("result", "artifacts"):
+            value = (artifact_paths or {}).get(name)
+            if value is not None:
+                self._info(name, value)
 
     def failed(
         self,
@@ -343,6 +367,7 @@ class RunReporter:
         *,
         metrics_path: str | None = None,
         episodes_path: str | None = None,
+        artifact_paths: Mapping[str, str] | None = None,
     ) -> None:
         """Print failure context without calling the latest save "final"."""
 
@@ -356,7 +381,22 @@ class RunReporter:
         self._write(f"***** TrioTune {self._display_name} failed *****")
         self._write(f"[ERROR:triotune] error: {type(error).__name__}: {message}")
         self._info("last_completed_step", getattr(state, "global_step", 0))
+        for label, attribute in (
+            ("last_actor_checkpoint", "checkpoint_path"),
+            ("last_critic_checkpoint", "critic_checkpoint_path"),
+            ("last_sampler_checkpoint", "sampler_checkpoint_path"),
+        ):
+            value = getattr(state, attribute, None)
+            if value is not None:
+                self._info(label, value)
+        manifest = getattr(state, "checkpoint_manifest_path", None)
+        if manifest is not None:
+            self._info("last_state_manifest", manifest)
         if metrics_path is not None:
             self._info("metrics", metrics_path)
         if episodes_path is not None:
             self._info("episodes", episodes_path)
+        for name in ("result", "artifacts"):
+            value = (artifact_paths or {}).get(name)
+            if value is not None:
+                self._info(name, value)

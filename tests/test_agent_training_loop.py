@@ -50,7 +50,11 @@ class AgentTrainingTests(unittest.IsolatedAsyncioTestCase):
     async def test_two_updates_refresh_snapshots_and_share_agent_execution_with_evaluation(
         self,
     ):
-        trainer, client = self.trainer()
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        trainer, client = self.trainer(
+            output={"root_dir": str(Path(directory.name) / "runs")}
+        )
         with patch("triotune.agentrl.training.loop.tqdm"):
             state = await AgentTrainingLoop(trainer, calculator_workflow()).train()
         self.assertEqual(state.global_step, 2)
@@ -61,6 +65,10 @@ class AgentTrainingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.metrics["eval/agent/episodes"], 2)
         self.assertEqual(state.metrics["agent/system_failure_rate"], 0)
         self.assertTrue(state.checkpoint_path.startswith("trio://"))
+        paths = trainer._artifacts.paths
+        self.assertEqual(paths.run_dir.parent.name, "agent-grpo")
+        self.assertTrue(paths.episodes.is_file())
+        self.assertEqual(json.loads(paths.result.read_text())["status"], "success")
         call = next(call for call in client.calls if call[0] == "custom")
         self.assertTrue(
             any(-100 in datum.loss_fn_inputs["target_tokens"].data for datum in call[1])

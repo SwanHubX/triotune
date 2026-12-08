@@ -25,6 +25,7 @@ from ..dataset import (
     prepare_preference,
     prepare_prompt,
 )
+from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import (
     TrainingCheckpoint,
     save_checkpoint,
@@ -91,6 +92,7 @@ class DPOTrainer:
         ):
             raise ValueError("ref_model must be a PyTRIO base-model ID when provided.")
         self.model = model.strip()
+        self.lora_rank = lora_rank
         self.ref_model = ref_model.strip() if ref_model is not None else self.model
         self.train_dataset = train_dataset
         self.eval_dataset = eval_dataset
@@ -136,6 +138,16 @@ class DPOTrainer:
                 "lora_rank": lora_rank,
             },
             logging_step=self.args.logging_step,
+            defer_start=True,
+        )
+        self._artifacts = RunArtifacts(
+            "dpo",
+            self.args,
+            model=self.model,
+            lora_rank=lora_rank,
+            train_dataset=self.train_dataset,
+            eval_dataset=self.eval_dataset,
+            metadata={"reference_model": self.ref_model},
         )
         self._run_reporter = RunReporter(
             "dpo",
@@ -148,6 +160,22 @@ class DPOTrainer:
         )
 
         self._checkpoint.restore(self)
+
+    def _ensure_run_started(self) -> None:
+        """Start local artifacts, metrics, and terminal reporting idempotently."""
+
+        paths = self._artifacts.start()
+        if paths is None:
+            self._metrics_api.start()
+        else:
+            self._metrics_api.start(log_dir=str(paths.logs))
+        self._artifacts.register_local(
+            "metrics", self._metrics_api.history_path, kind="metrics"
+        )
+        self._run_reporter.start(
+            metrics_path=self._metrics_api.history_path,
+            artifact_paths=self._artifacts.display_paths(include_result=False),
+        )
 
     # ------------------------------------------------------------------
     # Preference preparation and model scoring
@@ -468,6 +496,22 @@ class DPOTrainer:
         self._checkpoint.publish(self)
         return path
 
+    def close(self) -> None:
+        """Finalize metrics and artifacts for callers driving individual steps."""
+
+        self._finish_run("success")
+        self._artifacts.finish(
+            self.state,
+            metrics_path=self._metrics_api.history_path,
+            sampler_step=self._sampler_checkpoint.saved_step,
+        )
+        self._run_reporter.complete(
+            self.state,
+            metrics_path=self._metrics_api.history_path,
+            artifact_paths=self._artifacts.display_paths(include_result=True),
+            sampler_step=self._sampler_checkpoint.saved_step,
+        )
+
     def _save_state(self) -> str:
         """Save policy weights and optimizer state for the current step."""
 
@@ -487,6 +531,7 @@ class DPOTrainer:
     def step(self, rows: Sequence[Mapping[str, Any]]) -> DPOResult:
         """Score one preference batch, backpropagate DPO loss, and optimize."""
 
+        self._ensure_run_started()
         self._checkpoint.require_training_loop()
         started = time.perf_counter()
         pairs = self._preferences(rows)
@@ -513,11 +558,16 @@ class DPOTrainer:
             "time/forward_backward": update.forward_seconds,
             "time/optim": update.optimizer_seconds,
         })
-        return self._finish_step(metrics, len(pairs), started)
+        result = self._finish_step(metrics, len(pairs), started)
+        self._artifacts.snapshot(
+            self.state, metrics_path=self._metrics_api.history_path
+        )
+        return result
 
     async def step_async(self, rows: Sequence[Mapping[str, Any]]) -> DPOResult:
         """Asynchronous counterpart to :meth:`step`."""
 
+        self._ensure_run_started()
         self._checkpoint.require_training_loop()
         started = time.perf_counter()
         pairs = self._preferences(rows)
@@ -572,6 +622,9 @@ class DPOTrainer:
         self._checkpoint.publish(self)
         if self._sampler_checkpoint.due(self.state.global_step):
             await self.save_sampler_checkpoint_async()
+        self._artifacts.snapshot(
+            self.state, metrics_path=self._metrics_api.history_path
+        )
         return result
 
     def _log_final_checkpoint(self) -> None:
@@ -724,7 +777,7 @@ class DPOTrainer:
             raise ValueError("train_dataset is required for train().")
         started = time.perf_counter()
         limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
-        self._run_reporter.start(metrics_path=self._metrics_api.history_path)
+        self._ensure_run_started()
         self._checkpoint.begin()
         batches = iter_batches(self._checkpoint.rows(self), self.args.batch_size)
         progress = tqdm(
@@ -780,11 +833,17 @@ class DPOTrainer:
                 self._checkpoint.publish(self)
         except BaseException as error:
             self._finish_run("crashed", str(error))
+            self._artifacts.fail_safely(
+                error,
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+            )
             progress.close()
             self._run_reporter.failed(
                 error,
                 self.state,
                 metrics_path=self._metrics_api.history_path,
+                artifact_paths=self._artifacts.display_paths(include_result=True),
             )
             raise
         else:
@@ -792,10 +851,18 @@ class DPOTrainer:
         finally:
             self._checkpoint.end()
             progress.close()
+        self._artifacts.finish(
+            self.state,
+            status="paused" if paused else "success",
+            metrics_path=self._metrics_api.history_path,
+            sampler_step=self._sampler_checkpoint.saved_step,
+        )
         self._run_reporter.complete(
             self.state,
             paused=paused,
             metrics_path=self._metrics_api.history_path,
+            artifact_paths=self._artifacts.display_paths(include_result=True),
+            sampler_step=self._sampler_checkpoint.saved_step,
         )
         return self.state
 
@@ -806,7 +873,7 @@ class DPOTrainer:
             raise ValueError("train_dataset is required for train_async().")
         started = time.perf_counter()
         limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
-        self._run_reporter.start(metrics_path=self._metrics_api.history_path)
+        self._ensure_run_started()
         self._checkpoint.begin()
         batches = iter_batches(self._checkpoint.rows(self), self.args.batch_size)
         progress = tqdm(
@@ -862,11 +929,17 @@ class DPOTrainer:
                 self._checkpoint.publish(self)
         except BaseException as error:
             self._finish_run("crashed", str(error))
+            self._artifacts.fail_safely(
+                error,
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+            )
             progress.close()
             self._run_reporter.failed(
                 error,
                 self.state,
                 metrics_path=self._metrics_api.history_path,
+                artifact_paths=self._artifacts.display_paths(include_result=True),
             )
             raise
         else:
@@ -874,9 +947,17 @@ class DPOTrainer:
         finally:
             self._checkpoint.end()
             progress.close()
+        self._artifacts.finish(
+            self.state,
+            status="paused" if paused else "success",
+            metrics_path=self._metrics_api.history_path,
+            sampler_step=self._sampler_checkpoint.saved_step,
+        )
         self._run_reporter.complete(
             self.state,
             paused=paused,
             metrics_path=self._metrics_api.history_path,
+            artifact_paths=self._artifacts.display_paths(include_result=True),
+            sampler_step=self._sampler_checkpoint.saved_step,
         )
         return self.state

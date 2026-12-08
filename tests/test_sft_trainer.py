@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -157,6 +159,30 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
     def test_reporting_uses_configured_logging_interval(self) -> None:
         trainer = self.trainer(logging_step=3)
         self.assertEqual(trainer._metrics_api._logging_step, 3)
+
+    async def test_step_starts_artifacts_and_close_finalizes_result(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "runs"
+            trainer = self.trainer(output={"root_dir": str(root)})
+            self.assertFalse(root.exists())
+
+            await trainer.step([{"text": "ab"}])
+            paths = trainer._artifacts.paths
+            running = json.loads(paths.run.read_text())
+            self.assertEqual(running["status"], "running")
+            self.assertTrue(trainer._metrics_api.history_path)
+
+            await trainer.close()
+            result = json.loads(paths.result.read_text())
+            self.assertEqual(result["status"], "success")
+            self.assertEqual(result["global_step"], 1)
+
+    async def test_disabled_output_preserves_no_default_history_behavior(self) -> None:
+        trainer = self.trainer(output={"enabled": False})
+        await trainer.step([{"text": "ab"}])
+
+        self.assertIsNone(trainer._artifacts.paths)
+        self.assertIsNone(trainer._metrics_api.history_path)
 
     async def test_optimizer_submitted_before_forward_result(self) -> None:
         trainer = self.trainer()
@@ -404,20 +430,23 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
         with patch("triotune.utils.metrics.swanlab.init") as init:
             self.trainer()
             init.assert_not_called()
-            self.trainer(report_to="swanlab")
+            trainer = self.trainer(report_to="swanlab", output={"enabled": False})
+            trainer._ensure_run_started()
             defaults = init.call_args.kwargs
             for key in ("workspace", "tags", "log_dir"):
                 self.assertIsNone(defaults[key])
             self.assertEqual(defaults["name"], "test-model-sft")
 
             with tempfile.TemporaryDirectory() as folder:
-                self.trainer(
+                trainer = self.trainer(
                     report_to="swanlab",
                     workspace="team",
                     tags=["sft", "huanhuan"],
                     run_name="custom-run",
                     log_dir=folder,
+                    output={"enabled": False},
                 )
+                trainer._ensure_run_started()
                 custom = init.call_args.kwargs
                 self.assertEqual(custom["workspace"], "team")
                 self.assertEqual(custom["tags"], ["sft", "huanhuan"])

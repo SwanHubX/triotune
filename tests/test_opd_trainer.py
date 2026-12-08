@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import math
+import tempfile
 import unittest
 from dataclasses import fields
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -304,6 +307,21 @@ class OPDTrainerTests(unittest.TestCase):
     def trainer(self, **kwargs):
         return OPDTrainer("student", "teacher", args=OPDConfig(**kwargs))
 
+    def test_step_starts_artifacts_and_close_finalizes_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "runs"
+            trainer = self.trainer(output={"root_dir": str(root)})
+            self.assertFalse(root.exists())
+
+            trainer.step([{"messages": "P"}])
+            paths = trainer._artifacts.paths
+            self.assertEqual(json.loads(paths.run.read_text())["status"], "running")
+
+            asyncio.run(trainer.close())
+            self.assertEqual(
+                json.loads(paths.result.read_text())["status"], "success"
+            )
+
     def test_eval_dataset_schedule_in_sync_and_async_training(self):
         rows = [{"messages": "P"}]
         for async_mode in (False, True):
@@ -541,8 +559,8 @@ class OPDTrainerTests(unittest.TestCase):
             return_value=self.run,
         ):
             trainer = self.trainer(report_to="swanlab", logging_step=10, batch_size=1)
-        trainer.train_dataset = [{"messages": "P"}] * 2
-        trainer.train()
+            trainer.train_dataset = [{"messages": "P"}] * 2
+            trainer.train()
         self.assertEqual(self.run.finished, "success")
         self.assertEqual(self.run.logs[0][1], 2)
         self.assertIn("distill/reverse_kl_sampled", self.run.logs[0][0])
@@ -553,10 +571,10 @@ class OPDTrainerTests(unittest.TestCase):
             return_value=self.run,
         ):
             trainer = self.trainer(report_to="swanlab")
-        self.service.training.fail_forward = True
-        trainer.train_dataset = [{"messages": "P"}]
-        with self.assertRaises(RuntimeError):
-            trainer.train()
+            self.service.training.fail_forward = True
+            trainer.train_dataset = [{"messages": "P"}]
+            with self.assertRaises(RuntimeError):
+                trainer.train()
         self.assertEqual(self.run.finished, "crashed")
 
     def test_teacher_scoring_overlaps_unfinished_rollouts(self):
