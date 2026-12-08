@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import itertools
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +28,14 @@ from tqdm import tqdm
 
 from ...trainer.opd.contracts import OPDResult, OPDRollout
 from ...utils.checkpoint import training_limit
+from ...utils.terminal import (
+    AGENT_EVAL_FIELDS,
+    AGENT_OPD_TRAIN_FIELDS,
+    write_progress_metrics,
+    write_step_progress,
+)
 from ...utils.exception_compat import add_exception_note
+from ...utils.lifecycle import RunReporter
 from ..config import AgentConfig
 from ..diagnostics.logging import JsonlEvaluationSummaryLogger
 from ..rollout.workflow import AgentRolloutBatch, AgentRolloutWorkflow
@@ -161,6 +168,20 @@ class AgentOPDTrainingLoop:
         self.trainer = trainer
         self.workflow = workflow
         self.config = config or AgentConfig()
+        reporting_agent = replace(
+            self.config,
+            limits=self.workflow.runner.limits,
+        )
+        self._run_reporter = RunReporter(
+            "agent-opd",
+            trainer.args,
+            model=trainer.model,
+            lora_rank=trainer.lora_rank,
+            train_dataset=trainer.train_dataset,
+            eval_dataset=trainer.eval_dataset,
+            teacher_models=[spec.model for spec in trainer.teacher_specs],
+            agent_config=reporting_agent,
+        )
         if self.config.async_rollouts:
             raise ValueError(
                 "Vanilla Agent OPD currently requires synchronous fresh rollouts."
@@ -367,7 +388,8 @@ class AgentOPDTrainingLoop:
             total=len(rows),
             desc="Agent OPD eval",
             unit="task",
-            leave=False,
+            leave=True,
+            dynamic_ncols=True,
         ) as progress:
             # A single queue spans the entire validation set. Completed tasks
             # immediately free a model slot instead of waiting for every task
@@ -398,6 +420,7 @@ class AgentOPDTrainingLoop:
                 prefix="eval/agent",
             )
         )
+        write_progress_metrics(progress, metrics, AGENT_EVAL_FIELDS)
         await trainer.publish_metrics(metrics)
         self._last_eval_step = trainer.state.global_step
         return metrics
@@ -419,6 +442,7 @@ class AgentOPDTrainingLoop:
             trainer.state.global_step,
             stop_after_step,
         )
+        self._run_reporter.start(metrics_path=trainer._metrics_api.history_path)
         trainer._checkpoint.begin()
         initial_step = trainer.state.global_step
         try:
@@ -430,25 +454,20 @@ class AgentOPDTrainingLoop:
                 initial=initial_step,
                 desc="Agent OPD train",
                 unit="step",
+                dynamic_ncols=True,
+                leave=False,
             ) as progress:
                 while limit is None or trainer.state.global_step < limit:
                     batch_rows = list(itertools.islice(rows, trainer.args.batch_size))
                     if not batch_rows:
                         break
                     update = await self.collect_and_update(batch_rows)
-                    progress.set_postfix(
-                        {
-                            label: f"{update.result.metrics[name]:.4f}"
-                            for label, name in (
-                                ("loss", "train/loss"),
-                                ("reverse_kl", "distill/reverse_kl_sampled"),
-                                ("turns", "data/completions"),
-                            )
-                            if name in update.result.metrics
-                        },
-                        refresh=False,
-                    )
                     progress.update(1)
+                    write_step_progress(
+                        progress,
+                        update.result.metrics,
+                        AGENT_OPD_TRAIN_FIELDS,
+                    )
                     if (
                         trainer.eval_dataset is not None
                         and trainer.args.eval_steps > 0
@@ -502,9 +521,21 @@ class AgentOPDTrainingLoop:
                 add_exception_note(
                     error, f"Agent resource cleanup also failed: {cleanup_error}"
                 )
+            self._run_reporter.failed(
+                error,
+                trainer.state,
+                metrics_path=trainer._metrics_api.history_path,
+                episodes_path=self.config.log_path,
+            )
             raise
         else:
             await self.workflow.close()
+            self._run_reporter.complete(
+                trainer.state,
+                paused=paused,
+                metrics_path=trainer._metrics_api.history_path,
+                episodes_path=self.config.log_path,
+            )
         finally:
             trainer._checkpoint.end()
         return trainer.state

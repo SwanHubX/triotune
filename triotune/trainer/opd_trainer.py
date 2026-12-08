@@ -23,8 +23,15 @@ from ..api.client_api import call_async, optimizer_params
 from ..dataset import prepare_prompt
 from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, training_limit
 from ..utils.dataloader import iter_batches, num_batches
+from ..utils.lifecycle import RunReporter
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
+from ..utils.terminal import (
+    OPD_EVAL_FIELDS,
+    OPD_TRAIN_FIELDS,
+    write_progress_metrics,
+    write_step_progress,
+)
 from ..utils.token_usage import compute_train_tokens
 from ..utils.updates import run_update_async
 from .opd.contracts import (
@@ -314,6 +321,7 @@ class OPDTrainer:
         ):
             raise ValueError("lora_rank must be a positive integer.")
         self.model = model.strip()
+        self.lora_rank = lora_rank
         if not isinstance(teacher_group_key, str) or not teacher_group_key.strip():
             raise ValueError("teacher_group_key must be a non-empty string.")
         self.teacher_group_key = teacher_group_key.strip()
@@ -491,6 +499,15 @@ class OPDTrainer:
                 "sampling_top_k": -1,
             },
             logging_step=self.args.logging_step,
+        )
+        self._run_reporter = RunReporter(
+            "opd",
+            self.args,
+            model=self.model,
+            lora_rank=lora_rank,
+            train_dataset=self.train_dataset,
+            eval_dataset=self.eval_dataset,
+            teacher_models=[spec.model for spec in self.teacher_specs],
         )
 
         self._checkpoint.restore(self)
@@ -981,7 +998,7 @@ class OPDTrainer:
         )
         totals = _OPDMetricTotals()
         batch_size = self.args.eval_batch_size or self.args.batch_size
-        for rows in tqdm(
+        progress = tqdm(
             self._evaluation_batches(dataset),
             total=num_batches(
                 dataset,
@@ -990,13 +1007,16 @@ class OPDTrainer:
             ),
             desc="OPD eval",
             unit="batch",
-        ):
+            dynamic_ncols=True,
+        )
+        for rows in progress:
             prompts = await asyncio.to_thread(self._prompts, rows)
             scored = await self._rollout_and_score(prompts, sampler)
             totals.add(scored, prompt_count=len(prompts))
         if totals.prompt_count == 0 or totals.token_count == 0:
             raise ValueError("eval_dataset must contain trainable OPD prompts.")
         metrics = self._metric_reducer.evaluation_totals(totals)
+        write_progress_metrics(progress, metrics, OPD_EVAL_FIELDS)
         return self._publish_evaluation(metrics)
 
     async def evaluate_async(
@@ -1031,6 +1051,7 @@ class OPDTrainer:
         limit, paused = training_limit(
             self.args, self.state.global_step, stop_after_step
         )
+        self._run_reporter.start(metrics_path=self._metrics_api.history_path)
         self._checkpoint.begin()
         self._enter()
         started = time.perf_counter()
@@ -1040,6 +1061,8 @@ class OPDTrainer:
             initial=initial_step,
             desc="OPD train",
             unit="step",
+            dynamic_ncols=True,
+            leave=False,
         )
         try:
             if self.train_dataset is None:
@@ -1052,20 +1075,8 @@ class OPDTrainer:
                 if not rows:
                     break
                 result = await self._step_async(rows)
-                progress.set_postfix(
-                    {
-                        label: f"{result.metrics[name]:.4f}"
-                        for label, name in (
-                            ("loss", "train/loss"),
-                            ("reverse_kl", "distill/reverse_kl_sampled"),
-                            ("grad_norm", "optim/grad_norm"),
-                            ("tokens", "usage/train_tokens_total"),
-                        )
-                        if name in result.metrics
-                    },
-                    refresh=False,
-                )
                 progress.update(1)
+                write_step_progress(progress, result.metrics, OPD_TRAIN_FIELDS)
                 if (
                     self.eval_dataset is not None
                     and self.args.eval_steps > 0
@@ -1122,6 +1133,12 @@ class OPDTrainer:
                 self._checkpoint.publish(self)
         except BaseException as error:
             self._finish_run("crashed", str(error))
+            progress.close()
+            self._run_reporter.failed(
+                error,
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+            )
             raise
         else:
             if not paused:
@@ -1131,6 +1148,11 @@ class OPDTrainer:
             self._busy = False
             self._checkpoint.end()
             progress.close()
+        self._run_reporter.complete(
+            self.state,
+            paused=paused,
+            metrics_path=self._metrics_api.history_path,
+        )
         return self.state
 
     def _run_sync(self, method: Any, *args: Any, **kwargs: Any) -> Any:

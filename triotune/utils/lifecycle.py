@@ -1,0 +1,362 @@
+"""Truthful terminal summaries for a TrioTune training lifecycle.
+
+The reporter is intentionally presentation-only.  It reads public trainer
+configuration and state, but it never loads a model, tokenizes an example,
+consumes an iterable dataset, creates an output directory, or constructs a
+checkpoint URI.  Those boundaries keep terminal output observational: adding
+or removing a summary cannot change training behavior.
+"""
+
+from __future__ import annotations
+
+import shlex
+import sys
+from collections.abc import Iterable, Mapping, Sequence, Sized
+from pathlib import Path
+from typing import Any, TextIO
+
+from tqdm import tqdm
+
+
+_SENSITIVE_OPTIONS = {
+    "api-key",
+    "apikey",
+    "auth-token",
+    "password",
+    "passwd",
+    "secret",
+    "token",
+}
+_NON_COMMAND_ENTRYPOINTS = {
+    "-c",
+    "ipykernel_launcher.py",
+    "py.test",
+    "pytest",
+    "unittest",
+}
+
+
+def _is_sensitive_option(value: str) -> bool:
+    """Return whether an argv option name conventionally carries a secret."""
+
+    name = value.lstrip("-").split("=", 1)[0].lower().replace("_", "-")
+    return name in _SENSITIVE_OPTIONS or any(
+        name.endswith("-" + marker) for marker in _SENSITIVE_OPTIONS
+    )
+
+
+def _redacted_argv(argv: Sequence[str]) -> list[str]:
+    """Copy argv while hiding values attached to common secret options.
+
+    Both ``--api-key value`` and ``--api-key=value`` forms are handled.  The
+    option name remains visible so the reported command is still useful for
+    diagnosing which launch settings were supplied.
+    """
+
+    redacted: list[str] = []
+    hide_next = False
+    for raw in argv:
+        value = str(raw)
+        if hide_next:
+            redacted.append("<redacted>")
+            hide_next = False
+            continue
+        if value.startswith("-") and _is_sensitive_option(value):
+            if "=" in value:
+                redacted.append(value.split("=", 1)[0] + "=<redacted>")
+            else:
+                redacted.append(value)
+                hide_next = True
+            continue
+        redacted.append(value)
+    return redacted
+
+
+def launch_command() -> str:
+    """Return the observable Python entry command or ``python-api``.
+
+    Shell wrappers, aliases, environment assignments, and a preceding
+    ``uv run`` no longer exist in process state and therefore cannot be
+    reconstructed reliably.  Test runners and notebook kernels are reported
+    as API use instead of exposing their unrelated process arguments.
+    """
+
+    if not sys.argv:
+        return "python-api"
+    entry = sys.argv[0]
+    name = Path(entry).name
+    if (
+        not entry
+        or name in _NON_COMMAND_ENTRYPOINTS
+        or "pytest" in name
+        or "unittest" in name
+    ):
+        return "python-api"
+    if name.startswith("ipykernel"):
+        return "python-api"
+    return shlex.join([sys.executable, *_redacted_argv(sys.argv)])
+
+
+def _row_count(dataset: object) -> str:
+    """Read a declared sized-dataset count without advancing an iterator."""
+
+    if isinstance(dataset, Sized):
+        try:
+            return str(len(dataset))
+        except (OSError, RuntimeError, TypeError, ValueError):
+            # Third-party dataset wrappers occasionally implement a deferred
+            # or unavailable length despite advertising the Sized protocol.
+            pass
+    return "unknown"
+
+
+def _dataset_source(config: object, dataset: object) -> str:
+    """Describe a configured path or the materialized dataset's broad kind."""
+
+    path = getattr(config, "path", None)
+    if isinstance(path, str) and path.strip():
+        return path
+    return "in-memory" if isinstance(dataset, Sized) else "iterable"
+
+
+class RunReporter:
+    """Print one start and one terminal summary from already-owned facts.
+
+    ``algorithm`` is supplied by the concrete loop because PPO-family presets
+    are not retained in the current public configuration after construction.
+    Calling that family ``GRPO`` based on critic or normalization settings
+    would be an inference rather than a fact.
+    """
+
+    def __init__(
+        self,
+        algorithm: str,
+        args: Any,
+        *,
+        model: str,
+        lora_rank: int,
+        train_dataset: Iterable[Mapping[str, Any]] | None,
+        eval_dataset: Iterable[Mapping[str, Any]] | None,
+        reference_model: str | None = None,
+        teacher_models: Sequence[str] = (),
+        critic_enabled: bool | None = None,
+        agent_config: Any | None = None,
+        stream: TextIO | None = None,
+    ) -> None:
+        self.algorithm = algorithm.strip().lower()
+        self.args = args
+        self.model = model
+        self.lora_rank = lora_rank
+        self.train_dataset = train_dataset
+        self.eval_dataset = eval_dataset
+        self.reference_model = reference_model
+        self.teacher_models = tuple(teacher_models)
+        self.critic_enabled = critic_enabled
+        self.agent_config = agent_config
+        self.stream = stream or sys.stderr
+        self._started = False
+        self._finished = False
+
+    def _write(self, line: str = "") -> None:
+        """Write around active tqdm bars without affecting trainer outcomes."""
+
+        try:
+            tqdm.write(line, file=self.stream)
+        except OSError:
+            # Terminal reporting must never turn a completed remote update into
+            # a failed training run when stderr has been closed by a caller.
+            return
+
+    def _info(self, name: str, value: object) -> None:
+        self._write(f"[INFO:triotune] {name}: {value}")
+
+    @property
+    def _display_name(self) -> str:
+        """Render stable human-facing names without changing routing keys."""
+
+        return {
+            "sft": "SFT",
+            "dpo": "DPO",
+            "opd": "OPD",
+            "ppo-family": "PPO-family",
+            "agent-opd": "Agent OPD",
+            "agent-ppo-family": "Agent PPO-family",
+        }.get(self.algorithm, self.algorithm.replace("-", " ").upper())
+
+    def _dataset(self, name: str, config: object, dataset: object) -> None:
+        source = _dataset_source(config, dataset)
+        self._info(f"{name}_dataset", f"loaded (source={source}, rows={_row_count(dataset)})")
+
+    def _training_fields(self) -> None:
+        """Print only limits represented by the selected algorithm config."""
+
+        args = self.args
+        if self.algorithm == "sft":
+            self._info("max_context_tokens", args.max_length)
+            self._info("max_completion_tokens", "not_applicable")
+            self._info("max_in_flight", args.max_in_flight)
+        elif self.algorithm == "dpo":
+            self._info("max_context_tokens", args.max_length)
+            self._info("max_completion_tokens", "not_applicable")
+        elif "opd" in self.algorithm:
+            self._info("max_context_tokens", args.max_length)
+            self._info("max_completion_tokens", args.max_completion_length)
+            self._info("generations_per_prompt", args.num_generations)
+            self._info("importance_ratio_cap", args.importance_ratio_cap)
+        else:
+            # PPOConfig exposes a completion budget but no independent prompt
+            # context ceiling, so a context number would be fabricated here.
+            self._info("prompt_groups_per_step", args.batch_size)
+            self._info("generations_per_prompt", args.num_generations)
+            self._info("max_completion_tokens", args.max_tokens)
+
+    def start(self, *, metrics_path: str | None = None) -> None:
+        """Print the pre-training summary once."""
+
+        if self._started:
+            return
+        self._started = True
+        self._write(f"***** TrioTune {self._display_name} run *****")
+        self._info("command", launch_command())
+        self._write()
+        self._info("model", self.model)
+        if self.reference_model is not None:
+            reference = (
+                "base model" if self.reference_model == self.model else self.reference_model
+            )
+            self._info("reference_model", reference)
+        if self.teacher_models:
+            self._info("teacher_model", ", ".join(self.teacher_models))
+        if self.critic_enabled is not None:
+            self._info("critic", "enabled" if self.critic_enabled else "disabled")
+        self._info("adapter", f"LoRA(rank={self.lora_rank}, backend=PyTRIO)")
+        self._info("seed", self.args.seed)
+        self._write()
+        self._info("max_steps", self.args.max_steps)
+        self._info("batch_size", self.args.batch_size)
+        self._training_fields()
+
+        if self.agent_config is not None:
+            limits = self.agent_config.limits
+            self._info("agent_mode", "enabled")
+            self._info("max_turns", limits.max_turns)
+            self._info("max_generated_tokens", limits.max_generated_tokens)
+            self._info("rollout_concurrency", self.agent_config.max_concurrency)
+
+        self._write()
+        self._dataset("train", self.args.train_dataset, self.train_dataset)
+        if self.eval_dataset is None:
+            self._info("validation", "disabled")
+        else:
+            self._info("validation", "explicit_dataset")
+            self._dataset("val", self.args.valid_dataset, self.eval_dataset)
+
+        self._write()
+        self._info(
+            "eval_every",
+            f"{self.args.eval_steps} global steps"
+            if self.args.eval_steps
+            else "disabled",
+        )
+        self._info(
+            "checkpoint_every",
+            f"{self.args.save_every} global steps"
+            if self.args.save_every
+            else "final_only",
+        )
+        sampler = self.args.checkpoint.sampler
+        if sampler.enabled:
+            cadence = (
+                f"final step and every {sampler.save_every} steps"
+                if sampler.save_every
+                else "final step"
+            )
+            self._info("sampler_export", cadence)
+        else:
+            self._info("sampler_export", "disabled")
+        if metrics_path is not None:
+            self._info("metrics", metrics_path)
+        if self.args.checkpoint.state_dir is not None:
+            self._info("state_manifests", self.args.checkpoint.state_dir)
+        if self.agent_config is not None and self.agent_config.log_path is not None:
+            self._info("episodes", self.agent_config.log_path)
+
+    def _artifact_fields(
+        self,
+        state: Any,
+        *,
+        metrics_path: str | None,
+        episodes_path: str | None,
+        manifest_label: str = "state_manifest",
+    ) -> None:
+        """Print only paths that exist in public state or configured logging."""
+
+        for label, attribute in (
+            ("actor_checkpoint", "checkpoint_path"),
+            ("critic_checkpoint", "critic_checkpoint_path"),
+            ("sampler_checkpoint", "sampler_checkpoint_path"),
+            (manifest_label, "checkpoint_manifest_path"),
+        ):
+            value = getattr(state, attribute, None)
+            if value is not None:
+                self._info(label, value)
+        if metrics_path is not None:
+            self._info("metrics", metrics_path)
+        if episodes_path is not None:
+            self._info("episodes", episodes_path)
+
+    def complete(
+        self,
+        state: Any,
+        *,
+        paused: bool = False,
+        metrics_path: str | None = None,
+        episodes_path: str | None = None,
+    ) -> None:
+        """Print a success or orderly-pause summary once."""
+
+        if not self._started or self._finished:
+            return
+        self._finished = True
+        title_status = "paused" if paused else "completed"
+        run_status = "paused" if paused else "success"
+        self._write()
+        self._write(f"***** TrioTune {self._display_name} {title_status} *****")
+        self._info("status", run_status)
+        maximum = self.args.max_steps
+        step = state.global_step
+        self._info("global_step", f"{step}/{maximum}" if maximum is not None else step)
+        if hasattr(state, "optimizer_steps"):
+            self._info("optimizer_steps", state.optimizer_steps)
+        self._write()
+        self._artifact_fields(
+            state,
+            metrics_path=metrics_path,
+            episodes_path=episodes_path,
+            manifest_label="resume_manifest" if paused else "state_manifest",
+        )
+
+    def failed(
+        self,
+        error: BaseException,
+        state: Any,
+        *,
+        metrics_path: str | None = None,
+        episodes_path: str | None = None,
+    ) -> None:
+        """Print failure context without calling the latest save "final"."""
+
+        if not self._started or self._finished:
+            return
+        self._finished = True
+        message = " ".join(str(error).split())
+        if len(message) > 300:
+            message = message[:297] + "..."
+        self._write()
+        self._write(f"***** TrioTune {self._display_name} failed *****")
+        self._write(f"[ERROR:triotune] error: {type(error).__name__}: {message}")
+        self._info("last_completed_step", getattr(state, "global_step", 0))
+        if metrics_path is not None:
+            self._info("metrics", metrics_path)
+        if episodes_path is not None:
+            self._info("episodes", episodes_path)

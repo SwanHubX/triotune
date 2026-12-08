@@ -23,7 +23,14 @@ from tqdm import tqdm
 from ...trainer.ppo.rollout import filter_informative_groups
 from ...utils.checkpoint import training_limit
 from ...utils.dataloader import iter_batches, num_batches
+from ...utils.terminal import (
+    AGENT_EVAL_FIELDS,
+    AGENT_PPO_TRAIN_FIELDS,
+    write_progress_metrics,
+    write_step_progress,
+)
 from ...utils.exception_compat import add_exception_note
+from ...utils.lifecycle import RunReporter
 from ..config import AgentConfig
 from ..rollout.workflow import AgentRolloutBatch, AgentRolloutWorkflow
 from ..runtime.sampling import (
@@ -93,6 +100,21 @@ class AgentTrainingLoop:
         """
         self.trainer, self.workflow = trainer, workflow
         self.config = config or AgentConfig()
+        reporting_agent = replace(
+            self.config,
+            limits=self.workflow.runner.limits,
+        )
+        self._run_reporter = RunReporter(
+            "agent-ppo-family",
+            trainer.args,
+            model=trainer.model,
+            lora_rank=trainer.lora_rank,
+            train_dataset=trainer.train_dataset,
+            eval_dataset=trainer.eval_dataset,
+            reference_model=trainer.reference_model or trainer.model,
+            critic_enabled=trainer.args.use_critic,
+            agent_config=reporting_agent,
+        )
         self._custom_snapshot_factory = snapshot_factory is not None
         self.snapshot_factory = snapshot_factory or self._snapshot
         if batch_advantage_provider is not None and not callable(
@@ -204,7 +226,8 @@ class AgentTrainingLoop:
             total=num_batches(dataset, batch_size, max_batches=config.eval_max_batches),
             desc="Agent eval",
             unit="batch",
-            leave=False,
+            leave=True,
+            dynamic_ncols=True,
         ) as progress:
             for batch_rows in batches:
                 # Stable identities survive batching and policy refresh. Reject
@@ -263,6 +286,7 @@ class AgentTrainingLoop:
         metrics["usage/eval_sample_output_tokens_total"] = float(
             trainer._eval_sample_output_tokens
         )
+        write_progress_metrics(progress, metrics, AGENT_EVAL_FIELDS)
         await trainer.publish_metrics(metrics)
         self._last_eval_step = trainer.state.global_step
         return metrics
@@ -385,15 +409,12 @@ class AgentTrainingLoop:
             trainer._sample_output_tokens
         )
         await trainer.publish_metrics(batch_metrics)
-        progress.set_postfix(
-            {name: f"{value:.4f}" for name, value in {
-                "loss": metrics.get("train/loss", 0.0),
-                "reward": batch_metrics["agent/reward_mean"],
-                "success": batch_metrics["agent/success_rate"],
-            }.items()},
-            refresh=False,
-        )
         progress.update(1)
+        write_step_progress(
+            progress,
+            {**metrics, **batch_metrics},
+            AGENT_PPO_TRAIN_FIELDS,
+        )
         if (
             trainer.eval_dataset is not None
             and trainer.args.eval_steps > 0
@@ -578,6 +599,7 @@ class AgentTrainingLoop:
             if stop_after_step is not None and self.config.async_rollouts:
                 raise ValueError("Orderly pauses require synchronous agent rollouts.")
             await trainer.initialize()
+            self._run_reporter.start(metrics_path=trainer._metrics.history_path)
             initial_step = trainer.state.global_step
             limit, paused = training_limit(config, initial_step, stop_after_step)
             trainer._checkpoint.begin()
@@ -589,6 +611,8 @@ class AgentTrainingLoop:
                 initial=initial_step,
                 desc="Agent PPO train",
                 unit="step",
+                dynamic_ncols=True,
+                leave=False,
             ) as progress:
                 while limit is None or trainer.state.global_step < limit:
                     if self.config.async_rollouts:
@@ -639,10 +663,26 @@ class AgentTrainingLoop:
                 add_exception_note(
                     exc, f"Agent resource cleanup also failed: {cleanup_error}"
                 )
+            self._run_reporter.failed(
+                exc,
+                trainer.state,
+                metrics_path=(
+                    trainer._metrics.history_path
+                    if trainer._metrics is not None
+                    else None
+                ),
+                episodes_path=self.config.log_path,
+            )
             raise
         else:
             await trainer.close(flush=not paused)
             await self.workflow.close()
+            self._run_reporter.complete(
+                trainer.state,
+                paused=paused,
+                metrics_path=trainer._metrics.history_path,
+                episodes_path=self.config.log_path,
+            )
         finally:
             trainer._checkpoint.end()
         return trainer.state

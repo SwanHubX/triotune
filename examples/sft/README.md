@@ -119,6 +119,15 @@ bash examples/sft/run_cli.sh \
 On success, the process exits with status 0, reports `global_step` as 1, and
 returns a training checkpoint.
 
+To keep stdout available for scripts while also saving the complete final
+`SFTState`, provide an explicit result file. Training and evaluation progress
+remain on stderr, and the parent directory is created when needed:
+
+```bash
+bash examples/sft/run_cli.sh \
+  --result-path output/gsm8k-sft/train_results.json
+```
+
 ## Python API Usage
 
 The Python entry point remains available:

@@ -32,8 +32,15 @@ from ..utils.checkpoint import (
     training_limit,
 )
 from ..utils.dataloader import iter_batches, num_batches
+from ..utils.lifecycle import RunReporter
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
+from ..utils.terminal import (
+    DPO_EVAL_FIELDS,
+    DPO_TRAIN_FIELDS,
+    write_progress_metrics,
+    write_step_progress,
+)
 from ..utils.scoring import (
     score_completion,
     score_completion_async,
@@ -129,6 +136,15 @@ class DPOTrainer:
                 "lora_rank": lora_rank,
             },
             logging_step=self.args.logging_step,
+        )
+        self._run_reporter = RunReporter(
+            "dpo",
+            self.args,
+            model=self.model,
+            lora_rank=lora_rank,
+            train_dataset=self.train_dataset,
+            eval_dataset=self.eval_dataset,
+            reference_model=self.ref_model,
         )
 
         self._checkpoint.restore(self)
@@ -272,7 +288,7 @@ class DPOTrainer:
         totals: dict[str, float] = {}
         pairs_total = 0
         batch_size = self.args.eval_batch_size or self.args.batch_size
-        for rows in tqdm(
+        progress = tqdm(
             self._evaluation_batches(dataset),
             total=num_batches(
                 dataset,
@@ -281,7 +297,9 @@ class DPOTrainer:
             ),
             desc="DPO eval",
             unit="batch",
-        ):
+            dynamic_ncols=True,
+        )
+        for rows in progress:
             pairs = self._preferences(rows)
             metrics = self._evaluation_metrics(
                 self._scores(policy_client, pairs), self._reference_scores(pairs)
@@ -297,6 +315,7 @@ class DPOTrainer:
             name: value / pairs_total for name, value in totals.items()
         }
         metrics["eval/pairs"] = float(pairs_total)
+        write_progress_metrics(progress, metrics, DPO_EVAL_FIELDS)
         return self._publish_evaluation(metrics)
 
     async def evaluate_async(
@@ -314,7 +333,7 @@ class DPOTrainer:
         totals: dict[str, float] = {}
         pairs_total = 0
         batch_size = self.args.eval_batch_size or self.args.batch_size
-        for rows in tqdm(
+        progress = tqdm(
             self._evaluation_batches(dataset),
             total=num_batches(
                 dataset,
@@ -323,7 +342,9 @@ class DPOTrainer:
             ),
             desc="DPO eval",
             unit="batch",
-        ):
+            dynamic_ncols=True,
+        )
+        for rows in progress:
             pairs = self._preferences(rows)
             policy, reference = await asyncio.gather(
                 self._scores_async(policy_client, pairs),
@@ -341,6 +362,7 @@ class DPOTrainer:
             name: value / pairs_total for name, value in totals.items()
         }
         metrics["eval/pairs"] = float(pairs_total)
+        write_progress_metrics(progress, metrics, DPO_EVAL_FIELDS)
         return self._publish_evaluation(metrics)
 
     # ------------------------------------------------------------------
@@ -552,21 +574,6 @@ class DPOTrainer:
             await self.save_sampler_checkpoint_async()
         return result
 
-    @staticmethod
-    def _progress_postfix(result: DPOResult) -> dict[str, str]:
-        """Select compact scalars for the terminal progress bar."""
-
-        return {
-            label: f"{result.metrics[name]:.4f}"
-            for label, name in (
-                ("loss", "train/loss"),
-                ("accuracy", "reward/accuracy"),
-                ("grad_norm", "optim/grad_norm"),
-                ("tokens", "usage/train_tokens_total"),
-            )
-            if name in result.metrics
-        }
-
     def _log_final_checkpoint(self) -> None:
         """Record the final checkpoint URI in configured metric outputs."""
 
@@ -717,6 +724,7 @@ class DPOTrainer:
             raise ValueError("train_dataset is required for train().")
         started = time.perf_counter()
         limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
+        self._run_reporter.start(metrics_path=self._metrics_api.history_path)
         self._checkpoint.begin()
         batches = iter_batches(self._checkpoint.rows(self), self.args.batch_size)
         progress = tqdm(
@@ -724,6 +732,8 @@ class DPOTrainer:
             initial=self.state.global_step,
             desc="DPO train",
             unit="step",
+            dynamic_ncols=True,
+            leave=False,
         )
         last_rows: list[Mapping[str, Any]] = []
         try:
@@ -737,8 +747,8 @@ class DPOTrainer:
                     break
                 result = self.step(rows)
                 last_rows = rows
-                progress.set_postfix(self._progress_postfix(result), refresh=False)
                 progress.update(1)
+                write_step_progress(progress, result.metrics, DPO_TRAIN_FIELDS)
                 if (
                     self.eval_dataset is not None
                     and self.args.eval_steps > 0
@@ -770,12 +780,23 @@ class DPOTrainer:
                 self._checkpoint.publish(self)
         except BaseException as error:
             self._finish_run("crashed", str(error))
+            progress.close()
+            self._run_reporter.failed(
+                error,
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+            )
             raise
         else:
             self._finish_run("success", flush=not paused)
         finally:
             self._checkpoint.end()
             progress.close()
+        self._run_reporter.complete(
+            self.state,
+            paused=paused,
+            metrics_path=self._metrics_api.history_path,
+        )
         return self.state
 
     async def train_async(self, *, stop_after_step: int | None = None) -> DPOState:
@@ -785,6 +806,7 @@ class DPOTrainer:
             raise ValueError("train_dataset is required for train_async().")
         started = time.perf_counter()
         limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
+        self._run_reporter.start(metrics_path=self._metrics_api.history_path)
         self._checkpoint.begin()
         batches = iter_batches(self._checkpoint.rows(self), self.args.batch_size)
         progress = tqdm(
@@ -792,6 +814,8 @@ class DPOTrainer:
             initial=self.state.global_step,
             desc="DPO train",
             unit="step",
+            dynamic_ncols=True,
+            leave=False,
         )
         last_rows: list[Mapping[str, Any]] = []
         try:
@@ -805,8 +829,8 @@ class DPOTrainer:
                     break
                 result = await self.step_async(rows)
                 last_rows = rows
-                progress.set_postfix(self._progress_postfix(result), refresh=False)
                 progress.update(1)
+                write_step_progress(progress, result.metrics, DPO_TRAIN_FIELDS)
                 if (
                     self.eval_dataset is not None
                     and self.args.eval_steps > 0
@@ -838,10 +862,21 @@ class DPOTrainer:
                 self._checkpoint.publish(self)
         except BaseException as error:
             self._finish_run("crashed", str(error))
+            progress.close()
+            self._run_reporter.failed(
+                error,
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+            )
             raise
         else:
             self._finish_run("success", flush=not paused)
         finally:
             self._checkpoint.end()
             progress.close()
+        self._run_reporter.complete(
+            self.state,
+            paused=paused,
+            metrics_path=self._metrics_api.history_path,
+        )
         return self.state

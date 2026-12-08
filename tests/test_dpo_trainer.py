@@ -204,7 +204,11 @@ class DPOTrainerTests(unittest.TestCase):
 
         init.assert_not_called()
         self.assertEqual(self.service.training.sampling_client_calls, 0)
-        progress.return_value.set_postfix.assert_called_once()
+        progress.return_value.refresh.assert_called_once()
+        self.assertIn(
+            "'loss': 0.5000",
+            progress.return_value.fp.write.call_args_list[-1].args[0],
+        )
         progress.return_value.update.assert_called_once_with(1)
 
     def test_rejects_unsupported_report_targets(self) -> None:
@@ -248,7 +252,12 @@ class DPOTrainerTests(unittest.TestCase):
         self.assertEqual(trainer.state.global_step, 0)
         self.assertEqual(
             progress.call_args.kwargs,
-            {"total": 1, "desc": "DPO eval", "unit": "batch"},
+            {
+                "total": 1,
+                "desc": "DPO eval",
+                "unit": "batch",
+                "dynamic_ncols": True,
+            },
         )
 
         with patch(
@@ -258,7 +267,12 @@ class DPOTrainerTests(unittest.TestCase):
             asyncio.run(trainer.evaluate_async(rows))
         self.assertEqual(
             async_progress.call_args.kwargs,
-            {"total": 1, "desc": "DPO eval", "unit": "batch"},
+            {
+                "total": 1,
+                "desc": "DPO eval",
+                "unit": "batch",
+                "dynamic_ncols": True,
+            },
         )
 
     def test_eval_dataset_schedule_in_sync_and_async_training(self) -> None:

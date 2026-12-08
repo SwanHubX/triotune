@@ -1,0 +1,214 @@
+"""Contracts for truthful, side-effect-free run lifecycle summaries."""
+
+import io
+import unittest
+from unittest.mock import patch
+
+from triotune.agentrl import AgentConfig
+from triotune.api import ModelConfig, PPOConfig, SFTConfig
+from triotune.trainer.sft.state import SFTState
+from triotune.utils.lifecycle import RunReporter, launch_command
+
+
+class _StreamingRows:
+    """One-shot iterable that records accidental preview consumption."""
+
+    def __init__(self) -> None:
+        self.iterations = 0
+
+    def __iter__(self):
+        self.iterations += 1
+        yield {"text": "private example"}
+
+
+class RunLifecycleTests(unittest.TestCase):
+    def test_launch_command_redacts_split_and_joined_secrets(self) -> None:
+        argv = [
+            "examples/train.py",
+            "--api-key",
+            "private key",
+            "--token=second-secret",
+            "--max-tokens",
+            "512",
+            "--config",
+            "path with spaces/config.yaml",
+        ]
+        with patch("sys.argv", argv), patch("sys.executable", "/usr/bin/python"):
+            command = launch_command()
+
+        self.assertIn("/usr/bin/python examples/train.py", command)
+        self.assertIn("--api-key '<redacted>'", command)
+        self.assertIn("--token=<redacted>", command)
+        self.assertNotIn("private key", command)
+        self.assertNotIn("second-secret", command)
+        self.assertIn("--max-tokens 512", command)
+        self.assertIn("'path with spaces/config.yaml'", command)
+
+    def test_notebook_and_test_runner_commands_are_python_api(self) -> None:
+        for entry in ("pytest", "python -m unittest", "ipykernel_launcher.py", ""):
+            with self.subTest(entry=entry), patch("sys.argv", [entry]):
+                self.assertEqual(launch_command(), "python-api")
+
+    def test_sft_reports_only_owned_config_dataset_and_artifact_facts(self) -> None:
+        stream = io.StringIO()
+        config = SFTConfig(
+            model=ModelConfig("example/model", 16),
+            train_dataset={"path": "data/train.jsonl"},
+            valid_dataset={"path": "data/valid.jsonl"},
+            training={"batch_size": 2, "max_steps": 10, "seed": 42},
+            checkpoint={
+                "save_every": 5,
+                "state_dir": "output/state",
+                "sampler": {"enabled": True, "save_every": 5},
+            },
+            evaluation={"steps": 5},
+        )
+        reporter = RunReporter(
+            "sft",
+            config,
+            model="example/model",
+            lora_rank=16,
+            train_dataset=[{"text": "a"}, {"text": "b"}],
+            eval_dataset=[{"text": "c"}],
+            stream=stream,
+        )
+        reporter.start(metrics_path="output/logs/metrics-run.jsonl")
+        reporter.complete(
+            SFTState(
+                global_step=10,
+                optimizer_steps=10,
+                checkpoint_path="trio://actor/10",
+                checkpoint_manifest_path="output/state/sft-step-10.json",
+                sampler_checkpoint_path="trio://sampler/10",
+            ),
+            metrics_path="output/logs/metrics-run.jsonl",
+        )
+
+        output = stream.getvalue()
+        self.assertIn("***** TrioTune SFT run *****", output)
+        self.assertIn("status: success", output)
+        self.assertIn("adapter: LoRA(rank=16, backend=PyTRIO)", output)
+        self.assertIn(
+            "train_dataset: loaded (source=data/train.jsonl, rows=2)", output
+        )
+        self.assertIn("validation: explicit_dataset", output)
+        self.assertIn("max_completion_tokens: not_applicable", output)
+        self.assertIn("actor_checkpoint: trio://actor/10", output)
+        self.assertIn("sampler_checkpoint: trio://sampler/10", output)
+        self.assertIn("state_manifest: output/state/sft-step-10.json", output)
+        self.assertNotIn("total parameters", output)
+        self.assertNotIn("system_prompt", output)
+
+    def test_streaming_dataset_is_not_consumed_for_reporting(self) -> None:
+        rows = _StreamingRows()
+        stream = io.StringIO()
+        config = SFTConfig(model=ModelConfig("example/model", 8))
+        reporter = RunReporter(
+            "sft",
+            config,
+            model="example/model",
+            lora_rank=8,
+            train_dataset=rows,
+            eval_dataset=None,
+            stream=stream,
+        )
+
+        reporter.start()
+
+        self.assertEqual(rows.iterations, 0)
+        self.assertIn(
+            "train_dataset: loaded (source=iterable, rows=unknown)",
+            stream.getvalue(),
+        )
+
+    def test_failure_reports_last_step_without_relabeling_checkpoint(self) -> None:
+        stream = io.StringIO()
+        config = SFTConfig(model=ModelConfig("example/model", 8))
+        reporter = RunReporter(
+            "sft",
+            config,
+            model="example/model",
+            lora_rank=8,
+            train_dataset=[],
+            eval_dataset=None,
+            stream=stream,
+        )
+        reporter.start()
+        reporter.failed(
+            RuntimeError("remote\nrequest failed"),
+            SFTState(global_step=3, checkpoint_path="trio://previous"),
+            metrics_path="metrics.jsonl",
+        )
+
+        output = stream.getvalue()
+        self.assertIn("RuntimeError: remote request failed", output)
+        self.assertIn("last_completed_step: 3", output)
+        self.assertNotIn("actor_checkpoint", output)
+        self.assertNotIn("final checkpoint", output)
+
+    def test_pause_labels_the_manifest_as_a_resume_point(self) -> None:
+        stream = io.StringIO()
+        config = SFTConfig(
+            model=ModelConfig("example/model", 8),
+            training={"max_steps": 10},
+        )
+        reporter = RunReporter(
+            "sft",
+            config,
+            model="example/model",
+            lora_rank=8,
+            train_dataset=[],
+            eval_dataset=None,
+            stream=stream,
+        )
+        reporter.start()
+        reporter.complete(
+            SFTState(
+                global_step=3,
+                checkpoint_manifest_path="output/state/sft-step-3.json",
+            ),
+            paused=True,
+        )
+
+        output = stream.getvalue()
+        self.assertIn("status: paused", output)
+        self.assertIn("global_step: 3/10", output)
+        self.assertIn("resume_manifest: output/state/sft-step-3.json", output)
+        self.assertNotIn("state_manifest:", output)
+
+    def test_agent_summary_uses_explicit_episode_limits(self) -> None:
+        stream = io.StringIO()
+        config = PPOConfig(model=ModelConfig("example/model", 8))
+        agent = AgentConfig(
+            limits={
+                "max_turns": 4,
+                "max_tokens_per_turn": 64,
+                "max_generated_tokens": 512,
+                "max_context_tokens": 1024,
+            },
+            max_concurrency=6,
+            log_path="output/episodes.jsonl",
+        )
+        reporter = RunReporter(
+            "agent-ppo-family",
+            config,
+            model="example/model",
+            lora_rank=8,
+            train_dataset=[],
+            eval_dataset=None,
+            agent_config=agent,
+            stream=stream,
+        )
+
+        reporter.start()
+
+        output = stream.getvalue()
+        self.assertIn("agent_mode: enabled", output)
+        self.assertIn("max_turns: 4", output)
+        self.assertIn("max_generated_tokens: 512", output)
+        self.assertIn("rollout_concurrency: 6", output)
+        self.assertIn("episodes: output/episodes.jsonl", output)
+
+
+if __name__ == "__main__":
+    unittest.main()

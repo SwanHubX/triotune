@@ -243,7 +243,12 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(trainer.state.global_step, 0)
         self.assertEqual(
             progress.call_args.kwargs,
-            {"total": 2, "desc": "SFT eval", "unit": "batch"},
+            {
+                "total": 2,
+                "desc": "SFT eval",
+                "unit": "batch",
+                "dynamic_ncols": True,
+            },
         )
 
     async def test_train_schedules_initial_and_periodic_validation_once(self) -> None:

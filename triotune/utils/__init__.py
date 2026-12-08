@@ -21,6 +21,7 @@ from .checkpoint import (
 )
 from .dataloader import iter_batches
 from .datums import causal_datum, materialize_datum, materialize_model_input
+from .lifecycle import RunReporter
 from .metrics import MetricsAPI, metric_name, normalize_metrics
 from .reporting import isolated_metrics
 from .scoring import completion_logprobs, score_completion, score_completion_async
@@ -33,6 +34,7 @@ sys.modules[f"{__name__}.client"] = client
 
 __all__ = [
     "MetricsAPI",
+    "RunReporter",
     "SampleTokens",
     "UpdateResult",
     "call",

@@ -17,8 +17,15 @@ from ..api.loss_api import BuiltinPyTrioObjective, LossSpec, SupervisedLossInput
 from ..dataset import SupervisedExample, prepare_sft
 from ..utils.checkpoint import TrainingCheckpoint, checkpoint_path, training_limit
 from ..utils.dataloader import iter_batches, num_batches
+from ..utils.lifecycle import RunReporter
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
+from ..utils.terminal import (
+    SFT_EVAL_FIELDS,
+    SFT_TRAIN_FIELDS,
+    write_progress_metrics,
+    write_step_progress,
+)
 from ..utils.token_usage import compute_train_tokens
 from .sft.state import SFTState
 
@@ -79,6 +86,14 @@ class SFTTrainer:
             default_name=f"{self.model.rsplit('/', 1)[-1]}-sft",
             metadata={"model": self.model, "lora_rank": lora_rank},
             logging_step=self.args.logging_step,
+        )
+        self._run_reporter = RunReporter(
+            "sft",
+            self.args,
+            model=self.model,
+            lora_rank=lora_rank,
+            train_dataset=self.train_dataset,
+            eval_dataset=self.eval_dataset,
         )
 
         self._checkpoint.restore(self)
@@ -164,7 +179,7 @@ class SFTTrainer:
         example_count = 0
         batch_count = 0
         batch_size = self.args.eval_batch_size or self.args.batch_size
-        for rows in tqdm(
+        progress = tqdm(
             self._evaluation_batches(dataset),
             total=num_batches(
                 dataset,
@@ -173,7 +188,9 @@ class SFTTrainer:
             ),
             desc="SFT eval",
             unit="batch",
-        ):
+            dynamic_ncols=True,
+        )
+        for rows in progress:
             examples, datums = self._prepare_datums(rows)
             response = await self._objective.forward_async(self._client, datums)
             raw = getattr(response, "metrics", {})
@@ -203,6 +220,9 @@ class SFTTrainer:
             "eval/examples": float(example_count),
             "eval/batches": float(batch_count),
         }
+        # Evaluation reports only its final validation aggregates. Optimizer
+        # values from the preceding training step would be stale here.
+        write_progress_metrics(progress, metrics, SFT_EVAL_FIELDS)
         return self._publish_evaluation(metrics)
 
     # ------------------------------------------------------------------
@@ -370,6 +390,7 @@ class SFTTrainer:
         if self.train_dataset is None:
             raise ValueError("train_dataset is required for train().")
         limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
+        self._run_reporter.start(metrics_path=self._metrics_api.history_path)
         self._checkpoint.begin()
         batches = iter_batches(self._checkpoint.rows(self), self.args.batch_size)
         progress = tqdm(
@@ -377,6 +398,8 @@ class SFTTrainer:
             initial=self.state.global_step,
             desc="SFT train",
             unit="step",
+            dynamic_ncols=True,
+            leave=False,
         )
         pending: list[asyncio.Task[dict[str, float]]] = []
         previous = None
@@ -389,19 +412,8 @@ class SFTTrainer:
 
             if not task.cancelled() and task.exception() is None:
                 metrics = task.result()
-                progress.set_postfix(
-                    {
-                        label: f"{metrics[name]:.4f}"
-                        for label, name in (
-                            ("loss", "train/loss"),
-                            ("grad_norm", "grad_norm"),
-                            ("tokens", "usage/train_tokens_total"),
-                        )
-                        if name in metrics
-                    },
-                    refresh=False,
-                )
                 progress.update(1)
+                write_step_progress(progress, metrics, SFT_TRAIN_FIELDS)
 
         try:
             if (
@@ -478,8 +490,19 @@ class SFTTrainer:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
             self._metrics_api.finish(state="crashed", error=str(error))
+            progress.close()
+            self._run_reporter.failed(
+                error,
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+            )
             raise
         finally:
             self._checkpoint.end()
             progress.close()
+        self._run_reporter.complete(
+            self.state,
+            paused=paused,
+            metrics_path=self._metrics_api.history_path,
+        )
         return self.state
