@@ -28,9 +28,29 @@ checkpoint:
   save_every: 2
   state_dir: output/checkpoints/sft-demo
   resume_from: null
+  sampler:
+    enabled: true
+    save_every: 2
+    ttl_seconds: null
 ```
 
 By default, paths are relative to the working directory where you run the command. In calculator experiment YAML files, paths are relative to the directory containing that YAML file.
+
+`checkpoint.save_every` saves model and optimizer state for continuation. The
+nested `checkpoint.sampler` block independently exports inference weights:
+
+- `enabled: true` enables sampler exports.
+- A positive `save_every` exports every N completed global steps and also at
+  successful training completion when the final step was not already exported.
+- `save_every: 0` exports only after successful training completion.
+- Omitting `ttl_seconds` or setting it to `null` delegates retention to PyTRIO;
+  set a positive number of seconds to request an explicit lifetime.
+
+Sampler exports contain only inference weights: PPO-family trainers export the
+actor, and OPD exports the student. They do not contain optimizer or critic
+state and cannot replace the JSON manifest used by `resume_from`. Launchers
+that accept `--config` read these fields from the referenced YAML; edit that
+file rather than adding a separate sampler flag to the command.
 
 ## 3. Run a complete SFT example
 
@@ -75,6 +95,11 @@ async def main():
             "save_every": 2,
             "state_dir": "output/checkpoints/sft-demo",
             "resume_from": args.resume_from,
+            "sampler": {
+                "enabled": True,
+                "save_every": 2,
+                "ttl_seconds": None,
+            },
         },
     )
     trainer = SFTTrainer(args=config, train_dataset=rows)

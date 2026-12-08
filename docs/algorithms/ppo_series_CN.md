@@ -583,9 +583,11 @@ loss_mask、reference_logprobs、token_rewards 和 turn_ids 都与 completion to
 save_checkpoint() 和 close()。同一个 trainer 不应并发执行多个 step()。
 
 评估由 evaluation.steps、before_train、after_train、batch_size 和 max_batches
-控制。checkpoint.save_every 按 rollout step 计数，设为 0 表示只保存最终 checkpoint。
-actor 与 critic URI 分别记录在 checkpoint/actor_path 和
-checkpoint/critic_path。
+控制。checkpoint.save_every 按 rollout step 计数，设为 0 表示只保存最终训练
+checkpoint。案例中的 checkpoint.sampler 独立导出仅含 actor 的推理权重：enabled
+开启导出，sampler.save_every 设置 global step 周期，0 表示只导出最终权重；
+sampler.ttl_seconds 省略或为 null 时使用 PyTRIO 的保留策略。sampler URI 返回在
+sampler_checkpoint_path 中，绝不包含 critic 或优化器状态。
 
 日志指标按 reward/*、train/*、policy/*、critic/*、eval/*、time/* 和
 usage/* 分组。usage/actor_train_tokens 与 usage/critic_train_tokens 包含重复 epoch

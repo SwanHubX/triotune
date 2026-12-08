@@ -89,6 +89,12 @@ Both launchers forward extra arguments to `train.py`, so a GRPO smoke run is:
 examples/agent/revisql/scripts/run-grpo-training.sh --steps 1 --train-limit 64
 ```
 
+Both trainer YAML files enable `checkpoint.sampler`. The current
+`sampler.save_every: 0` exports inference weights only after successful
+training completion; use a positive value for periodic global-step exports.
+Omitting `sampler.ttl_seconds` or setting it to `null` delegates retention to
+PyTRIO. These settings belong in the YAML and are not launcher flags.
+
 Other controlled algorithm overrides remain available through the shared
 training entry point.
 

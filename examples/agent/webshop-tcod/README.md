@@ -98,6 +98,13 @@ TCOD-B2F additionally requires a cache of successful teacher trajectories. Each 
 
 Run all commands from the repository root. Add --check-config to any training command to validate its configuration without starting WebShop or a model service.
 
+Every training YAML enables `checkpoint.sampler` for actor/student inference
+weights. `sampler.save_every` is an independent global-step interval; zero
+means successful-completion export only. Omit `sampler.ttl_seconds` or set it
+to `null` to use PyTRIO's retention policy. Edit these YAML fields before using
+the launchers; they are not extra command-line flags. PPO/GRPO exports never
+include critic state, and OPD exports the student rather than the teacher.
+
 **Before running an experiment with a GRPO-trained teacher, replace run_grpoexample, ckpt_samplerexample, and ckpt_trainexample in the relevant configuration with identifiers produced by your own GRPO run. Replace your-workspace with your SwanLab workspace name.**
 
 ### 1. GRPO Teacher
