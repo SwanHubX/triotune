@@ -131,6 +131,40 @@ curl --fail --location https://raw.githubusercontent.com/KMnO4-zx/huanhuan-chat/
 bash tests/scripts/train_sft_huanhuan.sh
 ```
 
+## TensorBoard SFT 指标对照
+
+安装 TensorBoard 可选依赖后，可以分别通过 CLI 和公开 Python API 跑 10、20、30
+步的 SFT 实验。每次运行都会把步数附加到 `run_name`，因此 TensorBoard 中会显示
+三个独立实验，而不会把不同训练混入同一个事件目录。
+
+CLI 方式：
+
+```bash
+bash tests/scripts/train_sft_tensorboard_cli.sh
+uv run --extra tensorboard tensorboard --logdir output/tensorboard-sft-cli
+```
+
+Python API 方式（脚本直接构造 `SFTConfig` 和 `SFTTrainer`）：
+
+```bash
+uv run --extra tensorboard python tests/scripts/train_sft_tensorboard_api.py
+uv run --extra tensorboard tensorboard --logdir output/tensorboard-sft-api
+```
+
+两个入口都支持自定义实验名前缀。CLI 使用环境变量，Python API 使用参数：
+
+```bash
+TENSORBOARD_RUN_PREFIX=my-cli-exp \
+  bash tests/scripts/train_sft_tensorboard_cli.sh
+
+uv run --extra tensorboard python tests/scripts/train_sft_tensorboard_api.py \
+  --run-name my-api-exp --steps 5 10
+```
+
+最终事件目录分别类似 `my-cli-exp-10-step/` 和 `my-api-exp-10-step/`。
+CLI 的日志根目录还可通过 `TENSORBOARD_LOG_DIR` 修改；Python API 使用
+`--log-dir` 修改。
+
 ## ms-swift SFT 终端对照
 
 下面的独立脚本使用仓库内的三条微型数据执行 5 个 ms-swift LoRA SFT
