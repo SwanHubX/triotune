@@ -10,6 +10,87 @@ from triotune.cli.main import build_parser
 
 
 class CLIConfigTests(unittest.TestCase):
+    def test_sft_training_evaluation_and_optimizer_options_are_routed(self) -> None:
+        config = build_sft_config(
+            build_parser().parse_args(
+                [
+                    "sft",
+                    "--eval-steps",
+                    "10",
+                    "--eval-before-train",
+                    "--no-eval-after-train",
+                    "--eval-batch-size",
+                    "2",
+                    "--eval-max-batches",
+                    "4",
+                    "--completion-only-loss",
+                    "--assistant-only-loss",
+                    "--no-add-eos-token",
+                    "--weight-decay",
+                    "0.01",
+                    "--grad-clip-norm",
+                    "1.0",
+                    "--lr-scheduler-type",
+                    "cosine",
+                    "--warmup-steps",
+                    "5",
+                ]
+            )
+        )
+
+        self.assertEqual(config.evaluation.steps, 10)
+        self.assertTrue(config.evaluation.before_train)
+        self.assertFalse(config.evaluation.after_train)
+        self.assertEqual(config.evaluation.batch_size, 2)
+        self.assertEqual(config.evaluation.max_batches, 4)
+        self.assertTrue(config.data.completion_only_loss)
+        self.assertTrue(config.data.assistant_only_loss)
+        self.assertFalse(config.data.add_eos_token)
+        self.assertEqual(config.optimizer.weight_decay, 0.01)
+        self.assertEqual(config.optimizer.grad_clip_norm, 1.0)
+        self.assertEqual(config.optimizer.scheduler.type, "cosine")
+        self.assertEqual(config.optimizer.scheduler.warmup_steps, 5)
+
+    def test_dataset_role_options_apply_to_every_source_in_the_role(self) -> None:
+        config = build_sft_config(
+            build_parser().parse_args(
+                [
+                    "sft",
+                    "--train-dataset",
+                    "one/data",
+                    "--train-dataset",
+                    "two/data",
+                    "--train-dataset-split",
+                    "train",
+                    "--train-dataset-shuffle",
+                    "--valid-dataset",
+                    "one/data:main#10",
+                    "--valid-dataset-split",
+                    "test",
+                    "--no-valid-dataset-shuffle",
+                ]
+            )
+        )
+
+        self.assertEqual([item.split for item in config.data.train_dataset], ["train", "train"])
+        self.assertTrue(all(item.shuffle for item in config.data.train_dataset))
+        self.assertEqual(config.data.valid_dataset[0].split, "test")
+        self.assertFalse(config.data.valid_dataset[0].shuffle)
+
+    def test_dataset_role_options_require_a_matching_source(self) -> None:
+        namespace = build_parser().parse_args(
+            ["sft", "--valid-dataset-split", "test"]
+        )
+        with self.assertRaisesRegex(ValueError, "require at least one"):
+            build_sft_config(namespace)
+
+    def test_deprecated_dataset_options_are_hidden_from_help(self) -> None:
+        help_text = build_parser()._subparsers._group_actions[0].choices["sft"].format_help()
+        self.assertIn("--train-dataset-split", help_text)
+        self.assertIn("--eval-steps", help_text)
+        self.assertNotIn("--dataset DATASET", help_text)
+        self.assertNotIn("--eval-dataset EVAL_DATASET", help_text)
+
     def test_new_dataset_options_populate_role_lists_and_default_to_hf(self) -> None:
         namespace = build_parser().parse_args(
             [

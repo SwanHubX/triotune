@@ -47,8 +47,20 @@ SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "adam_beta1": ("optimizer", "beta1"),
     "adam_beta2": ("optimizer", "beta2"),
     "adam_eps": ("optimizer", "eps"),
+    "weight_decay": ("optimizer", "weight_decay"),
+    "grad_clip_norm": ("optimizer", "grad_clip_norm"),
+    "lr_scheduler_type": ("optimizer", "scheduler", "type"),
+    "warmup_steps": ("optimizer", "scheduler", "warmup_steps"),
     "max_length": ("data", "max_length"),
+    "completion_only_loss": ("data", "completion_only_loss"),
+    "assistant_only_loss": ("data", "assistant_only_loss"),
+    "add_eos_token": ("data", "add_eos_token"),
     "max_in_flight": ("execution", "max_in_flight"),
+    "eval_steps": ("evaluation", "steps"),
+    "eval_before_train": ("evaluation", "before_train"),
+    "eval_after_train": ("evaluation", "after_train"),
+    "eval_batch_size": ("evaluation", "batch_size"),
+    "eval_max_batches": ("evaluation", "max_batches"),
     "save_steps": ("checkpoint", "save_every"),
     "state_dir": ("checkpoint", "state_dir"),
     "resume_from": ("checkpoint", "resume_from"),
@@ -60,6 +72,17 @@ SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "output_dir": ("output", "output_dir"),
     "output_root": ("output", "root_dir"),
     "output_enabled": ("output", "enabled"),
+}
+
+_DATASET_ROLE_OVERRIDES: dict[str, dict[str, str]] = {
+    "train_dataset": {
+        "train_dataset_split": "split",
+        "train_dataset_shuffle": "shuffle",
+    },
+    "valid_dataset": {
+        "valid_dataset_split": "split",
+        "valid_dataset_shuffle": "shuffle",
+    },
 }
 
 _CONFIG_PATH_ROUTES: tuple[tuple[str, ...], ...] = (
@@ -230,6 +253,27 @@ def resolve_sft_settings(namespace: argparse.Namespace) -> dict[str, Any]:
     for option, route in SFT_OPTION_ROUTES.items():
         if hasattr(namespace, option):
             _set_nested(settings, route, getattr(namespace, option))
+    data = settings.get("data")
+    for role, overrides in _DATASET_ROLE_OVERRIDES.items():
+        selected = {
+            field_name: getattr(namespace, option)
+            for option, field_name in overrides.items()
+            if hasattr(namespace, option)
+        }
+        if not selected:
+            continue
+        if not isinstance(data, dict) or not data.get(role):
+            options = ", ".join(f"--{name.replace('_', '-')}" for name in overrides)
+            raise ValueError(f"{options} require at least one --{role.replace('_', '-')} source.")
+        entries = data[role]
+        if isinstance(entries, (str, Mapping)):
+            entries = [entries]
+        normalized = []
+        for entry in entries:
+            item = {"source": entry} if isinstance(entry, str) else dict(entry)
+            item.update(selected)
+            normalized.append(item)
+        data[role] = normalized
     return settings
 
 

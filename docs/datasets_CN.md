@@ -353,8 +353,12 @@ JSON 注册表只能选择内置转换器。自定义 Python 转换器必须显�
     triotune sft \
       --base-model Qwen/Qwen3.5-4B \
       --train-dataset openai/gsm8k:main#1000 \
+      --train-dataset-shuffle \
       --train-dataset ms::AI-ModelScope/alpaca-gpt4-data-zh#500 \
       --valid-dataset openai/gsm8k:main#100 \
+      --valid-dataset-split test \
+      --eval-steps 10 \
+      --eval-batch-size 1 \
       --dataset-info ./data/dataset_info.json
 
 常用数据集 CLI 参数：
@@ -364,6 +368,10 @@ JSON 注册表只能选择内置转换器。自定义 Python 转换器必须显�
 | --train-dataset | 可重复传入的训练数据源 |
 | --valid-dataset | 可重复传入的验证数据源 |
 | --test-dataset | 可重复传入的测试数据源 |
+| --train-dataset-split | 覆盖所有 CLI 训练数据源的 split |
+| --valid-dataset-split | 覆盖所有 CLI 验证数据源的 split |
+| --train-dataset-shuffle | 随机化所有 CLI 训练数据源 |
+| --valid-dataset-shuffle | 随机化所有 CLI 验证数据源 |
 | --dataset-info | 可重复传入的外部注册表路径 |
 | --dataset-plugin | 可重复传入的可信 Python 转换器路径 |
 | --default-hub | huggingface 或 modelscope，默认 huggingface |
@@ -372,6 +380,18 @@ JSON 注册表只能选择内置转换器。自定义 Python 转换器必须显�
 | --dataset-seed | 数据随机化及切分种子 |
 | --dataset-strict | 遇到格式错误立即失败 |
 | --no-dataset-strict | 过滤格式错误的数据 |
+| --eval-steps | 每 N 个已完成 update 验证一次，零表示关闭周期验证 |
+| --eval-before-train | 第一次优化前执行验证 |
+| --eval-after-train | 对最终模型执行验证 |
+| --eval-batch-size | 单个验证 batch 的行数，默认复用训练 batch size |
+| --eval-max-batches | 单轮验证最多执行的 batch 数 |
+| --completion-only-loss | 对成对 SFT 数据屏蔽 prompt token |
+| --assistant-only-loss | messages 数据仅训练 assistant 区间 |
+| --add-eos-token | 为非对话原始数据补充 EOS |
+| --weight-decay | 提交给 PyTRIO AdamW 的 weight decay |
+| --grad-clip-norm | 远端全局梯度范数上限，零表示关闭 |
+| --lr-scheduler-type | constant、linear 或 cosine |
+| --warmup-steps | 学习率 warmup 使用的 optimizer update 数 |
 
 CLI 数据集参数会整体替换对应的 YAML 列表，不会在 YAML 后面隐式追加。
 可以使用 --print-config 检查最终生效的完整配置。

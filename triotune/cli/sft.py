@@ -79,18 +79,40 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser.add_argument(
         "--dataset",
         default=argparse.SUPPRESS,
-        help="Deprecated alias for one --train-dataset source.",
+        help=argparse.SUPPRESS,
     )
-    parser.add_argument("--dataset-split", default=argparse.SUPPRESS)
-    parser.add_argument("--dataset-max-examples", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--dataset-split", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
+    parser.add_argument(
+        "--dataset-max-examples",
+        type=int,
+        default=argparse.SUPPRESS,
+        help=argparse.SUPPRESS,
+    )
     parser.add_argument(
         "--dataset-shuffle",
         action=argparse.BooleanOptionalAction,
         default=argparse.SUPPRESS,
+        help=argparse.SUPPRESS,
     )
-    parser.add_argument("--eval-dataset", default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--eval-dataset", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
     parser.add_argument("--valid-dataset", action="append", default=argparse.SUPPRESS)
     parser.add_argument("--test-dataset", action="append", default=argparse.SUPPRESS)
+    parser.add_argument("--train-dataset-split", default=argparse.SUPPRESS)
+    parser.add_argument("--valid-dataset-split", default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--train-dataset-shuffle",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--valid-dataset-shuffle",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+    )
     parser.add_argument("--dataset-info", action="append", default=argparse.SUPPRESS)
     parser.add_argument("--dataset-plugin", action="append", default=argparse.SUPPRESS)
     parser.add_argument(
@@ -106,8 +128,17 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
         default=argparse.SUPPRESS,
     )
     parser.add_argument("--dataset-columns", type=_json_mapping, default=argparse.SUPPRESS)
-    parser.add_argument("--eval-dataset-split", default=argparse.SUPPRESS)
-    parser.add_argument("--eval-max-examples", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--eval-dataset-split",
+        default=argparse.SUPPRESS,
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--eval-max-examples",
+        type=int,
+        default=argparse.SUPPRESS,
+        help=argparse.SUPPRESS,
+    )
     parser.add_argument("--batch-size", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--max-steps", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--seed", type=int, default=argparse.SUPPRESS)
@@ -115,8 +146,44 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser.add_argument("--adam-beta1", type=float, default=argparse.SUPPRESS)
     parser.add_argument("--adam-beta2", type=float, default=argparse.SUPPRESS)
     parser.add_argument("--adam-eps", type=float, default=argparse.SUPPRESS)
+    parser.add_argument("--weight-decay", type=float, default=argparse.SUPPRESS)
+    parser.add_argument("--grad-clip-norm", type=float, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--lr-scheduler-type",
+        choices=("constant", "linear", "cosine"),
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument("--warmup-steps", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--max-length", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--completion-only-loss",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--assistant-only-loss",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--add-eos-token",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+    )
     parser.add_argument("--max-in-flight", type=int, default=argparse.SUPPRESS)
+    parser.add_argument("--eval-steps", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--eval-before-train",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--eval-after-train",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument("--eval-batch-size", type=int, default=argparse.SUPPRESS)
+    parser.add_argument("--eval-max-batches", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--save-steps", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--state-dir", default=argparse.SUPPRESS)
     parser.add_argument("--resume-from", default=argparse.SUPPRESS)
@@ -209,6 +276,12 @@ def run(namespace: argparse.Namespace) -> int:
         return 0
     if not config.data.train_dataset:
         raise ValueError("A training dataset is required; set data.train_dataset or --train-dataset.")
+    if (
+        config.evaluation.steps > 0 or config.evaluation.before_train
+    ) and not config.data.valid_dataset and not config.data.split_dataset_ratio:
+        raise ValueError(
+            "Periodic or pre-training evaluation requires data.valid_dataset or split_dataset_ratio."
+        )
 
     legacy_cli = hasattr(namespace, "dataset") and not hasattr(namespace, "train_dataset")
     if legacy_cli:

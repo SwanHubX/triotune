@@ -368,8 +368,12 @@ Provide multiple training sources directly:
     triotune sft \
       --base-model Qwen/Qwen3.5-4B \
       --train-dataset openai/gsm8k:main#1000 \
+      --train-dataset-shuffle \
       --train-dataset ms::AI-ModelScope/alpaca-gpt4-data-zh#500 \
       --valid-dataset openai/gsm8k:main#100 \
+      --valid-dataset-split test \
+      --eval-steps 10 \
+      --eval-batch-size 1 \
       --dataset-info ./data/dataset_info.json
 
 Useful dataset CLI options are:
@@ -379,6 +383,10 @@ Useful dataset CLI options are:
 | --train-dataset | Repeatable training source |
 | --valid-dataset | Repeatable validation source |
 | --test-dataset | Repeatable test source |
+| --train-dataset-split | Override the split for every CLI training source |
+| --valid-dataset-split | Override the split for every CLI validation source |
+| --train-dataset-shuffle | Shuffle every CLI training source |
+| --valid-dataset-shuffle | Shuffle every CLI validation source |
 | --dataset-info | Repeatable external registry path |
 | --dataset-plugin | Repeatable trusted Python converter path |
 | --default-hub | huggingface or modelscope; defaults to huggingface |
@@ -387,6 +395,18 @@ Useful dataset CLI options are:
 | --dataset-seed | Dataset shuffle and split seed |
 | --dataset-strict | Fail on malformed rows |
 | --no-dataset-strict | Filter malformed rows |
+| --eval-steps | Evaluate every N completed updates; zero disables periodic evaluation |
+| --eval-before-train | Evaluate before the first optimizer update |
+| --eval-after-train | Evaluate the final model |
+| --eval-batch-size | Rows in one validation batch; defaults to training batch size |
+| --eval-max-batches | Maximum batches in one validation pass |
+| --completion-only-loss | Mask prompt tokens for paired SFT rows |
+| --assistant-only-loss | Train only assistant spans in messages data |
+| --add-eos-token | Add EOS to raw non-conversational rows |
+| --weight-decay | AdamW weight decay submitted to PyTRIO |
+| --grad-clip-norm | Remote global gradient-norm ceiling; zero disables it |
+| --lr-scheduler-type | constant, linear, or cosine |
+| --warmup-steps | Optimizer updates used for LR warmup |
 
 CLI dataset options replace the corresponding YAML lists instead of appending
 to them. Use --print-config to inspect the complete effective configuration.

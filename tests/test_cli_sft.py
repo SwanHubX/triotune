@@ -41,6 +41,21 @@ class CLISFTTests(unittest.TestCase):
                 self.assertEqual(main(["--help"]), 0)
                 self.assertEqual(main(["sft", "--help"]), 0)
 
+    @patch("triotune.cli.sft.load_dataset_bundle", side_effect=AssertionError("must not load"))
+    @patch("triotune.cli.sft.SFTTrainer", side_effect=AssertionError("must not construct"))
+    def test_periodic_evaluation_requires_validation_data(self, trainer, load_bundle) -> None:
+        namespace = argparse.Namespace(
+            base_model="example/model",
+            train_dataset=["data.jsonl"],
+            eval_steps=1,
+            print_config=False,
+            output_format="text",
+        )
+        with self.assertRaisesRegex(ValueError, "requires data.valid_dataset"):
+            run(namespace)
+        load_bundle.assert_not_called()
+        trainer.assert_not_called()
+
     @patch("triotune.cli.sft.load_dataset_source", side_effect=([{"text": "ab"}], None))
     @patch("triotune.cli.sft.SFTTrainer", _FakeTrainer)
     def test_run_calls_only_the_public_train_coroutine(self, load_source) -> None:
