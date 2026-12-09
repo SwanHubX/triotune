@@ -23,6 +23,7 @@ from tqdm import tqdm
 
 from ..api.cli_args import PPOConfig
 from ..api.client_api import call_async
+from ..dataset import dataset_provenance_metadata
 from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, training_limit
 from ..utils.dataloader import iter_batches, num_batches
@@ -289,6 +290,9 @@ class PPOTrainer:
                 "model": self.model,
                 "lora_rank": self.lora_rank,
                 "components": ["actor", "critic"] if self._owns_critic else ["actor"],
+                "dataset_provenance": dataset_provenance_metadata(
+                    self.train_dataset, self.eval_dataset
+                ),
             },
             logging_steps=self.args.logging_steps,
             defer_start=True,

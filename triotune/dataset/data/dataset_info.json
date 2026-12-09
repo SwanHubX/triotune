@@ -1,0 +1,160 @@
+[
+  {
+    "dataset_name": "gsm8k",
+    "hf_dataset_id": "openai/gsm8k",
+    "default_subset": "main",
+    "default_split": "train",
+    "format": "response",
+    "columns": {
+      "question": "query",
+      "answer": "response"
+    },
+    "subsets": ["main", "socratic"],
+    "tags": ["sft", "math", "reasoning", "en"]
+  },
+  {
+    "dataset_name": "alpaca_gpt4_zh",
+    "hf_dataset_id": "llamafactory/alpaca_gpt4_zh",
+    "ms_dataset_id": "AI-ModelScope/alpaca-gpt4-data-zh",
+    "format": "alpaca",
+    "tags": ["sft", "zh"]
+  },
+  {
+    "dataset_name": "alpaca_gpt4_en",
+    "hf_dataset_id": "vicgalle/alpaca-gpt4",
+    "ms_dataset_id": "AI-ModelScope/alpaca-gpt4-data-en",
+    "format": "alpaca",
+    "tags": ["sft", "en"]
+  },
+  {
+    "dataset_name": "open_o1_sft",
+    "hf_dataset_id": "O1-OPEN/OpenO1-SFT",
+    "ms_dataset_id": "AI-ModelScope/OpenO1-SFT",
+    "format": "auto",
+    "tags": ["sft", "reasoning"]
+  },
+  {
+    "dataset_name": "ultrachat_200k",
+    "hf_dataset_id": "HuggingFaceH4/ultrachat_200k",
+    "ms_dataset_id": "swift/ultrachat_200k",
+    "default_split": "train_sft",
+    "format": "messages",
+    "tags": ["sft", "chat"]
+  },
+  {
+    "dataset_name": "orca_dpo_pairs",
+    "hf_dataset_id": "Intel/orca_dpo_pairs",
+    "ms_dataset_id": "swift/orca_dpo_pairs",
+    "format": "preference",
+    "columns": {
+      "question": "messages",
+      "chosen": "chosen",
+      "rejected": "rejected"
+    },
+    "tags": ["dpo", "preference"]
+  },
+  {
+    "dataset_name": "human_like_dpo",
+    "hf_dataset_id": "HumanLLMs/Human-Like-DPO-Dataset",
+    "ms_dataset_id": "HumanLLMs/Human-Like-DPO-Dataset",
+    "format": "preference",
+    "columns": {
+      "prompt": "messages",
+      "chosen": "chosen",
+      "rejected": "rejected"
+    },
+    "tags": ["dpo", "preference"]
+  },
+  {
+    "dataset_name": "math_lighteval",
+    "hf_dataset_id": "DigitalLearningGmbH/MATH-lighteval",
+    "ms_dataset_id": "AI-ModelScope/MATH-lighteval",
+    "format": "prompt",
+    "columns": {
+      "problem": "messages"
+    },
+    "tags": ["grpo", "math"]
+  },
+  {
+    "dataset_name": "zhihu_rlhf_3k",
+    "hf_dataset_id": "liyucheng/zhihu_rlhf_3k",
+    "ms_dataset_id": "AI-ModelScope/zhihu_rlhf_3k",
+    "format": "preference",
+    "columns": {
+      "prompt": "messages"
+    },
+    "tags": ["dpo", "preference", "zh"]
+  },
+  {
+    "dataset_name": "verifiable_coding_python",
+    "hf_dataset_id": "open-r1/verifiable-coding-problems-python",
+    "ms_dataset_id": "open-r1/verifiable-coding-problems-python",
+    "format": "prompt",
+    "columns": {
+      "problem_statement": "messages"
+    },
+    "tags": ["grpo", "code", "en"]
+  },
+  {
+    "dataset_name": "math_instruct",
+    "hf_dataset_id": "TIGER-Lab/MathInstruct",
+    "ms_dataset_id": "AI-ModelScope/MathInstruct",
+    "format": "alpaca",
+    "tags": ["sft", "math", "cot", "en"]
+  },
+  {
+    "dataset_name": "medical_o1_reasoning",
+    "hf_dataset_id": "FreedomIntelligence/medical-o1-reasoning-SFT",
+    "ms_dataset_id": "FreedomIntelligence/medical-o1-reasoning-SFT",
+    "default_subset": "en",
+    "format": "response",
+    "columns": {
+      "Question": "query",
+      "Complex_CoT": "response"
+    },
+    "subsets": [
+      {
+        "name": "en",
+        "subset": "en",
+        "columns": {
+          "Question": "query",
+          "Complex_CoT": "response"
+        }
+      },
+      {
+        "name": "zh",
+        "subset": "zh",
+        "columns": {
+          "Question": "query",
+          "Complex_CoT": "response"
+        }
+      }
+    ],
+    "tags": ["sft", "medical", "reasoning", "en", "zh"]
+  },
+  {
+    "dataset_name": "sharegpt_gpt4",
+    "ms_dataset_id": "AI-ModelScope/sharegpt_gpt4",
+    "default_subset": "default",
+    "format": "sharegpt",
+    "subsets": ["default", "V3_format", "zh_38K_format"],
+    "tags": ["sft", "chat", "sharegpt", "multilingual"]
+  },
+  {
+    "dataset_name": "cosmopedia_auto_math",
+    "hf_dataset_id": "HuggingFaceTB/cosmopedia",
+    "default_subset": "auto_math_text",
+    "format": "text",
+    "subsets": ["auto_math_text"],
+    "tags": ["text", "pretrain", "math", "en"],
+    "huge_dataset": true
+  },
+  {
+    "dataset_name": "ms_agent_for_agentfabric",
+    "ms_dataset_id": "AI-ModelScope/ms_agent_for_agentfabric",
+    "default_subset": "default",
+    "format": "auto",
+    "subsets": ["default", "addition"],
+    "tags": ["agent", "messages", "multi-round", "zh"]
+  }
+]

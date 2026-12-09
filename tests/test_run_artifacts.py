@@ -363,7 +363,7 @@ class RunArtifactsTests(unittest.TestCase):
             self.assertFalse(paths.episodes.exists())
             self.assertEqual(saved["agent"]["log_path"], str(paths.episodes))
             self.assertEqual(
-                saved["train_dataset"]["loader_options"]["api_key"],
+                saved["data"]["train_dataset"][0]["loader_options"]["api_key"],
                 "<redacted>",
             )
 

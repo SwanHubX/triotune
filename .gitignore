@@ -52,4 +52,6 @@ playground/
 
 # data and output
 data/
+!triotune/dataset/data/
+!triotune/dataset/data/dataset_info.json
 output/

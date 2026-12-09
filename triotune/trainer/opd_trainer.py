@@ -20,7 +20,7 @@ from tqdm import tqdm
 
 from ..api.cli_args import OPDConfig
 from ..api.client_api import call_async, optimizer_params
-from ..dataset import prepare_prompt
+from ..dataset import dataset_provenance_metadata, prepare_prompt
 from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, training_limit
 from ..utils.dataloader import iter_batches, num_batches
@@ -498,6 +498,9 @@ class OPDTrainer:
                 "sampling_temperature": 1.0,
                 "sampling_top_p": 1.0,
                 "sampling_top_k": -1,
+                "dataset_provenance": dataset_provenance_metadata(
+                    self.train_dataset, self.eval_dataset
+                ),
             },
             logging_steps=self.args.logging_steps,
             defer_start=True,

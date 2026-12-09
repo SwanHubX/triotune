@@ -48,7 +48,7 @@ uv run python examples/dpo/gsm8k_dpo.py --config examples/dpo/gsm8k_dpo_args.yam
 | optimizer.learning_rate | 1e-5 | 策略/学生的 AdamW 学习率。 |
 | optimizer.beta1, beta2, eps | 0.9, 0.95, 1e-8 | Adam 动量与数值稳定项。 |
 | optimizer.weight_decay, grad_clip_norm | 0.0, 1.0 | 权重衰减与梯度范数上限；clip norm 为 0 关闭裁剪。 |
-| train_dataset.path, valid_dataset.path | 见 YAML | 准备好的 JSONL 路径，相对仓库根目录解析。 |
+| data.train_dataset, data.valid_dataset | 见 YAML | 本地路径或 HF/`ms::` Hub ID，详见数据集来源文档。 |
 | train_dataset.split, valid_dataset.split | train, test | GSM8K 官方训练/测试文件对应的逻辑 split。 |
 | train_dataset.max_examples, valid_dataset.max_examples | null, 100 | 加载/打乱后的样本数上限；null 保留全部记录。 |
 | train_dataset.shuffle, valid_dataset.shuffle | false, false | 保持源数据顺序；true 表示打乱一次。 |
@@ -142,7 +142,7 @@ $$
 
 ## Triotune 实现说明
 
-- **评估：**evaluation.steps: 20、before_train: true、after_train: true；batch_size: 2、max_batches: 4 限制每轮验证规模。设 valid_dataset: null 关闭验证。用当前策略和固定 reference 评分，记录 eval/loss、eval/reward_accuracy、eval/reward_margin；偏好准确率不等于 GSM8K 解题准确率。
+- **评估：**evaluation.steps: 20、before_train: true、after_train: true；batch_size: 2、max_batches: 4 限制每轮验证规模。设 data.valid_dataset: [] 关闭验证。用当前策略和固定 reference 评分，记录 eval/loss、eval/reward_accuracy、eval/reward_margin；偏好准确率不等于 GSM8K 解题准确率。
 - **日志：**reporting.report_to 支持 swanlab、tensorboard 或 null。SwanLab 使用 project、workspace、run_name 和 tags；TensorBoard 将事件写入 log_dir/run_name。null 关闭实验后端。log_dir 还保存独立 JSONL 历史。logging_steps 控制训练指标聚合窗口。
 - **保存：**checkpoint.save_every: 20 按更新次数保存，0 仍保存最终训练状态；URI 记录在 checkpoint/path 和返回状态的 checkpoint_path。案例还启用了 checkpoint.sampler：enabled 开启 policy 推理权重导出，sampler.save_every 使用独立的 global step 周期，0 表示只导出最终权重；sampler.ttl_seconds 省略或为 null 时使用 PyTRIO 的保留策略。sampler URI 返回在 sampler_checkpoint_path 中，不包含 reference 或优化器状态。
 

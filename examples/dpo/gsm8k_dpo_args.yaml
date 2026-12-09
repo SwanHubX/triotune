@@ -7,28 +7,6 @@ model:
   name: Qwen/Qwen3.5-4B
   lora_rank: 32
 
-train_dataset:
-  # Prepared local JSONL. Paths resolve from the repository root.
-  path: data/gsm8k_dpo_train.jsonl
-  split: train
-  # Official GSM8K train split; null uses all 7,473 prepared rows.
-  max_examples: null
-  shuffle: false
-  # Null falls back to training.seed when shuffle is enabled.
-  seed: 42
-  # Optional datasets JSON-loader kwargs; do not repeat data_files or split.
-  loader_options: {}
-
-valid_dataset:
-  # Official GSM8K test split, in the same algorithm-specific format.
-  # Set this whole section to null to disable validation and its file loading.
-  path: data/gsm8k_dpo_test.jsonl
-  split: test
-  max_examples: 100
-  shuffle: false
-  seed: 42
-  loader_options: {}
-
 training:
   # Preference pairs per optimizer update; this is not a GPU microbatch.
   batch_size: 2
@@ -73,6 +51,19 @@ reference:
   name: ${model.name}
 
 data:
+  train_dataset:
+    - source: data/gsm8k_dpo_train.jsonl
+      split: train
+      shuffle: false
+      seed: 42
+  valid_dataset:
+    - source: data/gsm8k_dpo_test.jsonl
+      split: test
+      sample: 100
+      shuffle: false
+      seed: 42
+  test_dataset: []
+  default_hub: huggingface
   # Prompt + either completion limit. Overlong pairs raise rather than truncate.
   # Set null to remove this limit, or prefilter both alternatives with the tokenizer.
   max_length: 2048

@@ -19,7 +19,6 @@ from .examples import IGNORE_INDEX, PreferenceExample, PromptExample, Supervised
 from .load import load_rows
 from .prompt import _token_list, render_prompt
 
-
 # ------------------------------------------------------------------
 # Shared row, mask, sequence-length, and EOS validation
 # ------------------------------------------------------------------
@@ -307,6 +306,8 @@ def prepare_sft(
         # Raw-input precedence: complete prompt/completion pair, messages, text.
         paired = "prompt" in row and "completion" in row
         prompt_tokens: list[int] = []
+        plain_pair_tokens: list[int] | None = None
+        value: Any = None
         if paired:
             prompt, completion = row["prompt"], row["completion"]
             conversational = isinstance(prompt, (list, tuple)) and isinstance(
@@ -321,7 +322,10 @@ def prepare_sft(
                 value = list(prompt) + list(completion)
             elif isinstance(prompt, str) and isinstance(completion, str):
                 prompt_tokens = render_prompt(prompt, tokenizer).tokens
-                value = prompt + completion
+                completion_tokens = render_prompt(completion, tokenizer).tokens
+                # Encoding the concatenated strings can merge a token across
+                # the supervision boundary, so encode each side independently.
+                plain_pair_tokens = prompt_tokens + completion_tokens
             else:
                 raise TypeError("prompt and completion must both be text or chat messages.")
         elif "messages" in row:
@@ -362,6 +366,9 @@ def prepare_sft(
                 ) from error
             if not any(assistant_mask):
                 raise ValueError("The chat template must return a non-empty assistant token mask.")
+        elif plain_pair_tokens is not None:
+            tokens = plain_pair_tokens
+            assistant_mask = None
         else:
             tokens = render_prompt(
                 value,

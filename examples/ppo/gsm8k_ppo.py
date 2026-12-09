@@ -13,11 +13,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-from datasets import load_dataset
-
+from triotune.dataset import load_dataset_bundle
 from triotune.trainer import PPOConfig, PPOTrainer
 from triotune.utils.config import load_yaml_config
-
 
 ROOT = Path(__file__).resolve().parents[2]
 BOXED_ANSWER = re.compile(r"\\boxed\{([^{}]+)\}")
@@ -38,13 +36,6 @@ def gsm8k_reward(
     return float(prediction == normalize_answer(row["answer"]))
 
 
-def resolve_path(path: str | Path) -> Path:
-    """Resolve recipe paths from the repository root."""
-
-    path = Path(path).expanduser()
-    return path.resolve() if path.is_absolute() else (ROOT / path).resolve()
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train GSM8K with PPO")
     parser.add_argument("--config", type=Path, required=True, help="Path to the PPO experiment YAML file.")
@@ -52,30 +43,14 @@ def main() -> None:
 
     settings = load_yaml_config(args.config)
     config = PPOConfig(**settings)
-    train_source = config.train_dataset
-    train_dataset = load_dataset(
-        "json",
-        data_files={train_source.split: str(resolve_path(train_source.path))},
-        split=train_source.split,
-    )
-
-    valid_dataset = None
-    if config.valid_dataset is not None:
-        valid_source = config.valid_dataset
-        valid_dataset = load_dataset(
-            "json",
-            data_files={valid_source.split: str(resolve_path(valid_source.path))},
-            split=valid_source.split,
-        )
-        if valid_source.max_examples is not None:
-            valid_dataset = valid_dataset.select(
-                range(min(valid_source.max_examples, len(valid_dataset)))
-            )
+    bundle = load_dataset_bundle(config.data, seed=config.training.seed)
+    if bundle.train is None:
+        raise ValueError("data.train_dataset is required.")
 
     trainer = PPOTrainer(
         args=config,
-        train_dataset=train_dataset,
-        eval_dataset=valid_dataset,
+        train_dataset=bundle.train,
+        eval_dataset=bundle.validation,
         reward_fn=gsm8k_reward,
     )
     asyncio.run(trainer.train())

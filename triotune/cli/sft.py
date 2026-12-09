@@ -15,11 +15,10 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from ..dataset.sources import load_dataset_source
+from ..dataset.sources import load_dataset_bundle, load_dataset_source
 from ..trainer import SFTTrainer
 from ..trainer.sft.state import SFTState
 from .config import build_sft_config, render_config
-
 
 # ---------------------------------------------------------------------------
 # Parser construction
@@ -39,6 +38,32 @@ def _report_target(value: str) -> str | None:
     )
 
 
+def _json_mapping(value: str) -> dict[str, str]:
+    """Parse a CLI JSON object used for global dataset column mappings."""
+
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError as error:
+        raise argparse.ArgumentTypeError("dataset columns must be valid JSON") from error
+    if not isinstance(parsed, dict) or any(
+        not isinstance(key, str) or not isinstance(item, str)
+        for key, item in parsed.items()
+    ):
+        raise argparse.ArgumentTypeError("dataset columns must map strings to strings")
+    return parsed
+
+
+def _boolean(value: str) -> bool:
+    """Parse an explicit true/false CLI value without Python truthiness traps."""
+
+    normalized = value.strip().lower()
+    if normalized == "true":
+        return True
+    if normalized == "false":
+        return False
+    raise argparse.ArgumentTypeError("value must be true or false")
+
+
 def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     """Register the SFT subcommand and its intentionally explicit options."""
 
@@ -47,26 +72,96 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
         help="Run supervised fine-tuning.",
         description="Run supervised fine-tuning with SFTTrainer.",
     )
-    parser.add_argument(
-        "config_path",
-        nargs="?",
-        type=Path,
-        help="YAML or JSON config path.",
-    )
     parser.add_argument("--config", type=Path, default=argparse.SUPPRESS)
     parser.add_argument("--base-model", default=argparse.SUPPRESS)
     parser.add_argument("--lora-rank", type=int, default=argparse.SUPPRESS)
-    parser.add_argument("--dataset", default=argparse.SUPPRESS)
-    parser.add_argument("--dataset-split", default=argparse.SUPPRESS)
-    parser.add_argument("--dataset-max-examples", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--train-dataset",
+        action="append",
+        default=argparse.SUPPRESS,
+        help="Training source; repeat for local, Hugging Face or ms:: ModelScope datasets.",
+    )
+    parser.add_argument(
+        "--dataset",
+        default=argparse.SUPPRESS,
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--dataset-split", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
+    parser.add_argument(
+        "--dataset-max-examples",
+        type=int,
+        default=argparse.SUPPRESS,
+        help=argparse.SUPPRESS,
+    )
     parser.add_argument(
         "--dataset-shuffle",
         action=argparse.BooleanOptionalAction,
         default=argparse.SUPPRESS,
+        help=argparse.SUPPRESS,
     )
-    parser.add_argument("--eval-dataset", default=argparse.SUPPRESS)
-    parser.add_argument("--eval-dataset-split", default=argparse.SUPPRESS)
-    parser.add_argument("--eval-max-examples", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--eval-dataset", default=argparse.SUPPRESS, help=argparse.SUPPRESS
+    )
+    parser.add_argument("--valid-dataset", action="append", default=argparse.SUPPRESS)
+    parser.add_argument("--test-dataset", action="append", default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--train-dataset-split",
+        default=argparse.SUPPRESS,
+        help="Logical Hub split for all CLI training sources; does not create validation data.",
+    )
+    parser.add_argument(
+        "--valid-dataset-split",
+        default=argparse.SUPPRESS,
+        help="Logical Hub split for all CLI validation sources.",
+    )
+    parser.add_argument(
+        "--train-shuffle",
+        dest="train_dataset_shuffle",
+        type=_boolean,
+        metavar="{true,false}",
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--valid-shuffle",
+        dest="valid_dataset_shuffle",
+        type=_boolean,
+        metavar="{true,false}",
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument("--dataset-info", action="append", default=argparse.SUPPRESS)
+    parser.add_argument("--dataset-plugin", action="append", default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--default-hub",
+        choices=("huggingface", "modelscope"),
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--split-dataset-ratio",
+        type=float,
+        default=argparse.SUPPRESS,
+        help="Fraction split from training data when no valid dataset is supplied.",
+    )
+    parser.add_argument("--dataset-seed", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--dataset-strict",
+        type=_boolean,
+        metavar="{true,false}",
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument("--dataset-columns", type=_json_mapping, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--eval-dataset-split",
+        default=argparse.SUPPRESS,
+        help=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--eval-max-examples",
+        type=int,
+        default=argparse.SUPPRESS,
+        help=argparse.SUPPRESS,
+    )
     parser.add_argument("--batch-size", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--max-steps", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--seed", type=int, default=argparse.SUPPRESS)
@@ -74,8 +169,60 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser.add_argument("--adam-beta1", type=float, default=argparse.SUPPRESS)
     parser.add_argument("--adam-beta2", type=float, default=argparse.SUPPRESS)
     parser.add_argument("--adam-eps", type=float, default=argparse.SUPPRESS)
+    parser.add_argument("--weight-decay", type=float, default=argparse.SUPPRESS)
+    parser.add_argument("--grad-clip-norm", type=float, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--lr-scheduler",
+        dest="lr_scheduler",
+        choices=("constant", "linear", "cosine"),
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument("--warmup-steps", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--max-length", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--completion-only-loss",
+        type=_boolean,
+        metavar="{true,false}",
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--assistant-only-loss",
+        type=_boolean,
+        metavar="{true,false}",
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--add-eos-token",
+        type=_boolean,
+        metavar="{true,false}",
+        default=argparse.SUPPRESS,
+    )
     parser.add_argument("--max-in-flight", type=int, default=argparse.SUPPRESS)
+    parser.add_argument("--eval-steps", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--eval-before-train",
+        type=_boolean,
+        metavar="{true,false}",
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--eval-after-train",
+        type=_boolean,
+        metavar="{true,false}",
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--eval-batch-size",
+        type=int,
+        default=argparse.SUPPRESS,
+        help="Rows per validation request; defaults to training batch size.",
+    )
+    parser.add_argument(
+        "--eval-max-batches",
+        type=int,
+        default=argparse.SUPPRESS,
+        help="Maximum validation batches per pass; omitted means the full validation set.",
+    )
     parser.add_argument("--save-steps", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--state-dir", default=argparse.SUPPRESS)
     parser.add_argument("--resume-from", default=argparse.SUPPRESS)
@@ -90,7 +237,8 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser.add_argument("--logging-steps", type=int, default=argparse.SUPPRESS)
     parser.add_argument(
         "--record-histograms",
-        action=argparse.BooleanOptionalAction,
+        type=_boolean,
+        metavar="{true,false}",
         default=argparse.SUPPRESS,
     )
     parser.add_argument("--stop-after-step", type=int)
@@ -166,17 +314,38 @@ def run(namespace: argparse.Namespace) -> int:
     if namespace.print_config:
         print(render_config(config))
         return 0
-    if config.train_dataset is None:
-        raise ValueError("A training dataset is required; set train_dataset.path or --dataset.")
+    if not config.data.train_dataset:
+        raise ValueError("A training dataset is required; set data.train_dataset or --train-dataset.")
+    if (
+        config.evaluation.steps > 0 or config.evaluation.before_train
+    ) and not config.data.valid_dataset and not config.data.split_dataset_ratio:
+        raise ValueError(
+            "Periodic or pre-training evaluation requires data.valid_dataset or split_dataset_ratio."
+        )
 
-    train_dataset = load_dataset_source(
-        config.train_dataset,
-        default_seed=config.training.seed,
-    )
-    eval_dataset = load_dataset_source(
-        config.valid_dataset,
-        default_seed=config.training.seed,
-    )
+    legacy_cli = hasattr(namespace, "dataset") and not hasattr(namespace, "train_dataset")
+    if legacy_cli:
+        train_dataset = load_dataset_source(
+            config.train_dataset,
+            default_seed=config.training.seed,
+        )
+        eval_dataset = load_dataset_source(
+            config.valid_dataset,
+            default_seed=config.training.seed,
+        )
+    else:
+        bundle = load_dataset_bundle(config.data, seed=config.training.seed)
+        train_dataset, eval_dataset = bundle.train, bundle.validation
+        for path in bundle.registry_files:
+            print(f"[INFO:triotune] dataset_registry: loaded (path={path})", file=sys.stderr)
+        for role, items in bundle.provenance.items():
+            for item in items:
+                print(
+                    f"[INFO:triotune] {role}_dataset: ready "
+                    f"(provider={item.provider}, id={item.dataset_id}, split={item.split}, "
+                    f"rows={item.rows if item.rows is not None else 'unknown'}, format={item.format})",
+                    file=sys.stderr,
+                )
 
     # Trainer construction intentionally remains synchronous: it owns PyTRIO
     # client and tokenizer initialization, while train() owns CLI asyncio tasks.

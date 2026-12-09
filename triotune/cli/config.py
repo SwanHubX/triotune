@@ -20,15 +20,24 @@ import yaml
 from ..api.cli_args import SFTConfig
 from ..utils.config import load_yaml_config
 
-
 SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "base_model": ("model", "name"),
     "lora_rank": ("model", "lora_rank"),
     "dataset": ("train_dataset", "path"),
+    "train_dataset": ("data", "train_dataset"),
     "dataset_split": ("train_dataset", "split"),
     "dataset_max_examples": ("train_dataset", "max_examples"),
     "dataset_shuffle": ("train_dataset", "shuffle"),
     "eval_dataset": ("valid_dataset", "path"),
+    "valid_dataset": ("data", "valid_dataset"),
+    "test_dataset": ("data", "test_dataset"),
+    "dataset_info": ("data", "dataset_info"),
+    "dataset_plugin": ("data", "dataset_plugins"),
+    "default_hub": ("data", "default_hub"),
+    "split_dataset_ratio": ("data", "split_dataset_ratio"),
+    "dataset_seed": ("data", "dataset_seed"),
+    "dataset_strict": ("data", "dataset_strict"),
+    "dataset_columns": ("data", "dataset_columns"),
     "eval_dataset_split": ("valid_dataset", "split"),
     "eval_max_examples": ("valid_dataset", "max_examples"),
     "batch_size": ("training", "batch_size"),
@@ -38,8 +47,20 @@ SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "adam_beta1": ("optimizer", "beta1"),
     "adam_beta2": ("optimizer", "beta2"),
     "adam_eps": ("optimizer", "eps"),
+    "weight_decay": ("optimizer", "weight_decay"),
+    "grad_clip_norm": ("optimizer", "grad_clip_norm"),
+    "lr_scheduler": ("optimizer", "scheduler", "type"),
+    "warmup_steps": ("optimizer", "scheduler", "warmup_steps"),
     "max_length": ("data", "max_length"),
+    "completion_only_loss": ("data", "completion_only_loss"),
+    "assistant_only_loss": ("data", "assistant_only_loss"),
+    "add_eos_token": ("data", "add_eos_token"),
     "max_in_flight": ("execution", "max_in_flight"),
+    "eval_steps": ("evaluation", "steps"),
+    "eval_before_train": ("evaluation", "before_train"),
+    "eval_after_train": ("evaluation", "after_train"),
+    "eval_batch_size": ("evaluation", "batch_size"),
+    "eval_max_batches": ("evaluation", "max_batches"),
     "save_steps": ("checkpoint", "save_every"),
     "state_dir": ("checkpoint", "state_dir"),
     "resume_from": ("checkpoint", "resume_from"),
@@ -51,6 +72,17 @@ SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "output_dir": ("output", "output_dir"),
     "output_root": ("output", "root_dir"),
     "output_enabled": ("output", "enabled"),
+}
+
+_DATASET_ROLE_OVERRIDES: dict[str, dict[str, str]] = {
+    "train_dataset": {
+        "train_dataset_split": "split",
+        "train_dataset_shuffle": "shuffle",
+    },
+    "valid_dataset": {
+        "valid_dataset_split": "split",
+        "valid_dataset_shuffle": "shuffle",
+    },
 }
 
 _CONFIG_PATH_ROUTES: tuple[tuple[str, ...], ...] = (
@@ -68,13 +100,9 @@ _CONFIG_PATH_ROUTES: tuple[tuple[str, ...], ...] = (
 
 
 def _config_path(namespace: argparse.Namespace) -> Path | None:
-    """Return the one selected config path and reject ambiguous spellings."""
+    """Return the explicitly selected config path."""
 
-    positional = getattr(namespace, "config_path", None)
-    option = getattr(namespace, "config", None)
-    if positional is not None and option is not None:
-        raise ValueError("Provide the config path either positionally or with --config, not both.")
-    selected = option if option is not None else positional
+    selected = getattr(namespace, "config", None)
     return None if selected is None else Path(selected).expanduser().resolve()
 
 
@@ -104,6 +132,21 @@ def _set_nested(settings: dict[str, Any], route: Sequence[str], value: Any) -> N
     owner[route[-1]] = value
 
 
+def _setdefault_nested(settings: dict[str, Any], route: Sequence[str], value: Any) -> None:
+    """Set a CLI default only when neither a file nor an override supplied it."""
+
+    owner = settings
+    for part in route[:-1]:
+        current = owner.get(part)
+        if current is None:
+            current = {}
+            owner[part] = current
+        if not isinstance(current, dict):
+            raise ValueError(f"Configuration section {part!r} must be a mapping.")
+        owner = current
+    owner.setdefault(route[-1], value)
+
+
 def _resolve_file_paths(settings: dict[str, Any], directory: Path) -> None:
     """Resolve file-owned paths relative to the configuration directory."""
 
@@ -127,6 +170,54 @@ def _resolve_file_paths(settings: dict[str, Any], directory: Path) -> None:
             if not looks_local:
                 continue
         _set_nested(settings, route, str((directory / path).resolve()))
+
+    data = settings.get("data")
+    if not isinstance(data, dict):
+        return
+    for path_field in ("dataset_info", "dataset_plugins"):
+        paths = data.get(path_field)
+        if isinstance(paths, str):
+            paths = [paths]
+        if isinstance(paths, list):
+            data[path_field] = [
+                str((directory / Path(item).expanduser()).resolve())
+                if isinstance(item, str) and not Path(item).expanduser().is_absolute()
+                else item
+                for item in paths
+            ]
+
+    def resolve_source(value: str) -> str:
+        path = Path(value).expanduser()
+        candidate = directory / path
+        looks_local = (
+            path.suffix.lower() in {".json", ".jsonl", ".ndjson", ".csv", ".parquet", ".arrow"}
+            or value.startswith(".")
+            or candidate.exists()
+        )
+        if not looks_local or path.is_absolute() or value.startswith(("hf::", "ms::")):
+            return value
+        return str(candidate.resolve())
+
+    for role in ("train_dataset", "valid_dataset", "test_dataset"):
+        entries = data.get(role)
+        if entries is None:
+            continue
+        if isinstance(entries, (str, Mapping)):
+            entries = [entries]
+        if not isinstance(entries, list):
+            continue
+        resolved = []
+        for entry in entries:
+            if isinstance(entry, str):
+                resolved.append(resolve_source(entry))
+            elif isinstance(entry, Mapping):
+                item = dict(entry)
+                if isinstance(item.get("source"), str):
+                    item["source"] = resolve_source(item["source"])
+                resolved.append(item)
+            else:
+                resolved.append(entry)
+        data[role] = resolved
 
 
 def load_sft_settings(path: Path) -> dict[str, Any]:
@@ -164,11 +255,48 @@ def resolve_sft_settings(namespace: argparse.Namespace) -> dict[str, Any]:
     overlaid, preserving all values explicitly supplied by YAML or JSON.
     """
 
+    if hasattr(namespace, "dataset") and hasattr(namespace, "train_dataset"):
+        raise ValueError("--dataset and --train-dataset cannot both be set.")
+    if hasattr(namespace, "eval_dataset") and hasattr(namespace, "valid_dataset"):
+        raise ValueError("--eval-dataset and --valid-dataset cannot both be set.")
     path = _config_path(namespace)
     settings = {} if path is None else load_sft_settings(path)
     for option, route in SFT_OPTION_ROUTES.items():
         if hasattr(namespace, option):
             _set_nested(settings, route, getattr(namespace, option))
+    data = settings.get("data")
+    for role, overrides in _DATASET_ROLE_OVERRIDES.items():
+        selected = {
+            field_name: getattr(namespace, option)
+            for option, field_name in overrides.items()
+            if hasattr(namespace, option)
+        }
+        if not selected:
+            continue
+        if not isinstance(data, dict) or not data.get(role):
+            options = ", ".join(f"--{name.replace('_', '-')}" for name in overrides)
+            raise ValueError(f"{options} require at least one --{role.replace('_', '-')} source.")
+        entries = data[role]
+        if isinstance(entries, (str, Mapping)):
+            entries = [entries]
+        normalized = []
+        for entry in entries:
+            item = {"source": entry} if isinstance(entry, str) else dict(entry)
+            item.update(selected)
+            normalized.append(item)
+        data[role] = normalized
+    default_model = _nested_value(settings, ("model", "name")) is None
+    if default_model:
+        _set_nested(settings, ("model", "name"), "Qwen/Qwen3.5-4B")
+    _setdefault_nested(settings, ("model", "lora_rank"), 32)
+    if default_model:
+        _setdefault_nested(settings, ("data", "chat_template_kwargs", "enable_thinking"), False)
+    data = settings.setdefault("data", {})
+    if "train_dataset" not in data and "train_dataset" not in settings:
+        data["train_dataset"] = ["gsm8k"]
+    _setdefault_nested(settings, ("training", "max_steps"), 20)
+    _setdefault_nested(settings, ("training", "seed"), 42)
+    _setdefault_nested(settings, ("optimizer", "scheduler", "type"), "linear")
     return settings
 
 
@@ -181,4 +309,18 @@ def build_sft_config(namespace: argparse.Namespace) -> SFTConfig:
 def render_config(config: SFTConfig) -> str:
     """Serialize the effective typed configuration as stable, readable YAML."""
 
-    return yaml.safe_dump(asdict(config), sort_keys=False, allow_unicode=True).rstrip()
+    def public(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                key: public(item)
+                for key, item in value.items()
+                if not str(key).startswith("_")
+            }
+        if isinstance(value, list):
+            return [public(item) for item in value]
+        return value
+
+    payload = public(asdict(config))
+    payload.pop("train_dataset", None)
+    payload.pop("valid_dataset", None)
+    return yaml.safe_dump(payload, sort_keys=False, allow_unicode=True).rstrip()

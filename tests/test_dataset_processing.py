@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import unittest
 import tempfile
+import unittest
 from pathlib import Path
 
 from triotune.dataset import (
@@ -54,6 +54,13 @@ class Tokenizer:
         return {"input_ids": input_ids, "assistant_masks": mask}
 
 
+class BoundaryMergingTokenizer(Tokenizer):
+    """Simulate a BPE tokenizer that merges across a string concatenation."""
+
+    def encode(self, text: str, **_: object) -> list[int]:
+        return {"P": [1], "A": [2], "PA": [3]}[text]
+
+
 class PromptProcessingTests(unittest.TestCase):
     def test_load_rows_reads_mapping_and_jsonl_sources(self):
         self.assertEqual(list(load_rows({"messages": "Q"})), [{"messages": "Q"}])
@@ -91,6 +98,16 @@ class PromptProcessingTests(unittest.TestCase):
 
 
 class SFTProcessingTests(unittest.TestCase):
+    def test_prompt_completion_encodes_each_side_of_bpe_boundary_separately(self) -> None:
+        example = prepare_sft(
+            {"prompt": "P", "completion": "A"},
+            BoundaryMergingTokenizer(),
+            add_eos_token=False,
+        )
+
+        self.assertEqual(example.input_ids, [1, 2])
+        self.assertEqual(example.labels, [-100, 2])
+
     def test_prompt_completion_builds_mask_and_pytrio_shift(self) -> None:
         example = prepare_sft(
             {"prompt": "PQ", "completion": "A"}, Tokenizer()

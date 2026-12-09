@@ -48,7 +48,7 @@ The table lists example values, not all library defaults.
 | optimizer.learning_rate | 1e-5 | Policy/student AdamW learning rate. |
 | optimizer.beta1, beta2, eps | 0.9, 0.95, 1e-8 | Adam moments and numerical stabilizer. |
 | optimizer.weight_decay, grad_clip_norm | 0.0, 1.0 | Weight decay and gradient norm limit; zero clip norm disables clipping. |
-| train_dataset.path, valid_dataset.path | See YAML | Prepared JSONL paths resolved relative to the repository root. |
+| data.train_dataset, data.valid_dataset | See YAML | Local paths or HF/`ms::` Hub IDs; see the dataset-source guide. |
 | train_dataset.split, valid_dataset.split | train, test | Logical split names for the official GSM8K train/test files. |
 | train_dataset.max_examples, valid_dataset.max_examples | null, 100 | Maximum rows after loading/shuffling; null keeps the entire file. |
 | train_dataset.shuffle, valid_dataset.shuffle | false, false | Preserve source order; true shuffles once. |
@@ -142,7 +142,7 @@ Synchronous train(), step(), and evaluate() are also available; use the methods 
 
 ## Triotune Implementation Notes
 
-- **Evaluation:** evaluation.steps: 20, before_train: true, and after_train: true; batch_size: 2 and max_batches: 4 bound each pass. Set valid_dataset: null to disable validation. Current-policy/fixed-reference scoring reports eval/loss, eval/reward_accuracy, and eval/reward_margin; preference accuracy is not GSM8K answer accuracy.
+- **Evaluation:** evaluation.steps: 20, before_train: true, and after_train: true; batch_size: 2 and max_batches: 4 bound each pass. Set data.valid_dataset to `[]` to disable validation. Current-policy/fixed-reference scoring reports eval/loss, eval/reward_accuracy, and eval/reward_margin; preference accuracy is not GSM8K answer accuracy.
 - **Logging:** reporting.report_to accepts swanlab, tensorboard, or null. SwanLab uses project, workspace, run_name, and tags; TensorBoard writes events below log_dir/run_name. A null value disables the experiment backend. log_dir also stores unique JSONL history. logging_steps controls training metric windows.
 - **Saving:** checkpoint.save_every: 20 counts updates; 0 still saves the final training state. The URI is recorded in checkpoint/path and the returned state's checkpoint_path. The example also enables checkpoint.sampler: enabled exports policy inference weights, sampler.save_every sets its independent global-step interval, and 0 means final-only. Omitted or null sampler.ttl_seconds uses PyTRIO's retention policy. The sampler URI is returned as sampler_checkpoint_path and does not include reference or optimizer state.
 

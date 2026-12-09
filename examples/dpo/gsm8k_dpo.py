@@ -6,31 +6,30 @@ from pathlib import Path
 
 from datasets import load_dataset
 
-from triotune.trainer import DPOConfig, DPOTrainer, DatasetConfig
+from triotune.dataset import load_dataset_bundle
+from triotune.trainer import DatasetConfig, DPOConfig, DPOTrainer
 from triotune.utils.config import load_yaml_config
-
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def load_data(source: DatasetConfig | None, seed: int | None):
-    """Load local JSON/JSONL, then shuffle and limit before training."""
+    """Compatibility loader retained for older tutorial configurations."""
 
     if source is None:
         return None
-    if source.path is None:
+    if source.source is None:
         raise ValueError("A dataset path is required.")
-    path = ROOT / Path(source.path).expanduser()
+    path = Path(source.source).expanduser()
+    path = path if path.is_absolute() else ROOT / path
     dataset = load_dataset(
-        "json",
-        data_files={source.split: str(path.resolve())},
-        split=source.split,
+        "json", data_files={source.split: str(path.resolve())}, split=source.split,
         **source.loader_options,
     )
     if source.shuffle:
         dataset = dataset.shuffle(seed=source.seed if source.seed is not None else seed)
-    if source.max_examples is not None:
-        dataset = dataset.select(range(min(source.max_examples, len(dataset))))
+    if source.sample is not None:
+        dataset = dataset.select(range(min(source.sample, len(dataset))))
     if not len(dataset):
         raise ValueError(f"Dataset {path} must contain at least one row.")
     return dataset
@@ -39,13 +38,23 @@ def load_data(source: DatasetConfig | None, seed: int | None):
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True, help="Path to the experiment YAML file.")
-    config = DPOConfig(**load_yaml_config(parser.parse_args().config))
-    if config.train_dataset is None:
-        raise ValueError("train_dataset is required.")
+    settings = load_yaml_config(parser.parse_args().config)
+    legacy_sources = "train_dataset" in settings
+    config = DPOConfig(**settings)
+    if legacy_sources:
+        if config.train_dataset is None:
+            raise ValueError("train_dataset is required.")
+        train_dataset = load_data(config.train_dataset, config.training.seed)
+        eval_dataset = load_data(config.valid_dataset, config.training.seed)
+    else:
+        bundle = load_dataset_bundle(config.data, seed=config.training.seed)
+        if bundle.train is None:
+            raise ValueError("data.train_dataset is required.")
+        train_dataset, eval_dataset = bundle.train, bundle.validation
     trainer = DPOTrainer(
         args=config,
-        train_dataset=load_data(config.train_dataset, config.training.seed),
-        eval_dataset=load_data(config.valid_dataset, config.training.seed),
+        train_dataset=train_dataset,
+        eval_dataset=eval_dataset,
     )
     state = asyncio.run(trainer.train_async())
     print(f"Completed {state.global_step} updates; checkpoint: {state.checkpoint_path}")

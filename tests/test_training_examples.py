@@ -1,11 +1,11 @@
 """Exercise the DPO/OPD/SFT tutorial data and entry points without PyTRIO calls."""
 
 import json
-from pathlib import Path
 import re
 import tempfile
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from datasets import Dataset
@@ -13,9 +13,8 @@ from datasets import Dataset
 from examples.dpo import gsm8k_dpo
 from examples.opd import gsm8k_opd
 from examples.sft import gsm8k_sft
-from triotune.trainer import DPOConfig, OPDConfig, SFTConfig, DatasetConfig
+from triotune.trainer import DatasetConfig, DPOConfig, OPDConfig, SFTConfig
 from triotune.utils.config import load_yaml_config
-
 
 CASES = (
     (gsm8k_dpo, "dpo", "gsm8k", DPOConfig, "DPOTrainer", "train_async"),
@@ -136,16 +135,22 @@ class TrainingExampleTests(unittest.TestCase):
                     settings = load_yaml_config(
                         ROOT / f"examples/{algorithm}/{task}_{algorithm}_args.yaml"
                     )
-                    settings["train_dataset"].update(shuffle=False, max_examples=2)
-                    settings["valid_dataset"]["max_examples"] = 1
+                    settings["data"]["train_dataset"][0].update(shuffle=False, sample=2)
+                    settings["data"]["valid_dataset"][0]["sample"] = 1
                     if not validation:
-                        settings["valid_dataset"] = None
+                        settings["data"]["valid_dataset"] = []
                     rows = Dataset.from_list([{"text": str(i)} for i in range(3)])
+                    train_rows = rows.select(range(2))
+                    valid_rows = rows.select(range(1)) if validation else None
                     state = SimpleNamespace(global_step=1, checkpoint_path="trio://saved")
                     with (
                         patch("sys.argv", ["example", "--config", "unused.yaml"]),
                         patch.object(example, "load_yaml_config", return_value=settings),
-                        patch.object(example, "load_dataset", return_value=rows) as load,
+                        patch.object(
+                            example,
+                            "load_dataset_bundle",
+                            return_value=SimpleNamespace(train=train_rows, validation=valid_rows),
+                        ) as load,
                         patch.object(example, trainer_name) as trainer,
                         patch("builtins.print"),
                     ):
@@ -153,7 +158,7 @@ class TrainingExampleTests(unittest.TestCase):
                         setattr(trainer.return_value, method, run)
                         example.main()
                     run.assert_awaited_once_with()
-                    self.assertEqual(load.call_count, 2 if validation else 1)
+                    load.assert_called_once()
                     self.assertEqual(len(trainer.call_args.kwargs["train_dataset"]), 2)
                     valid = trainer.call_args.kwargs["eval_dataset"]
                     self.assertEqual(len(valid), 1) if validation else self.assertIsNone(valid)
