@@ -15,11 +15,10 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from ..dataset.sources import load_dataset_source
+from ..dataset.sources import load_dataset_bundle, load_dataset_source
 from ..trainer import SFTTrainer
 from ..trainer.sft.state import SFTState
 from .config import build_sft_config, render_config
-
 
 # ---------------------------------------------------------------------------
 # Parser construction
@@ -39,6 +38,21 @@ def _report_target(value: str) -> str | None:
     )
 
 
+def _json_mapping(value: str) -> dict[str, str]:
+    """Parse a CLI JSON object used for global dataset column mappings."""
+
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError as error:
+        raise argparse.ArgumentTypeError("dataset columns must be valid JSON") from error
+    if not isinstance(parsed, dict) or any(
+        not isinstance(key, str) or not isinstance(item, str)
+        for key, item in parsed.items()
+    ):
+        raise argparse.ArgumentTypeError("dataset columns must map strings to strings")
+    return parsed
+
+
 def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     """Register the SFT subcommand and its intentionally explicit options."""
 
@@ -56,7 +70,17 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser.add_argument("--config", type=Path, default=argparse.SUPPRESS)
     parser.add_argument("--base-model", default=argparse.SUPPRESS)
     parser.add_argument("--lora-rank", type=int, default=argparse.SUPPRESS)
-    parser.add_argument("--dataset", default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--train-dataset",
+        action="append",
+        default=argparse.SUPPRESS,
+        help="Training source; repeat for local, Hugging Face or ms:: ModelScope datasets.",
+    )
+    parser.add_argument(
+        "--dataset",
+        default=argparse.SUPPRESS,
+        help="Deprecated alias for one --train-dataset source.",
+    )
     parser.add_argument("--dataset-split", default=argparse.SUPPRESS)
     parser.add_argument("--dataset-max-examples", type=int, default=argparse.SUPPRESS)
     parser.add_argument(
@@ -65,6 +89,23 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
         default=argparse.SUPPRESS,
     )
     parser.add_argument("--eval-dataset", default=argparse.SUPPRESS)
+    parser.add_argument("--valid-dataset", action="append", default=argparse.SUPPRESS)
+    parser.add_argument("--test-dataset", action="append", default=argparse.SUPPRESS)
+    parser.add_argument("--dataset-info", action="append", default=argparse.SUPPRESS)
+    parser.add_argument("--dataset-plugin", action="append", default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--default-hub",
+        choices=("huggingface", "modelscope"),
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument("--split-dataset-ratio", type=float, default=argparse.SUPPRESS)
+    parser.add_argument("--dataset-seed", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--dataset-strict",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument("--dataset-columns", type=_json_mapping, default=argparse.SUPPRESS)
     parser.add_argument("--eval-dataset-split", default=argparse.SUPPRESS)
     parser.add_argument("--eval-max-examples", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--batch-size", type=int, default=argparse.SUPPRESS)
@@ -166,17 +207,32 @@ def run(namespace: argparse.Namespace) -> int:
     if namespace.print_config:
         print(render_config(config))
         return 0
-    if config.train_dataset is None:
-        raise ValueError("A training dataset is required; set train_dataset.path or --dataset.")
+    if not config.data.train_dataset:
+        raise ValueError("A training dataset is required; set data.train_dataset or --train-dataset.")
 
-    train_dataset = load_dataset_source(
-        config.train_dataset,
-        default_seed=config.training.seed,
-    )
-    eval_dataset = load_dataset_source(
-        config.valid_dataset,
-        default_seed=config.training.seed,
-    )
+    legacy_cli = hasattr(namespace, "dataset") and not hasattr(namespace, "train_dataset")
+    if legacy_cli:
+        train_dataset = load_dataset_source(
+            config.train_dataset,
+            default_seed=config.training.seed,
+        )
+        eval_dataset = load_dataset_source(
+            config.valid_dataset,
+            default_seed=config.training.seed,
+        )
+    else:
+        bundle = load_dataset_bundle(config.data, seed=config.training.seed)
+        train_dataset, eval_dataset = bundle.train, bundle.validation
+        for path in bundle.registry_files:
+            print(f"[INFO:triotune] dataset_registry: loaded (path={path})", file=sys.stderr)
+        for role, items in bundle.provenance.items():
+            for item in items:
+                print(
+                    f"[INFO:triotune] {role}_dataset: ready "
+                    f"(provider={item.provider}, id={item.dataset_id}, split={item.split}, "
+                    f"rows={item.rows if item.rows is not None else 'unknown'}, format={item.format})",
+                    file=sys.stderr,
+                )
 
     # Trainer construction intentionally remains synchronous: it owns PyTRIO
     # client and tokenizer initialization, while train() owns CLI asyncio tasks.

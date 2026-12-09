@@ -21,6 +21,7 @@ from ..api.client_api import call, call_async, optimizer_params
 from ..dataset import (
     PreferenceExample,
     PromptExample,
+    dataset_provenance_metadata,
     prepare_preference,
     prepare_prompt,
 )
@@ -35,15 +36,15 @@ from ..utils.dataloader import iter_batches, num_batches
 from ..utils.lifecycle import RunReporter
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
+from ..utils.scoring import (
+    score_completion,
+    score_completion_async,
+)
 from ..utils.terminal import (
     DPO_EVAL_FIELDS,
     DPO_TRAIN_FIELDS,
     write_progress_metrics,
     write_step_progress,
-)
-from ..utils.scoring import (
-    score_completion,
-    score_completion_async,
 )
 from ..utils.token_usage import compute_sample_tokens, compute_train_tokens
 from ..utils.updates import run_update, run_update_async
@@ -135,6 +136,9 @@ class DPOTrainer:
                 "model": self.model,
                 "ref_model": self.ref_model,
                 "lora_rank": lora_rank,
+                "dataset_provenance": dataset_provenance_metadata(
+                    self.train_dataset, self.eval_dataset
+                ),
             },
             logging_steps=self.args.logging_steps,
             defer_start=True,

@@ -11,27 +11,19 @@ model:
   # LoRA rank for the actor. Higher ranks add capacity and remote compute cost.
   lora_rank: 32
 
-train_dataset:
-  # Local JSONL source. Every row must contain `messages` and `answer`.
-  path: data/gsm8k_train.jsonl
-  # Hugging Face datasets exposes a local JSON source as the `train` split.
-  split: train
-  # Optional positive row limit. Null consumes all 7,473 prepared examples.
-  max_examples: null
-  # Preserve source order. The minimal tutorial does not implement shuffling.
-  shuffle: false
-  # Dataset-only shuffle seed; null would reuse training.seed if shuffling
-  # were added by a custom loader.
-  seed: 42
-  # Reserved loader-specific options; none are needed for local JSONL.
-  loader_options: {}
-
-# Validation prompts are sampled by the current actor and scored by reward_fn.
-valid_dataset:
-  # Official GSM8K test split; it contains no questions from the train file.
-  path: data/gsm8k_test.jsonl
-  split: test
-  max_examples: 100
+data:
+  train_dataset:
+    - source: data/gsm8k_train.jsonl
+      split: train
+      shuffle: false
+      seed: 42
+  # Validation prompts are sampled by the current actor and scored by reward_fn.
+  valid_dataset:
+    - source: data/gsm8k_test.jsonl
+      split: test
+      sample: 100
+  test_dataset: []
+  default_hub: huggingface
 
 reference:
   # Frozen base model used when either actor KL coefficient is positive. Keeping

@@ -15,19 +15,50 @@ from .examples import IGNORE_INDEX, PreferenceExample, PromptExample, Supervised
 from .load import load_rows
 from .prepare import prepare_preference, prepare_prompt, prepare_rows, prepare_sft
 from .prompt import RenderedPrompt, render_prompt
-from .sources import load_dataset_source
+from .registry import (
+    DatasetRegistration,
+    DatasetRegistry,
+    load_dataset_registry,
+    register_dataset_info,
+)
+from .sources import (
+    DatasetBundle,
+    DatasetCollection,
+    DatasetProvenance,
+    LoadedDataset,
+    dataset_provenance_metadata,
+    load_dataset_bundle,
+    load_dataset_source,
+    load_registered_dataset,
+    register_dataset_converter,
+)
+from .syntax import DatasetReference, parse_dataset_reference
 
 __all__ = [
     "IGNORE_INDEX",
-    "load_rows",
-    "load_dataset_source",
+    "DatasetBundle",
+    "DatasetCollection",
+    "DatasetProvenance",
+    "DatasetReference",
+    "DatasetRegistration",
+    "DatasetRegistry",
+    "LoadedDataset",
     "PreferenceExample",
     "PromptExample",
     "RenderedPrompt",
     "SupervisedExample",
+    "dataset_provenance_metadata",
+    "load_dataset_bundle",
+    "load_dataset_registry",
+    "load_dataset_source",
+    "load_registered_dataset",
+    "load_rows",
+    "parse_dataset_reference",
     "prepare_preference",
     "prepare_prompt",
     "prepare_rows",
     "prepare_sft",
+    "register_dataset_converter",
+    "register_dataset_info",
     "render_prompt",
 ]

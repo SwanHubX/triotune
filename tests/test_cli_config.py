@@ -10,6 +10,36 @@ from triotune.cli.main import build_parser
 
 
 class CLIConfigTests(unittest.TestCase):
+    def test_new_dataset_options_populate_role_lists_and_default_to_hf(self) -> None:
+        namespace = build_parser().parse_args(
+            [
+                "sft",
+                "--train-dataset",
+                "openai/gsm8k:main#10",
+                "--train-dataset",
+                "ms::AI-ModelScope/example#5",
+                "--valid-dataset",
+                "openai/gsm8k:main#2",
+                "--test-dataset",
+                "data/test.jsonl",
+            ]
+        )
+        config = build_sft_config(namespace)
+
+        self.assertEqual(config.data.default_hub, "huggingface")
+        self.assertEqual(len(config.data.train_dataset), 2)
+        self.assertEqual(config.data.train_dataset[0].source, "openai/gsm8k:main#10")
+        self.assertEqual(config.data.train_dataset[1].source, "ms::AI-ModelScope/example#5")
+        self.assertEqual(config.data.valid_dataset[0].source, "openai/gsm8k:main#2")
+        self.assertEqual(config.data.test_dataset[0].source, "data/test.jsonl")
+
+    def test_old_and_new_dataset_options_cannot_be_mixed(self) -> None:
+        namespace = build_parser().parse_args(
+            ["sft", "--dataset", "old.jsonl", "--train-dataset", "new.jsonl"]
+        )
+        with self.assertRaisesRegex(ValueError, "cannot both be set"):
+            build_sft_config(namespace)
+
     def test_file_values_survive_omitted_cli_options(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

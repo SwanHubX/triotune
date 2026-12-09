@@ -92,7 +92,7 @@ The table lists example values, not all library defaults.
 | optimizer.learning_rate | 1e-4 | Policy/student AdamW learning rate. |
 | optimizer.beta1, beta2, eps | 0.9, 0.95, 1e-8 | Adam moments and numerical stabilizer. |
 | optimizer.weight_decay, grad_clip_norm | 0.0, 1.0 | Weight decay and gradient norm limit; zero clip norm disables clipping. |
-| train_dataset.path, valid_dataset.path | See YAML | Prepared JSONL paths resolved relative to the configuration file. |
+| data.train_dataset, data.valid_dataset | See YAML | Local paths or HF/`ms::` Hub IDs; see the dataset-source guide. |
 | train_dataset.split, valid_dataset.split | train, test | Logical split names for the official GSM8K train/test files. |
 | train_dataset.max_examples, valid_dataset.max_examples | null, 100 | Maximum rows after loading/shuffling; null keeps the entire file. |
 | train_dataset.shuffle, valid_dataset.shuffle | false, false | Preserve source order; true shuffles once. |
@@ -179,7 +179,7 @@ The example calls the async entry point with asyncio.run; calls on one trainer m
 
 ## Triotune Implementation Notes
 
-- **Evaluation:** evaluation.steps: 20, before_train: true, and after_train: true; batch_size: 4 and max_batches: 4 bound each pass. Set valid_dataset: null to disable validation. Forward-only validation reports supervised-token-weighted eval/loss and eval/perplexity, not generated-answer accuracy.
+- **Evaluation:** evaluation.steps: 20, before_train: true, and after_train: true; batch_size: 4 and max_batches: 4 bound each pass. Set data.valid_dataset to `[]` to disable validation. Forward-only validation reports supervised-token-weighted eval/loss and eval/perplexity, not generated-answer accuracy.
 - **Logging:** reporting.report_to accepts swanlab, tensorboard, or null. SwanLab uses project, workspace, run_name, and tags; TensorBoard writes events below log_dir/run_name. A null value disables the experiment backend. logging_steps controls training scalar windows and enabled histograms; record_histograms opts into local input-length and supervised-token distributions, not remote parameter or gradient histograms. Evaluation and final summaries publish immediately.
 - **Saving:** checkpoint.save_every: 20 counts updates; 0 still saves the final training state. The URI is recorded in checkpoint/path and the returned state's checkpoint_path. The example also enables checkpoint.sampler: enabled exports inference weights, sampler.save_every sets its independent global-step interval, and 0 means final-only. Omitted or null sampler.ttl_seconds uses PyTRIO's retention policy. The sampler URI is returned as sampler_checkpoint_path and does not contain optimizer state.
 

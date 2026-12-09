@@ -29,9 +29,9 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, ClassVar, Literal
-
 
 _MISSING = object()
 
@@ -129,7 +129,7 @@ def _coerce_module(
 
 def _coerce_optimizer(
     value: Any, *, learning_rate: float = 1e-5
-) -> "OptimizerConfig":
+) -> OptimizerConfig:
     """Coerce optimizer mappings while accepting the common ``lr`` alias."""
 
     if isinstance(value, OptimizerConfig):
@@ -206,20 +206,25 @@ class ModelConfig:
         _integer("model.lora_rank", self.lora_rank, minimum=1)
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, init=False)
 class DatasetConfig:
     """Describe one raw dataset source before algorithm-specific preparation.
 
     Parameters:
-        path (`str` or `None`, default `None`):
-            Local file path or dataset repository identifier. ``None`` supports
+        source (`str` or `None`, default `None`):
+            Local file path, dataset repository identifier, or registered alias. ``None`` supports
             callers that inject an in-memory iterable directly into a trainer;
-            complete YAML experiments should provide a path.
+            complete YAML experiments should provide a source.
+        hub (`str` or `None`, default `None`):
+            Explicit ``huggingface``, ``modelscope`` or ``local`` provider.
+            A ``hf::`` or ``ms::`` source prefix has the same purpose.
+        subset (`str` or `None`, default `None`):
+            Optional Hub dataset configuration/subset name.
         split (`str`, default `"train"`):
             Logical source split requested by the recipe-side loader. Triotune
             does not impose Hugging Face semantics; a JSONL loader may simply
             treat this as descriptive metadata.
-        max_examples (`int` or `None`, default `None`):
+        sample (`int` or `None`, default `None`):
             Optional positive cap applied after loading. ``None`` preserves the
             complete source. This is useful for smoke tests without changing
             optimizer step semantics.
@@ -236,25 +241,224 @@ class DatasetConfig:
             to the core contract while still permitting custom data adapters.
     """
 
-    path: str | None = None
+    source: str | None = None
+    hub: Literal["huggingface", "modelscope", "local"] | None = None
+    subset: str | None = None
     split: str = "train"
-    max_examples: int | None = None
+    revision: str | None = None
+    sample: int | None = None
     shuffle: bool = False
     seed: int | None = None
+    format: str = "auto"
+    columns: dict[str, str] = field(default_factory=dict)
     loader_options: dict[str, Any] = field(default_factory=dict)
+    _split_explicit: bool = field(default=False, init=False, repr=False)
+
+    def __init__(
+        self,
+        source: str | None = None,
+        *,
+        hub: Literal["huggingface", "modelscope", "local"] | None = None,
+        subset: str | None = None,
+        split: str | object = _MISSING,
+        revision: str | None = None,
+        sample: int | None = None,
+        shuffle: bool = False,
+        seed: int | None = None,
+        format: str = "auto",
+        columns: Mapping[str, str] | None = None,
+        loader_options: Mapping[str, Any] | None = None,
+        path: str | None = None,
+        max_examples: int | None = None,
+    ) -> None:
+        """Build a source descriptor while accepting the deprecated spellings."""
+
+        if source is not None and path is not None:
+            raise ValueError("dataset.source and deprecated dataset.path cannot both be set.")
+        if sample is not None and max_examples is not None:
+            raise ValueError("dataset.sample and deprecated dataset.max_examples cannot both be set.")
+        if path is not None:
+            warnings.warn(
+                "DatasetConfig.path is deprecated; use source.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            source = path
+        if max_examples is not None:
+            warnings.warn(
+                "DatasetConfig.max_examples is deprecated; use sample.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            sample = max_examples
+        self.source = source
+        self.hub = hub
+        self.subset = subset
+        self._split_explicit = split is not _MISSING
+        self.split = "train" if split is _MISSING else split
+        self.revision = revision
+        self.sample = sample
+        self.shuffle = shuffle
+        self.seed = seed
+        self.format = format
+        self.columns = dict(columns or {})
+        self.loader_options = dict(loader_options or {})
+        self.__post_init__()
+
+    @property
+    def path(self) -> str | None:
+        """Deprecated compatibility alias for ``source``."""
+
+        return self.source
+
+    @property
+    def max_examples(self) -> int | None:
+        """Deprecated compatibility alias for ``sample``."""
+
+        return self.sample
 
     def __post_init__(self) -> None:
-        if self.path is not None:
-            _non_empty_string("dataset.path", self.path)
+        if self.source is not None:
+            _non_empty_string("dataset.source", self.source)
+        if self.hub not in {None, "huggingface", "modelscope", "local"}:
+            raise ValueError("dataset.hub must be huggingface, modelscope, local or None.")
+        if self.subset is not None:
+            _non_empty_string("dataset.subset", self.subset)
         _non_empty_string("dataset.split", self.split)
-        if self.max_examples is not None:
-            _integer("dataset.max_examples", self.max_examples, minimum=1)
+        if self.revision is not None:
+            _non_empty_string("dataset.revision", self.revision)
+        if self.sample is not None:
+            _integer("dataset.sample", self.sample, minimum=1)
         if not isinstance(self.shuffle, bool):
             raise ValueError("dataset.shuffle must be boolean.")
         if self.seed is not None:
             _integer("dataset.seed", self.seed, minimum=0)
+        _non_empty_string("dataset.format", self.format)
+        if not isinstance(self.columns, dict) or any(
+            not isinstance(key, str) or not isinstance(value, str)
+            for key, value in self.columns.items()
+        ):
+            raise ValueError("dataset.columns must map strings to strings.")
         if not isinstance(self.loader_options, dict):
             raise ValueError("dataset.loader_options must be a dictionary.")
+
+
+def _coerce_dataset_list(value: Any, *, name: str) -> list[DatasetConfig]:
+    """Normalize one public dataset-role list without accepting scalar mappings."""
+
+    if value is None:
+        return []
+    if isinstance(value, (str, DatasetConfig, Mapping)):
+        value = [value]
+    if not isinstance(value, (list, tuple)):
+        raise TypeError(f"data.{name} must be a dataset source or list of sources.")
+    result: list[DatasetConfig] = []
+    for item in value:
+        if isinstance(item, DatasetConfig):
+            result.append(item)
+        elif isinstance(item, str):
+            result.append(DatasetConfig(source=item))
+        elif isinstance(item, Mapping):
+            result.append(DatasetConfig(**dict(item)))
+        else:
+            raise TypeError(f"data.{name} entries must be strings, mappings or DatasetConfig objects.")
+    return result
+
+
+@dataclass(slots=True)
+class DatasetSourcesConfig:
+    """Describe train, validation and test sources shared by all algorithms."""
+
+    train_dataset: list[DatasetConfig] | DatasetConfig | Mapping[str, Any] | str = field(default_factory=list)
+    valid_dataset: list[DatasetConfig] | DatasetConfig | Mapping[str, Any] | str = field(default_factory=list)
+    test_dataset: list[DatasetConfig] | DatasetConfig | Mapping[str, Any] | str = field(default_factory=list)
+    dataset_info: list[str] | str = field(default_factory=list)
+    dataset_plugins: list[str] | str = field(default_factory=list)
+    default_hub: Literal["huggingface", "modelscope"] = "huggingface"
+    split_dataset_ratio: float = 0.0
+    dataset_seed: int = 42
+    dataset_strict: bool = True
+    dataset_columns: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        self.train_dataset = _coerce_dataset_list(self.train_dataset, name="train_dataset")
+        self.valid_dataset = _coerce_dataset_list(self.valid_dataset, name="valid_dataset")
+        self.test_dataset = _coerce_dataset_list(self.test_dataset, name="test_dataset")
+        if isinstance(self.dataset_info, str):
+            self.dataset_info = [self.dataset_info]
+        if not isinstance(self.dataset_info, list) or any(
+            not isinstance(path, str) or not path.strip() for path in self.dataset_info
+        ):
+            raise ValueError("data.dataset_info must contain non-empty paths.")
+        if isinstance(self.dataset_plugins, str):
+            self.dataset_plugins = [self.dataset_plugins]
+        if not isinstance(self.dataset_plugins, list) or any(
+            not isinstance(path, str) or not path.strip() for path in self.dataset_plugins
+        ):
+            raise ValueError("data.dataset_plugins must contain non-empty paths.")
+        if self.default_hub not in {"huggingface", "modelscope"}:
+            raise ValueError("data.default_hub must be huggingface or modelscope.")
+        if (
+            isinstance(self.split_dataset_ratio, bool)
+            or not isinstance(self.split_dataset_ratio, (int, float))
+            or not 0 <= self.split_dataset_ratio < 1
+        ):
+            raise ValueError("data.split_dataset_ratio must be in [0, 1).")
+        if self.valid_dataset and self.split_dataset_ratio:
+            raise ValueError("data.valid_dataset and split_dataset_ratio cannot both be set.")
+        _integer("data.dataset_seed", self.dataset_seed, minimum=0)
+        if not isinstance(self.dataset_strict, bool):
+            raise ValueError("data.dataset_strict must be boolean.")
+        if not isinstance(self.dataset_columns, dict) or any(
+            not isinstance(key, str) or not isinstance(value, str)
+            for key, value in self.dataset_columns.items()
+        ):
+            raise ValueError("data.dataset_columns must map strings to strings.")
+
+
+_DATASET_SOURCE_FIELD_NAMES = {item.name for item in fields(DatasetSourcesConfig)}
+
+
+def _coerce_data_config(
+    value: Any,
+    module_type: type,
+    *,
+    train_dataset: Any = None,
+    valid_dataset: Any = None,
+) -> DatasetSourcesConfig:
+    """Construct an algorithm data module and migrate legacy top-level sources."""
+
+    if isinstance(value, module_type):
+        data = deepcopy(value)
+        values = None
+    else:
+        values = {} if value is None else dict(value) if isinstance(value, Mapping) else None
+        if values is None:
+            raise TypeError(f"{module_type.__name__} must be supplied as an instance or mapping.")
+        data = None
+    for legacy_name, legacy_value in (
+        ("train_dataset", train_dataset),
+        ("valid_dataset", valid_dataset),
+    ):
+        if legacy_value is None:
+            continue
+        existing = getattr(data, legacy_name) if data is not None else values.get(legacy_name)
+        if existing:
+            raise ValueError(
+                f"data.{legacy_name} and deprecated top-level {legacy_name} cannot both be set."
+            )
+        warnings.warn(
+            f"Top-level {legacy_name} is deprecated; use data.{legacy_name}.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+        if data is not None:
+            setattr(data, legacy_name, _coerce_dataset_list(legacy_value, name=legacy_name))
+        else:
+            values[legacy_name] = [legacy_value]
+    if data is None:
+        data = module_type(**values)
+    return data
 
 
 @dataclass(slots=True)
@@ -1462,6 +1666,7 @@ class PPOConfig(BaseTrainerConfig):
     """
 
     rollout: PPORolloutConfig
+    data: DatasetSourcesConfig
     actor: PPOActorConfig
     critic: PPOCriticConfig
     reference: ReferenceConfig | None
@@ -1499,6 +1704,7 @@ class PPOConfig(BaseTrainerConfig):
         evaluation=None,
         reporting=None,
         output=None,
+        data=None,
         rollout=None,
         actor=None,
         critic=None,
@@ -1506,6 +1712,14 @@ class PPOConfig(BaseTrainerConfig):
         algorithm_name="ppo-family",
         **legacy: Any,
     ) -> None:
+        data = _coerce_data_config(
+            data,
+            DatasetSourcesConfig,
+            train_dataset=train_dataset,
+            valid_dataset=valid_dataset,
+        )
+        configured_train = train_dataset or (data.train_dataset[0] if len(data.train_dataset) == 1 else None)
+        configured_valid = valid_dataset or (data.valid_dataset[0] if len(data.valid_dataset) == 1 else None)
         self._init_common(
             training,
             optimizer,
@@ -1514,8 +1728,8 @@ class PPOConfig(BaseTrainerConfig):
             reporting,
             output,
             model=model,
-            train_dataset=train_dataset,
-            valid_dataset=valid_dataset,
+            train_dataset=configured_train,
+            valid_dataset=configured_valid,
         )
         # Apply shared legacy overrides before constructing the critic. An
         # omitted critic optimizer inherits the final actor optimizer values,
@@ -1526,6 +1740,7 @@ class PPOConfig(BaseTrainerConfig):
             if name in self._COMMON_ROUTES
         }
         self._apply_legacy(common_legacy)
+        object.__setattr__(self, "data", data)
         object.__setattr__(self, "rollout", _coerce_module(rollout, PPORolloutConfig))
         object.__setattr__(self, "actor", _coerce_module(actor, PPOActorConfig))
         object.__setattr__(
@@ -1565,6 +1780,8 @@ class PPOConfig(BaseTrainerConfig):
 
     def __post_init__(self) -> None:
         BaseTrainerConfig.__post_init__(self)
+        if not isinstance(self.data, DatasetSourcesConfig):
+            raise TypeError("data must be a DatasetSourcesConfig.")
         if not isinstance(self.rollout, PPORolloutConfig):
             raise TypeError("rollout must be a PPORolloutConfig.")
         if not isinstance(self.actor, PPOActorConfig):
@@ -1575,6 +1792,7 @@ class PPOConfig(BaseTrainerConfig):
             self.reference, ReferenceConfig
         ):
             raise TypeError("reference must be a ReferenceConfig or None.")
+        self.data.__post_init__()
         self.rollout.__post_init__()
         self.actor.__post_init__()
         self.critic.__post_init__()
@@ -1595,7 +1813,7 @@ class PPOConfig(BaseTrainerConfig):
         return self.actor.native_compatible
 
     @classmethod
-    def for_algorithm(cls, name: str, **overrides: Any) -> "PPOConfig":
+    def for_algorithm(cls, name: str, **overrides: Any) -> PPOConfig:
         """Apply a PPO-family preset, then let explicit overrides win."""
 
         actor_defaults: dict[str, Any] = {"reward_norm": NormConfig()}
@@ -1654,7 +1872,7 @@ class PPOConfig(BaseTrainerConfig):
     @classmethod
     def from_modules(
         cls, settings: Mapping[str, Any], **overrides: Any
-    ) -> "PPOConfig":
+    ) -> PPOConfig:
         """Build a PPO configuration from independent YAML module sections."""
 
         if not isinstance(settings, Mapping):
@@ -1667,6 +1885,7 @@ class PPOConfig(BaseTrainerConfig):
         algorithm = algorithm.strip().lower()
 
         modules: dict[str, Any] = _common_modules(settings)
+        modules["data"] = _module_values(DatasetSourcesConfig, settings.get("data"))
         rollout = _module_values(
             PPORolloutConfig,
             settings.get("rollout") or settings.get("gconfig"),
@@ -1744,7 +1963,7 @@ class PPOConfig(BaseTrainerConfig):
 
 
 @dataclass(slots=True)
-class DPODataConfig:
+class DPODataConfig(DatasetSourcesConfig):
     """Configure preference-pair validation and prompt rendering.
 
     Parameters:
@@ -1768,6 +1987,7 @@ class DPODataConfig:
     chat_template_kwargs: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        DatasetSourcesConfig.__post_init__(self)
         if self.max_length is not None:
             _integer("max_length", self.max_length, minimum=2)
         _non_empty_string("prompt_key", self.prompt_key)
@@ -1820,7 +2040,11 @@ class DPOConfig(BaseTrainerConfig):
     reference: ReferenceConfig | None
 
     _DPO_ROUTES: ClassVar[dict[str, tuple[str, ...]]] = {
-        **{item.name: ("data", item.name) for item in fields(DPODataConfig)},
+        **{
+            item.name: ("data", item.name)
+            for item in fields(DPODataConfig)
+            if item.name not in _DATASET_SOURCE_FIELD_NAMES
+        },
         **{item.name: ("objective", item.name) for item in fields(DPOObjectiveConfig)},
     }
 
@@ -1829,9 +2053,17 @@ class DPOConfig(BaseTrainerConfig):
         data=None, objective=None, training=None, optimizer=None, checkpoint=None,
         evaluation=None, reporting=None, output=None, **legacy
     ):
+        data = _coerce_data_config(
+            data,
+            DPODataConfig,
+            train_dataset=train_dataset,
+            valid_dataset=valid_dataset,
+        )
+        configured_train = train_dataset or (data.train_dataset[0] if len(data.train_dataset) == 1 else None)
+        configured_valid = valid_dataset or (data.valid_dataset[0] if len(data.valid_dataset) == 1 else None)
         self._init_common(
             training, optimizer, checkpoint, evaluation, reporting, output,
-            model=model, train_dataset=train_dataset, valid_dataset=valid_dataset,
+            model=model, train_dataset=configured_train, valid_dataset=configured_valid,
             learning_rate=5e-6, project="trio-cookbook-dpo",
         )
         object.__setattr__(
@@ -1841,7 +2073,7 @@ class DPOConfig(BaseTrainerConfig):
             if reference is None
             else _coerce_module(reference, ReferenceConfig),
         )
-        object.__setattr__(self, "data", _coerce_module(data, DPODataConfig))
+        object.__setattr__(self, "data", data)
         object.__setattr__(self, "objective", _coerce_module(objective, DPOObjectiveConfig))
         self._apply_legacy(legacy)
         self.__post_init__()
@@ -1888,7 +2120,7 @@ class DPOConfig(BaseTrainerConfig):
 
 
 @dataclass(slots=True)
-class SFTDataConfig:
+class SFTDataConfig(DatasetSourcesConfig):
     """Configure SFT tokenization, truncation and supervision masks.
 
     Parameters:
@@ -1919,6 +2151,7 @@ class SFTDataConfig:
     chat_template_kwargs: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        DatasetSourcesConfig.__post_init__(self)
         if self.max_length is not None:
             _integer("max_length", self.max_length, minimum=2)
         _non_empty_string("dataset_text_field", self.dataset_text_field)
@@ -1979,7 +2212,11 @@ class SFTConfig(BaseTrainerConfig):
     execution: SFTExecutionConfig
 
     _SFT_ROUTES: ClassVar[dict[str, tuple[str, ...]]] = {
-        **{item.name: ("data", item.name) for item in fields(SFTDataConfig)},
+        **{
+            item.name: ("data", item.name)
+            for item in fields(SFTDataConfig)
+            if item.name not in _DATASET_SOURCE_FIELD_NAMES
+        },
         **{item.name: ("execution", item.name) for item in fields(SFTExecutionConfig)},
     }
 
@@ -1988,12 +2225,20 @@ class SFTConfig(BaseTrainerConfig):
         execution=None, training=None, optimizer=None, checkpoint=None,
         evaluation=None, reporting=None, output=None, **legacy
     ):
+        data = _coerce_data_config(
+            data,
+            SFTDataConfig,
+            train_dataset=train_dataset,
+            valid_dataset=valid_dataset,
+        )
+        configured_train = train_dataset or (data.train_dataset[0] if len(data.train_dataset) == 1 else None)
+        configured_valid = valid_dataset or (data.valid_dataset[0] if len(data.valid_dataset) == 1 else None)
         self._init_common(
             training, optimizer, checkpoint, evaluation, reporting, output,
-            model=model, train_dataset=train_dataset, valid_dataset=valid_dataset,
+            model=model, train_dataset=configured_train, valid_dataset=configured_valid,
             learning_rate=2e-5, project="trio-cookbook-sft",
         )
-        object.__setattr__(self, "data", _coerce_module(data, SFTDataConfig))
+        object.__setattr__(self, "data", data)
         object.__setattr__(self, "execution", _coerce_module(execution, SFTExecutionConfig))
         self._apply_legacy(legacy)
         self.__post_init__()
@@ -2145,6 +2390,7 @@ class OPDConfig(BaseTrainerConfig):
         evaluation (`EvaluationConfig`): Distillation evaluation schedule.
         reporting (`ReportingConfig`): Metric backend and aggregation cadence.
         output (`OutputConfig`): Local run directory and lifecycle artifacts.
+        data (`DatasetSourcesConfig`): Train, validation and test source declarations.
         rollout (`OPDRolloutConfig`): Student generation and token budgets.
         execution (`OPDExecutionConfig`): Sampling/scoring concurrency limits.
         objective (`OPDObjectiveConfig`): Reverse-KL and importance weighting.
@@ -2154,6 +2400,7 @@ class OPDConfig(BaseTrainerConfig):
     surrogate objective.
     """
 
+    data: DatasetSourcesConfig
     rollout: OPDRolloutConfig
     execution: OPDExecutionConfig
     objective: OPDObjectiveConfig
@@ -2167,12 +2414,20 @@ class OPDConfig(BaseTrainerConfig):
 
     def __init__(
         self, *, model=None, train_dataset=None, valid_dataset=None, teacher=None,
-        rollout=None, execution=None, objective=None, training=None, optimizer=None,
+        data=None, rollout=None, execution=None, objective=None, training=None, optimizer=None,
         checkpoint=None, evaluation=None, reporting=None, output=None, **legacy
     ):
+        data = _coerce_data_config(
+            data,
+            DatasetSourcesConfig,
+            train_dataset=train_dataset,
+            valid_dataset=valid_dataset,
+        )
+        configured_train = train_dataset or (data.train_dataset[0] if len(data.train_dataset) == 1 else None)
+        configured_valid = valid_dataset or (data.valid_dataset[0] if len(data.valid_dataset) == 1 else None)
         self._init_common(
             training, optimizer, checkpoint, evaluation, reporting, output,
-            model=model, train_dataset=train_dataset, valid_dataset=valid_dataset,
+            model=model, train_dataset=configured_train, valid_dataset=configured_valid,
             batch_size=4, project="trio-cookbook-opd",
         )
         object.__setattr__(
@@ -2180,6 +2435,7 @@ class OPDConfig(BaseTrainerConfig):
             "teacher",
             None if teacher is None else _coerce_module(teacher, TeacherConfig),
         )
+        object.__setattr__(self, "data", data)
         object.__setattr__(self, "rollout", _coerce_module(rollout, OPDRolloutConfig))
         object.__setattr__(self, "execution", _coerce_module(execution, OPDExecutionConfig))
         object.__setattr__(self, "objective", _coerce_module(objective, OPDObjectiveConfig))
@@ -2192,6 +2448,8 @@ class OPDConfig(BaseTrainerConfig):
 
     def __post_init__(self) -> None:
         BaseTrainerConfig.__post_init__(self)
+        if not isinstance(self.data, DatasetSourcesConfig):
+            raise TypeError("data must be a DatasetSourcesConfig.")
         if not isinstance(self.rollout, OPDRolloutConfig):
             raise TypeError("rollout must be an OPDRolloutConfig.")
         if not isinstance(self.execution, OPDExecutionConfig):
@@ -2200,6 +2458,7 @@ class OPDConfig(BaseTrainerConfig):
             raise TypeError("objective must be an OPDObjectiveConfig.")
         if self.teacher is not None and not isinstance(self.teacher, TeacherConfig):
             raise TypeError("teacher must be a TeacherConfig or None.")
+        self.data.__post_init__()
         self.rollout.__post_init__()
         self.execution.__post_init__()
         self.objective.__post_init__()
@@ -2214,6 +2473,7 @@ class OPDConfig(BaseTrainerConfig):
         legacy = settings.get("opd")
         if isinstance(legacy, Mapping):
             overrides = {**legacy, **overrides}
+        modules["data"] = _module_values(DatasetSourcesConfig, settings.get("data"))
         modules["rollout"] = _module_values(OPDRolloutConfig, settings.get("rollout"))
         modules["execution"] = _module_values(
             OPDExecutionConfig, settings.get("execution")
@@ -2229,10 +2489,11 @@ class OPDConfig(BaseTrainerConfig):
 __all__ = [
     "BaseTrainerConfig",
     "CheckpointConfig",
-    "DatasetConfig",
     "DPOConfig",
     "DPODataConfig",
     "DPOObjectiveConfig",
+    "DatasetConfig",
+    "DatasetSourcesConfig",
     "EvaluationConfig",
     "ModelConfig",
     "NormConfig",
@@ -2246,12 +2507,12 @@ __all__ = [
     "PPOConfig",
     "PPOCriticConfig",
     "PPORolloutConfig",
-    "ReportingConfig",
-    "SchedulerConfig",
     "ReferenceConfig",
+    "ReportingConfig",
     "SFTConfig",
     "SFTDataConfig",
     "SFTExecutionConfig",
+    "SchedulerConfig",
     "TeacherConfig",
     "TrainingConfig",
 ]

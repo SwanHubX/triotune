@@ -342,7 +342,22 @@ def start_run(
 
     if args.report_to is None:
         return None
-    effective_config = asdict(args)
+
+    def public(value: Any) -> Any:
+        if isinstance(value, Mapping):
+            return {
+                str(key): public(item)
+                for key, item in value.items()
+                if not str(key).startswith("_")
+            }
+        if isinstance(value, list):
+            return [public(item) for item in value]
+        return value
+
+    effective_config = public(asdict(args))
+    if isinstance(effective_config.get("data"), Mapping):
+        effective_config.pop("train_dataset", None)
+        effective_config.pop("valid_dataset", None)
     if log_dir is not _UNSET:
         reporting = effective_config.get("reporting")
         if isinstance(reporting, dict):

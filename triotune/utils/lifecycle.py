@@ -27,7 +27,6 @@ from .terminal import (
     format_progress_metrics,
 )
 
-
 _SENSITIVE_OPTIONS = {
     "api-key",
     "apikey",
@@ -123,9 +122,14 @@ def _row_count(dataset: object) -> str:
 def _dataset_source(config: object, dataset: object) -> str:
     """Describe a configured path or the materialized dataset's broad kind."""
 
-    path = getattr(config, "path", None)
-    if isinstance(path, str) and path.strip():
-        return path
+    provenance = getattr(dataset, "provenance", None)
+    if provenance:
+        return ",".join(
+            f"{item.provider}:{item.dataset_id}" for item in provenance
+        )
+    source = getattr(config, "source", getattr(config, "path", None))
+    if isinstance(source, str) and source.strip():
+        return source
     return "in-memory" if isinstance(dataset, Sized) else "iterable"
 
 

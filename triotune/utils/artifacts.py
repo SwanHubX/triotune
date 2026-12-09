@@ -94,7 +94,11 @@ def _jsonable(value: Any) -> Any:
     if isinstance(value, Path):
         return str(value)
     if isinstance(value, Mapping):
-        return {str(key): _jsonable(item) for key, item in value.items()}
+        return {
+            str(key): _jsonable(item)
+            for key, item in value.items()
+            if not str(key).startswith("_")
+        }
     if isinstance(value, (list, tuple, set, frozenset)):
         return [_jsonable(item) for item in value]
     if value is None or isinstance(value, (str, int, float, bool)):
@@ -210,17 +214,30 @@ def write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
 
 
 def _dataset_metadata(config: Any, dataset: object) -> dict[str, Any]:
-    path = getattr(config, "path", None)
-    source = path if isinstance(path, str) and path.strip() else (
+    provenance = getattr(dataset, "provenance", None)
+    if provenance:
+        return {
+            "source": ",".join(f"{item.provider}:{item.dataset_id}" for item in provenance),
+            "rows": _safe_dataset_length(dataset),
+            "sources": [_jsonable(item) for item in provenance],
+        }
+    configured = getattr(config, "source", getattr(config, "path", None))
+    source = configured if isinstance(configured, str) and configured.strip() else (
         "in-memory" if isinstance(dataset, Sized) else "iterable"
     )
-    rows: int | None = None
+    rows = _safe_dataset_length(dataset)
+    return {"source": source, "rows": rows}
+
+
+def _safe_dataset_length(dataset: object) -> int | None:
+    """Return a non-consuming dataset size when one is available."""
+
     if isinstance(dataset, Sized):
         try:
-            rows = len(dataset)
+            return len(dataset)
         except (OSError, RuntimeError, TypeError, ValueError):
-            rows = None
-    return {"source": source, "rows": rows}
+            pass
+    return None
 
 
 class RunArtifacts:
@@ -430,6 +447,9 @@ class RunArtifacts:
             self._run_id = run_id
 
             config_payload = _redact(_jsonable(self.config))
+            if isinstance(config_payload.get("data"), Mapping):
+                config_payload.pop("train_dataset", None)
+                config_payload.pop("valid_dataset", None)
             if explicit is not None:
                 config_payload["output"]["output_dir"] = str(run_dir)
             else:

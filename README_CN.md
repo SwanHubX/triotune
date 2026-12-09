@@ -16,6 +16,7 @@ Triotune 基于 PyTRIO 公共客户端 API，负责数据准备、奖励与优�
   - [安装](#-安装)
   - [快速开始](#-快速开始)
   - [SFT CLI](#-sft-cli)
+- [数据集来源](docs/datasets_CN.md)
 - [支持能力](#-支持能力)
   - [算法](#-算法)
   - [案例](#-案例)
@@ -62,6 +63,7 @@ Triotune 基于 PyTRIO 公共客户端 API，负责数据准备、奖励与优�
 | Python | >=3.10 | 3.12 | CI 覆盖 Python 3.10 至 3.14。 |
 | PyTRIO | >=0.2.9,<0.3 | 0.2.11 | 明确测试 0.2.9、0.2.10 和 0.2.11。 |
 | datasets | ==5.0.1 | 5.0.1 | 用于加载 Hugging Face 数据源。 |
+| modelscope-hub | >=0.4.2,<0.5 | 0.4.5 | 下载通过 `ms::` 选择的标准 ModelScope 数据集仓库。 |
 | NumPy | Python 3.10：2.2.6<br>Python 3.11：2.4.2<br>Python 3.12+：2.5.3 | 自动选择 | 按 Python 版本固定，以保持支持环境可复现。 |
 | PyYAML | ==6.0.3 | 6.0.3 | YAML 配置文件所需依赖。 |
 | PyTorch | >=2.3 | 2.14.1（锁定版本） | 可选；本地计算 DPO 或 PPO loss 时安装对应 extra。 |
@@ -114,8 +116,14 @@ SFT 命令支持 YAML/JSON 配置、纯命令行参数以及显式覆盖：
 ```bash
 triotune sft config.yaml
 triotune sft --config config.yaml --learning-rate 5e-5 --max-steps 200
-triotune sft --base-model Qwen/Qwen3.5-4B --dataset data/train.jsonl --lora-rank 8
+triotune sft --base-model Qwen/Qwen3.5-4B \
+  --train-dataset data/train.jsonl \
+  --train-dataset openai/gsm8k:main#500 \
+  --lora-rank 8
 ```
+
+无前缀远端 ID 默认使用 Hugging Face，ModelScope ID 使用 `ms::` 前缀。
+训练/验证/测试角色及 `dataset_info.json` 注册见[数据集来源](docs/datasets_CN.md)。
 
 可以直接通过 CLI 选择并命名 TensorBoard 实验：
 

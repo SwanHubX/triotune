@@ -20,15 +20,24 @@ import yaml
 from ..api.cli_args import SFTConfig
 from ..utils.config import load_yaml_config
 
-
 SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "base_model": ("model", "name"),
     "lora_rank": ("model", "lora_rank"),
     "dataset": ("train_dataset", "path"),
+    "train_dataset": ("data", "train_dataset"),
     "dataset_split": ("train_dataset", "split"),
     "dataset_max_examples": ("train_dataset", "max_examples"),
     "dataset_shuffle": ("train_dataset", "shuffle"),
     "eval_dataset": ("valid_dataset", "path"),
+    "valid_dataset": ("data", "valid_dataset"),
+    "test_dataset": ("data", "test_dataset"),
+    "dataset_info": ("data", "dataset_info"),
+    "dataset_plugin": ("data", "dataset_plugins"),
+    "default_hub": ("data", "default_hub"),
+    "split_dataset_ratio": ("data", "split_dataset_ratio"),
+    "dataset_seed": ("data", "dataset_seed"),
+    "dataset_strict": ("data", "dataset_strict"),
+    "dataset_columns": ("data", "dataset_columns"),
     "eval_dataset_split": ("valid_dataset", "split"),
     "eval_max_examples": ("valid_dataset", "max_examples"),
     "batch_size": ("training", "batch_size"),
@@ -128,6 +137,54 @@ def _resolve_file_paths(settings: dict[str, Any], directory: Path) -> None:
                 continue
         _set_nested(settings, route, str((directory / path).resolve()))
 
+    data = settings.get("data")
+    if not isinstance(data, dict):
+        return
+    for path_field in ("dataset_info", "dataset_plugins"):
+        paths = data.get(path_field)
+        if isinstance(paths, str):
+            paths = [paths]
+        if isinstance(paths, list):
+            data[path_field] = [
+                str((directory / Path(item).expanduser()).resolve())
+                if isinstance(item, str) and not Path(item).expanduser().is_absolute()
+                else item
+                for item in paths
+            ]
+
+    def resolve_source(value: str) -> str:
+        path = Path(value).expanduser()
+        candidate = directory / path
+        looks_local = (
+            path.suffix.lower() in {".json", ".jsonl", ".ndjson", ".csv", ".parquet", ".arrow"}
+            or value.startswith(".")
+            or candidate.exists()
+        )
+        if not looks_local or path.is_absolute() or value.startswith(("hf::", "ms::")):
+            return value
+        return str(candidate.resolve())
+
+    for role in ("train_dataset", "valid_dataset", "test_dataset"):
+        entries = data.get(role)
+        if entries is None:
+            continue
+        if isinstance(entries, (str, Mapping)):
+            entries = [entries]
+        if not isinstance(entries, list):
+            continue
+        resolved = []
+        for entry in entries:
+            if isinstance(entry, str):
+                resolved.append(resolve_source(entry))
+            elif isinstance(entry, Mapping):
+                item = dict(entry)
+                if isinstance(item.get("source"), str):
+                    item["source"] = resolve_source(item["source"])
+                resolved.append(item)
+            else:
+                resolved.append(entry)
+        data[role] = resolved
+
 
 def load_sft_settings(path: Path) -> dict[str, Any]:
     """Load a YAML or JSON mapping and resolve its relative path fields.
@@ -164,6 +221,10 @@ def resolve_sft_settings(namespace: argparse.Namespace) -> dict[str, Any]:
     overlaid, preserving all values explicitly supplied by YAML or JSON.
     """
 
+    if hasattr(namespace, "dataset") and hasattr(namespace, "train_dataset"):
+        raise ValueError("--dataset and --train-dataset cannot both be set.")
+    if hasattr(namespace, "eval_dataset") and hasattr(namespace, "valid_dataset"):
+        raise ValueError("--eval-dataset and --valid-dataset cannot both be set.")
     path = _config_path(namespace)
     settings = {} if path is None else load_sft_settings(path)
     for option, route in SFT_OPTION_ROUTES.items():
@@ -181,4 +242,18 @@ def build_sft_config(namespace: argparse.Namespace) -> SFTConfig:
 def render_config(config: SFTConfig) -> str:
     """Serialize the effective typed configuration as stable, readable YAML."""
 
-    return yaml.safe_dump(asdict(config), sort_keys=False, allow_unicode=True).rstrip()
+    def public(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                key: public(item)
+                for key, item in value.items()
+                if not str(key).startswith("_")
+            }
+        if isinstance(value, list):
+            return [public(item) for item in value]
+        return value
+
+    payload = public(asdict(config))
+    payload.pop("train_dataset", None)
+    payload.pop("valid_dataset", None)
+    return yaml.safe_dump(payload, sort_keys=False, allow_unicode=True).rstrip()

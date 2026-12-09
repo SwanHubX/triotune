@@ -1,6 +1,7 @@
 """Exercise the GSM8K GRPO example without remote training services."""
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from datasets import Dataset
@@ -8,7 +9,6 @@ from datasets import Dataset
 from examples.grpo import gsm8k_grpo as example
 from triotune.trainer import PPOConfig
 from triotune.utils.config import load_yaml_config
-
 
 CONFIG_PATH = example.ROOT / "examples/grpo/gsm8k_grpo_args.yaml"
 
@@ -55,34 +55,34 @@ class GRPOExampleTests(unittest.TestCase):
             with self.subTest(validation=enabled, max_examples=limit):
                 settings = load_yaml_config(CONFIG_PATH)
                 if enabled:
-                    settings["valid_dataset"]["max_examples"] = limit
+                    settings["data"]["valid_dataset"][0]["sample"] = limit
                 else:
-                    settings["valid_dataset"] = None
+                    settings["data"]["valid_dataset"] = []
+                selected_valid = (
+                    valid.select(range(min(limit, len(valid))))
+                    if enabled and limit is not None
+                    else valid if enabled else None
+                )
                 with (
                     patch("sys.argv", ["gsm8k_grpo.py", "--config", str(CONFIG_PATH)]),
                     patch.object(example, "load_yaml_config", return_value=settings),
-                    patch.object(example, "load_dataset", side_effect=[train, valid]) as load,
+                    patch.object(
+                        example,
+                        "load_dataset_bundle",
+                        return_value=SimpleNamespace(train=train, validation=selected_valid),
+                    ) as load,
                     patch.object(example, "PPOTrainer") as trainer,
                 ):
                     trainer.return_value.train = AsyncMock()
                     example.main()
 
-                self.assertEqual(load.call_count, 2 if enabled else 1)
-                self.assertEqual(load.call_args_list[0].args, ("json",))
-                self.assertEqual(load.call_args_list[0].kwargs, {
-                    "data_files": {"train": str(example.ROOT / "data/gsm8k_train.jsonl")},
-                    "split": "train",
-                })
+                load.assert_called_once()
                 inputs = trainer.call_args.kwargs
                 self.assertIs(inputs["train_dataset"], train)
                 self.assertIs(inputs["reward_fn"], example.gsm8k_reward)
                 if enabled:
                     expected_size = min(limit, len(valid)) if limit is not None else len(valid)
                     self.assertEqual(len(inputs["eval_dataset"]), expected_size)
-                    self.assertEqual(load.call_args_list[1].kwargs, {
-                        "data_files": {"test": str(example.ROOT / "data/gsm8k_test.jsonl")},
-                        "split": "test",
-                    })
                 else:
                     self.assertIsNone(inputs["eval_dataset"])
                 trainer.return_value.train.assert_awaited_once_with()
@@ -90,7 +90,7 @@ class GRPOExampleTests(unittest.TestCase):
     def test_missing_training_data_fails_before_creating_a_trainer(self):
         with (
             patch("sys.argv", ["gsm8k_grpo.py", "--config", str(CONFIG_PATH)]),
-            patch.object(example, "load_dataset", side_effect=FileNotFoundError("missing JSONL")),
+            patch.object(example, "load_dataset_bundle", side_effect=FileNotFoundError("missing JSONL")),
             patch.object(example, "PPOTrainer") as trainer,
         ):
             with self.assertRaisesRegex(FileNotFoundError, "missing JSONL"):

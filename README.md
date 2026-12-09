@@ -16,6 +16,7 @@ Triotune handles data preparation, rewards, advantages, token alignment, and tra
   - [Installation](#-installation)
   - [Quick Start](#-quick-start)
   - [SFT CLI](#-sft-cli)
+- [Dataset Sources](docs/datasets.md)
 - [Supported Features](#-supported-features)
   - [Algorithms](#-algorithms)
   - [Examples](#-examples)
@@ -62,6 +63,7 @@ For multi-turn agents, `triotune.agentrl` adds tool execution, trajectory export
 | Python | >=3.10 | 3.12 | CI covers Python 3.10 through 3.14. |
 | PyTRIO | >=0.2.9,<0.3 | 0.2.11 | Releases 0.2.9, 0.2.10, and 0.2.11 are tested explicitly. |
 | datasets | ==5.0.1 | 5.0.1 | Used by Hugging Face dataset sources. |
+| modelscope-hub | >=0.4.2,<0.5 | 0.4.5 | Downloads standard ModelScope dataset repositories selected with `ms::`. |
 | NumPy | Python 3.10: 2.2.6<br>Python 3.11: 2.4.2<br>Python 3.12+: 2.5.3 | Selected automatically | The Python-specific pins keep supported interpreters reproducible. |
 | PyYAML | ==6.0.3 | 6.0.3 | Required for YAML configuration files. |
 | PyTorch | >=2.3 | 2.14.1 (locked) | Optional; install the dpo or ppo extra for local loss computation. |
@@ -116,8 +118,15 @@ The SFT command accepts a YAML/JSON file, direct options, or explicit overrides:
 ```bash
 triotune sft config.yaml
 triotune sft --config config.yaml --learning-rate 5e-5 --max-steps 200
-triotune sft --base-model Qwen/Qwen3.5-4B --dataset data/train.jsonl --lora-rank 8
+triotune sft --base-model Qwen/Qwen3.5-4B \
+  --train-dataset data/train.jsonl \
+  --train-dataset openai/gsm8k:main#500 \
+  --lora-rank 8
 ```
+
+Unprefixed remote IDs use Hugging Face. Prefix ModelScope IDs with `ms::`.
+Training, validation, test roles and `dataset_info.json` registration are
+documented in [Dataset Sources](docs/datasets.md).
 
 TensorBoard reporting can be selected and named directly from the CLI:
 

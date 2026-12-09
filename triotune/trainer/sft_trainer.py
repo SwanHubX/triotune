@@ -14,7 +14,7 @@ from tqdm import tqdm
 from ..api.cli_args import SFTConfig
 from ..api.client_api import call_async, optimizer_params, submit_async, wait_async
 from ..api.loss_api import BuiltinPyTrioObjective, LossSpec, SupervisedLossInput
-from ..dataset import SupervisedExample, prepare_sft
+from ..dataset import SupervisedExample, dataset_provenance_metadata, prepare_sft
 from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import TrainingCheckpoint, checkpoint_path, training_limit
 from ..utils.dataloader import iter_batches, num_batches
@@ -45,6 +45,32 @@ class SFTTrainer:
     completed optimizer updates; evaluation drains outstanding training batches
     and runs forward only, leaving optimizer state and global_step unchanged.
     """
+
+    @classmethod
+    def from_config(cls, args: SFTConfig, **kwargs) -> SFTTrainer:
+        """Load configured dataset sources and construct a trainer in one call."""
+
+        from ..dataset import load_dataset_bundle
+
+        if not isinstance(args, SFTConfig):
+            raise TypeError("args must be an SFTConfig.")
+        if any(name in kwargs for name in ("train_dataset", "eval_dataset")):
+            raise ValueError(
+                "from_config() owns train_dataset and eval_dataset; construct SFTTrainer directly "
+                "to inject in-memory rows."
+            )
+        bundle = load_dataset_bundle(args.data, seed=args.training.seed)
+        if bundle.train is None:
+            raise ValueError("data.train_dataset must contain at least one source.")
+        trainer = cls(
+            args=args,
+            train_dataset=bundle.train,
+            eval_dataset=bundle.validation,
+            **kwargs,
+        )
+        trainer.test_dataset = bundle.test
+        trainer.dataset_bundle = bundle
+        return trainer
 
     def __init__(
         self,
@@ -83,10 +109,15 @@ class SFTTrainer:
         self._sampler_checkpoint = SamplerCheckpoint(self.args.checkpoint.sampler, "sft")
         self._last_eval_step: int | None = None
         self._train_tokens = 0
+        dataset_provenance = dataset_provenance_metadata(train_dataset, eval_dataset)
         self._metrics_api = MetricsAPI.from_config(
             self.args,
             default_name=f"{self.model.rsplit('/', 1)[-1]}-sft",
-            metadata={"model": self.model, "lora_rank": lora_rank},
+            metadata={
+                "model": self.model,
+                "lora_rank": lora_rank,
+                "dataset_provenance": dataset_provenance,
+            },
             logging_steps=self.args.logging_steps,
             defer_start=True,
         )
