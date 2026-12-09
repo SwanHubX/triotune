@@ -540,12 +540,12 @@ class EvaluationConfig:
 
 @dataclass(slots=True)
 class ReportingConfig:
-    """Configure metric aggregation and optional SwanLab reporting.
+    """Configure metric aggregation and optional experiment reporting.
 
     Parameters:
-        report_to (`"swanlab"` or `None`, default `None`):
-            Optional reporting backend. ``None`` avoids network reporting and
-            keeps terminal progress only.
+        report_to (`"swanlab"`, `"tensorboard"`, or `None`, default `None`):
+            Optional reporting backend. ``None`` keeps terminal progress and
+            local JSONL history without starting an experiment backend.
         project (`str`, default `"trio-cookbook"`):
             SwanLab project receiving the run. Algorithm configs provide more
             specific defaults where useful.
@@ -558,14 +558,14 @@ class ReportingConfig:
             the model and algorithm.
         log_dir (`str` or `None`, default `None`):
             Optional local output directory. Trainers append a unique JSONL
-            history containing step metrics, checkpoint URIs and final status;
-            SwanLab also stores its local artifacts here when enabled.
+            history containing step metrics, checkpoint URIs and final status.
+            Enabled backends also store their local artifacts below this path.
         logging_step (`int`, default `1`):
             Number of updates accumulated before DPO/OPD metric windows flush.
             Trainers that publish every step ignore this cadence.
     """
 
-    report_to: Literal["swanlab"] | None = None
+    report_to: Literal["swanlab", "tensorboard"] | None = None
     project: str = "trio-cookbook"
     workspace: str | None = None
     tags: list[str] | None = None
@@ -574,8 +574,10 @@ class ReportingConfig:
     logging_step: int = 1
 
     def __post_init__(self) -> None:
-        if self.report_to not in (None, "swanlab"):
-            raise ValueError("report_to must be 'swanlab' or None.")
+        if self.report_to not in (None, "swanlab", "tensorboard"):
+            raise ValueError(
+                "report_to must be 'swanlab', 'tensorboard', or None."
+            )
         _non_empty_string("project", self.project)
         for name in ("workspace", "run_name", "log_dir"):
             value = getattr(self, name)
@@ -1335,7 +1337,7 @@ class PPOConfig(BaseTrainerConfig):
         evaluation (`EvaluationConfig`): Reward-evaluation schedule. Evaluation
             does not change policy state; it samples the current actor on
             validation prompts and aggregates the configured task reward.
-        reporting (`ReportingConfig`): Terminal/SwanLab metric configuration.
+        reporting (`ReportingConfig`): Terminal and experiment metrics.
         output (`OutputConfig`): Local run directory and lifecycle artifacts.
         rollout (`PPORolloutConfig`): Prompt rendering and generation requests.
         actor (`PPOActorConfig`): Reward, GAE and clipped policy objective.

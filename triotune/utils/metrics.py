@@ -1,4 +1,4 @@
-"""Cross-cutting metric collection and SwanLab reporting.
+"""Cross-cutting metric collection and experiment reporting.
 
 Trainers remain responsible for computing metrics with the correct algorithmic
 meaning. ``MetricsAPI`` owns only the shared transport concerns: validating
@@ -39,7 +39,7 @@ _COMMON_NAMES = {
 
 
 def metric_name(name: str) -> str:
-    """Return a stable SwanLab chart name without knowing the algorithm.
+    """Return a stable chart name without knowing the reporting backend.
 
     Algorithms should emit meaningful namespaces such as ``reward/``,
     ``policy/``, ``distill/`` or ``eval/``. This function only normalizes SDK
@@ -65,7 +65,7 @@ def normalize_metrics(
 
     Boolean values are rejected even though ``bool`` is an ``int`` subclass.
     Non-numeric and non-finite backend metadata is ignored instead of being
-    sent to SwanLab as an invalid scalar series.
+    sent to a reporting backend as an invalid scalar series.
     """
 
     normalized: dict[str, float] = {}
@@ -119,6 +119,93 @@ def _mean_for_std(name: str) -> str | None:
     return None
 
 
+def _text_markdown(data: Any, caption: Any = None) -> str:
+    """Render one or more text samples as readable TensorBoard Markdown."""
+
+    values = list(data) if isinstance(data, (list, tuple)) else [data]
+    if isinstance(caption, (list, tuple)):
+        captions = list(caption)
+    else:
+        captions = [caption] * len(values)
+    sections = []
+    for index, value in enumerate(values):
+        heading = captions[index] if index < len(captions) else None
+        prefix = f"### {heading}\n\n" if heading is not None else ""
+        sections.append(prefix + str(value))
+    return "\n\n---\n\n".join(sections)
+
+
+class _TensorBoardRun:
+    """Adapt a TensorBoard summary writer to the shared metrics run API."""
+
+    def __init__(
+        self,
+        *,
+        name: str,
+        log_dir: str | None,
+        config: Mapping[str, Any],
+    ) -> None:
+        try:
+            from tensorboardX import SummaryWriter
+        except ImportError as error:
+            raise RuntimeError(
+                "TensorBoard reporting requires the 'tensorboard' extra: "
+                "pip install 'triotune[tensorboard]'"
+            ) from error
+
+        safe_name = "".join(
+            character if character.isalnum() or character in "-._" else "-"
+            for character in name
+        ).strip("-.") or "triotune"
+        root = Path(log_dir or "runs").expanduser().resolve()
+        self.log_dir = str(root / safe_name)
+        self._writer = SummaryWriter(logdir=self.log_dir)
+        self._last_step = 0
+        payload = json.dumps(
+            config,
+            ensure_ascii=False,
+            indent=2,
+            sort_keys=True,
+            default=str,
+        )
+        self._writer.add_text("run/config", f"```json\n{payload}\n```", 0)
+
+    def log(self, data: Mapping[str, Any], *, step: int) -> None:
+        """Write scalar metrics at one global step."""
+
+        self._last_step = int(step)
+        for name, value in data.items():
+            self._writer.add_scalar(str(name), value, self._last_step)
+
+    def log_text(
+        self,
+        *,
+        key: str,
+        data: Any,
+        step: int,
+        caption: Any = None,
+    ) -> None:
+        """Write text samples after converting captions to Markdown headings."""
+
+        self._last_step = int(step)
+        self._writer.add_text(
+            key,
+            _text_markdown(data, caption),
+            self._last_step,
+        )
+
+    def finish(self, *, state: str = "success", error: str | None = None) -> None:
+        """Persist final status and close the event writer."""
+
+        try:
+            self._writer.add_text("run/status", state, self._last_step)
+            if error is not None:
+                self._writer.add_text("run/error", error, self._last_step)
+            self._writer.flush()
+        finally:
+            self._writer.close()
+
+
 def start_run(
     args: Any,
     *,
@@ -126,7 +213,7 @@ def start_run(
     metadata: Mapping[str, Any],
     log_dir: str | None | object = _UNSET,
 ) -> Any:
-    """Initialize SwanLab when reporting is enabled by trainer configuration."""
+    """Initialize the reporting backend selected by trainer configuration."""
 
     if args.report_to is None:
         return None
@@ -135,16 +222,28 @@ def start_run(
         reporting = effective_config.get("reporting")
         if isinstance(reporting, dict):
             reporting["log_dir"] = log_dir
+    selected_log_dir = args.log_dir if log_dir is _UNSET else log_dir
+    name = args.run_name or default_name
+    config = {
+        **effective_config,
+        # Runtime metadata describes the concrete client actually created by
+        # the trainer and therefore overrides optional experiment fields that
+        # may be omitted for legacy constructor-based configurations.
+        **metadata,
+    }
+    if args.report_to == "tensorboard":
+        return _TensorBoardRun(
+            name=name,
+            log_dir=selected_log_dir,
+            config=config,
+        )
     return swanlab.init(
         project=args.project,
         workspace=args.workspace,
         tags=args.tags,
-        name=args.run_name or default_name,
-        log_dir=args.log_dir if log_dir is _UNSET else log_dir,
-        # Runtime metadata describes the concrete client actually created by
-        # the trainer and therefore overrides optional experiment fields that
-        # may be omitted for legacy constructor-based configurations.
-        config={**effective_config, **metadata},
+        name=name,
+        log_dir=selected_log_dir,
+        config=config,
     )
 
 
@@ -200,7 +299,7 @@ class MetricsAPI:
         """Create a reporter immediately or defer all output until training.
 
         Deferred construction is used by trainers so inspecting a tokenizer or
-        validating configuration cannot create local directories or SwanLab
+        validating configuration cannot create local directories or reporting
         runs. Standalone MetricsAPI callers retain eager behavior by default.
         """
 
@@ -256,7 +355,7 @@ class MetricsAPI:
 
     @property
     def enabled(self) -> bool:
-        """Return whether this instance owns an active SwanLab run."""
+        """Return whether this instance owns an active reporting run."""
 
         return self._run is not None
 
@@ -378,7 +477,14 @@ class MetricsAPI:
             )
         return payload
 
-    def log_text(self, *, key: str, data: Any, step: int) -> None:
+    def log_text(
+        self,
+        *,
+        key: str,
+        data: Any,
+        step: int,
+        caption: Any = None,
+    ) -> None:
         """Publish algorithm-owned text, tables, or qualitative samples."""
 
         if key.startswith("checkpoint/"):
@@ -388,7 +494,10 @@ class MetricsAPI:
                 data={"key": key, "path": str(data)},
             )
         if self._run is not None:
-            self._run.log_text(key=key, data=data, step=step)
+            kwargs = {"key": key, "data": data, "step": step}
+            if caption is not None:
+                kwargs["caption"] = caption
+            self._run.log_text(**kwargs)
 
     def state_dict(self) -> dict:
         """Retain unfinished weighted metric windows across an orderly pause."""

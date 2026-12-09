@@ -37,7 +37,7 @@ Triotune 基于 PyTRIO 公共客户端 API，负责数据准备、奖励与优�
 - **SFT**：纯文本监督微调，支持 prompt/completion mask，并提供异步训练路径。
 - **OPD**：在线蒸馏，由学生模型采样 completion，再由固定教师模型提供 token 级分数。
 
-在底层 PyTRIO 客户端支持的前提下，PPO、DPO 和 OPD 提供异步训练路径。公共工具统一处理文本、token ID 和聊天消息输入，以及 checkpoint 命名和 SwanLab 指标记录。
+在底层 PyTRIO 客户端支持的前提下，PPO、DPO 和 OPD 提供异步训练路径。公共工具统一处理文本、token ID 和聊天消息输入，以及 checkpoint 命名和 SwanLab 或 TensorBoard 指标记录。
 
 `triotune.agentrl` 在 PPO trainer 上提供多轮智能体的工具执行、轨迹导出、评分和评估能力。
 
@@ -80,6 +80,12 @@ pip 可能会保留它；需要同步升级时请显式执行：
 python -m pip install --upgrade triotune pytrio
 ```
 
+TensorBoard 指标记录通过可选依赖提供：
+
+```bash
+python -m pip install 'triotune[tensorboard]'
+```
+
 然后克隆仓库并创建由锁文件约束的完整环境：
 
 ```bash
@@ -97,6 +103,9 @@ uv run python -c "import triotune; print(triotune.__name__)"
 ```bash
 uv run python examples/ppo/gsm8k_ppo.py --config examples/ppo/gsm8k_ppo_args.yaml
 ```
+
+`reporting.report_to` 可设为 `swanlab`、`tensorboard` 或 `null`。TensorBoard
+事件保存在 `reporting.log_dir` 下，可用 `tensorboard --logdir <日志目录>` 查看。
 
 ### 🖥️ SFT CLI
 
@@ -242,7 +251,7 @@ asyncio.run(main())
 
 ## Token 用量指标
 
-[PyTRIO](https://pytrio.com/dashboard) 记录 training、prefill 和 sampler token。Triotune 在 SwanLab 中记录对应数量及累计值，采样优先使用 PyTRIO 返回的计数，训练按实际提交的计算请求累计。
+[PyTRIO](https://pytrio.com/dashboard) 记录 training、prefill 和 sampler token。Triotune 通过所选日志后端记录对应数量及累计值，采样优先使用 PyTRIO 返回的计数，训练按实际提交的计算请求累计。
 
 本地回退计数、失败或重试请求可能造成偏差，最终以 PyTRIO 服务端记录为准。
 

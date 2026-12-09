@@ -143,7 +143,7 @@ $$
 ## Triotune 实现说明
 
 - **评估：**evaluation.steps: 20、before_train: true、after_train: true；batch_size: 2、max_batches: 4 限制每轮验证规模。设 valid_dataset: null 关闭验证。用当前策略和固定 reference 评分，记录 eval/loss、eval/reward_accuracy、eval/reward_margin；偏好准确率不等于 GSM8K 解题准确率。
-- **日志：**reporting.report_to: swanlab 开启上传，project、workspace、run_name、tags 设置实验信息；workspace 为 null 使用账号默认值。设 report_to 为 null 关闭上传。log_dir 相对工作目录，保存 SwanLab 产物和独立 JSONL 历史。logging_step 控制 DPO/OPD 聚合窗口；SFT 每步上报。
+- **日志：**reporting.report_to 支持 swanlab、tensorboard 或 null。SwanLab 使用 project、workspace、run_name 和 tags；TensorBoard 将事件写入 log_dir/run_name。null 关闭实验后端。log_dir 还保存独立 JSONL 历史。logging_step 控制 DPO/OPD 聚合窗口；SFT 每步上报。
 - **保存：**checkpoint.save_every: 20 按更新次数保存，0 仍保存最终训练状态；URI 记录在 checkpoint/path 和返回状态的 checkpoint_path。案例还启用了 checkpoint.sampler：enabled 开启 policy 推理权重导出，sampler.save_every 使用独立的 global step 周期，0 表示只导出最终权重；sampler.ttl_seconds 省略或为 null 时使用 PyTRIO 的保留策略。sampler URI 返回在 sampler_checkpoint_path 中，不包含 reference 或优化器状态。
 
 更多接口细节见[配置源码](../../triotune/api/cli_args.py)和[trainer 实现](../../triotune/trainer/dpo_trainer.py)。

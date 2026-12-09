@@ -485,6 +485,24 @@ class PPOCriticTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ReporterProcessTests(unittest.TestCase):
+    def test_tensorboard_reporter_does_not_start_swanlab_process(self):
+        config = PPOConfig(report_to="tensorboard", run_name="critic")
+        with patch(
+            "triotune.utils.reporting.MetricsAPI.from_config"
+        ) as from_config:
+            metrics = critic_metrics(
+                config,
+                name="critic",
+                metadata={"role": "critic"},
+            )
+
+        self.assertIs(metrics, from_config.return_value)
+        from_config.assert_called_once_with(
+            config,
+            default_name="critic",
+            metadata={"role": "critic"},
+        )
+
     def test_two_swanlab_runs_without_closing_actor(self):
         with (
             tempfile.TemporaryDirectory() as folder,

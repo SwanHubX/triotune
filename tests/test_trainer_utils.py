@@ -85,6 +85,45 @@ class LoggingTests(unittest.TestCase):
         )
         self.assertEqual(init.call_args.kwargs["tags"], ["grpo"])
 
+    def test_tensorboard_events_include_scalars_text_and_final_status(self):
+        from tensorboard.backend.event_processing.event_accumulator import (
+            EventAccumulator,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = PPOConfig(
+                report_to="tensorboard",
+                log_dir=directory,
+                run_name="test run",
+            )
+            api = MetricsAPI.from_config(
+                config,
+                default_name="fallback",
+                metadata={"model": "example/model"},
+                logging_step=2,
+            )
+
+            api.record({"train/loss": 1.0}, step=1)
+            api.record({"train/loss": 3.0}, step=2)
+            api.log_text(
+                key="sample/text",
+                data=["first", "second"],
+                caption=["Prompt 1", "Prompt 2"],
+                step=2,
+            )
+            api.finish(state="crashed", error="remote failure")
+
+            event_dir = Path(directory) / "test-run"
+            self.assertTrue(list(event_dir.glob("events.out.tfevents.*")))
+            events = EventAccumulator(str(event_dir)).Reload()
+
+        loss = events.Scalars("train/loss")
+        self.assertEqual([(event.step, event.value) for event in loss], [(2, 2.0)])
+        self.assertIn("run/config/text_summary", events.Tags()["tensors"])
+        self.assertIn("sample/text/text_summary", events.Tags()["tensors"])
+        self.assertIn("run/status/text_summary", events.Tags()["tensors"])
+        self.assertIn("run/error/text_summary", events.Tags()["tensors"])
+
     def test_finish_disabled_and_failed_runs(self):
         finish_run(None, state="success")
         run = Mock()

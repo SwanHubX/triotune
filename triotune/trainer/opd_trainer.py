@@ -813,7 +813,7 @@ class OPDTrainer:
     def _finish_run(
         self, state: str, error: str | None = None, *, flush: bool = True
     ) -> None:
-        """Close SwanLab once and clear the owned run handle."""
+        """Close the reporting backend once and clear the owned run handle."""
 
         self._metrics_api.finish(state=state, error=error, flush=flush)
 

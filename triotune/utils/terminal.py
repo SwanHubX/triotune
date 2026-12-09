@@ -4,7 +4,7 @@ This module deliberately formats metrics only. Trainers remain responsible for
 computing values with the correct statistical weights, deciding when a global
 step has completed, and persisting the complete metric set through MetricsAPI.
 Keeping those responsibilities separate prevents a terminal-only alias or
-rounding rule from changing SwanLab, JSONL history, or checkpoint state.
+rounding rule from changing backend metrics, JSONL history, or checkpoint state.
 """
 
 from __future__ import annotations
