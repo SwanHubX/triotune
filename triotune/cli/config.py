@@ -49,7 +49,7 @@ SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "adam_eps": ("optimizer", "eps"),
     "weight_decay": ("optimizer", "weight_decay"),
     "grad_clip_norm": ("optimizer", "grad_clip_norm"),
-    "lr_scheduler_type": ("optimizer", "scheduler", "type"),
+    "lr_scheduler": ("optimizer", "scheduler", "type"),
     "warmup_steps": ("optimizer", "scheduler", "warmup_steps"),
     "max_length": ("data", "max_length"),
     "completion_only_loss": ("data", "completion_only_loss"),
@@ -100,13 +100,9 @@ _CONFIG_PATH_ROUTES: tuple[tuple[str, ...], ...] = (
 
 
 def _config_path(namespace: argparse.Namespace) -> Path | None:
-    """Return the one selected config path and reject ambiguous spellings."""
+    """Return the explicitly selected config path."""
 
-    positional = getattr(namespace, "config_path", None)
-    option = getattr(namespace, "config", None)
-    if positional is not None and option is not None:
-        raise ValueError("Provide the config path either positionally or with --config, not both.")
-    selected = option if option is not None else positional
+    selected = getattr(namespace, "config", None)
     return None if selected is None else Path(selected).expanduser().resolve()
 
 
@@ -134,6 +130,21 @@ def _set_nested(settings: dict[str, Any], route: Sequence[str], value: Any) -> N
             raise ValueError(f"Configuration section {part!r} must be a mapping.")
         owner = current
     owner[route[-1]] = value
+
+
+def _setdefault_nested(settings: dict[str, Any], route: Sequence[str], value: Any) -> None:
+    """Set a CLI default only when neither a file nor an override supplied it."""
+
+    owner = settings
+    for part in route[:-1]:
+        current = owner.get(part)
+        if current is None:
+            current = {}
+            owner[part] = current
+        if not isinstance(current, dict):
+            raise ValueError(f"Configuration section {part!r} must be a mapping.")
+        owner = current
+    owner.setdefault(route[-1], value)
 
 
 def _resolve_file_paths(settings: dict[str, Any], directory: Path) -> None:
@@ -274,6 +285,18 @@ def resolve_sft_settings(namespace: argparse.Namespace) -> dict[str, Any]:
             item.update(selected)
             normalized.append(item)
         data[role] = normalized
+    default_model = _nested_value(settings, ("model", "name")) is None
+    if default_model:
+        _set_nested(settings, ("model", "name"), "Qwen/Qwen3.5-4B")
+    _setdefault_nested(settings, ("model", "lora_rank"), 32)
+    if default_model:
+        _setdefault_nested(settings, ("data", "chat_template_kwargs", "enable_thinking"), False)
+    data = settings.setdefault("data", {})
+    if "train_dataset" not in data and "train_dataset" not in settings:
+        data["train_dataset"] = ["gsm8k"]
+    _setdefault_nested(settings, ("training", "max_steps"), 20)
+    _setdefault_nested(settings, ("training", "seed"), 42)
+    _setdefault_nested(settings, ("optimizer", "scheduler", "type"), "linear")
     return settings
 
 

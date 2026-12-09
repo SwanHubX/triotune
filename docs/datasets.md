@@ -31,6 +31,7 @@ alias with ms:: to select its ModelScope ID.
 
 | Alias | Hugging Face ID | ModelScope ID | Format | Typical use |
 | --- | --- | --- | --- | --- |
+| gsm8k | openai/gsm8k | — | Query/Response | Default math SFT dataset |
 | alpaca_gpt4_zh | llamafactory/alpaca_gpt4_zh | AI-ModelScope/alpaca-gpt4-data-zh | Alpaca | Chinese SFT |
 | alpaca_gpt4_en | vicgalle/alpaca-gpt4 | AI-ModelScope/alpaca-gpt4-data-en | Alpaca | English SFT |
 | open_o1_sft | O1-OPEN/OpenO1-SFT | AI-ModelScope/OpenO1-SFT | Automatic | Reasoning SFT |
@@ -361,14 +362,14 @@ rejected rather than resolved by an implicit precedence rule.
 
 Use a configuration file:
 
-    triotune sft examples/sft/gsm8k_sft_args.yaml
+    triotune sft --config examples/sft/gsm8k_sft_args.yaml
 
 Provide multiple training sources directly:
 
     triotune sft \
       --base-model Qwen/Qwen3.5-4B \
       --train-dataset openai/gsm8k:main#1000 \
-      --train-dataset-shuffle \
+      --train-shuffle true \
       --train-dataset ms::AI-ModelScope/alpaca-gpt4-data-zh#500 \
       --valid-dataset openai/gsm8k:main#100 \
       --valid-dataset-split test \
@@ -385,27 +386,26 @@ Useful dataset CLI options are:
 | --test-dataset | Repeatable test source |
 | --train-dataset-split | Override the split for every CLI training source |
 | --valid-dataset-split | Override the split for every CLI validation source |
-| --train-dataset-shuffle | Shuffle every CLI training source |
-| --valid-dataset-shuffle | Shuffle every CLI validation source |
+| --train-shuffle | true or false; shuffle every CLI training source |
+| --valid-shuffle | true or false; shuffle every CLI validation source |
 | --dataset-info | Repeatable external registry path |
 | --dataset-plugin | Repeatable trusted Python converter path |
 | --default-hub | huggingface or modelscope; defaults to huggingface |
 | --dataset-columns | Global source-to-normalized JSON column mapping |
 | --split-dataset-ratio | Derive validation data when valid_dataset is empty |
 | --dataset-seed | Dataset shuffle and split seed |
-| --dataset-strict | Fail on malformed rows |
-| --no-dataset-strict | Filter malformed rows |
+| --dataset-strict | true fails on malformed rows; false filters them |
 | --eval-steps | Evaluate every N completed updates; zero disables periodic evaluation |
-| --eval-before-train | Evaluate before the first optimizer update |
-| --eval-after-train | Evaluate the final model |
+| --eval-before-train | true or false; evaluate before the first optimizer update |
+| --eval-after-train | true or false; evaluate the final model |
 | --eval-batch-size | Rows in one validation batch; defaults to training batch size |
 | --eval-max-batches | Maximum batches in one validation pass |
-| --completion-only-loss | Mask prompt tokens for paired SFT rows |
-| --assistant-only-loss | Train only assistant spans in messages data |
-| --add-eos-token | Add EOS to raw non-conversational rows |
+| --completion-only-loss | true, false, or omitted for automatic paired-row behavior |
+| --assistant-only-loss | true or false; train only assistant spans in messages data |
+| --add-eos-token | true or false; add EOS to raw non-conversational rows |
 | --weight-decay | AdamW weight decay submitted to PyTRIO |
 | --grad-clip-norm | Remote global gradient-norm ceiling; zero disables it |
-| --lr-scheduler-type | constant, linear, or cosine |
+| --lr-scheduler | constant, linear, or cosine |
 | --warmup-steps | Optimizer updates used for LR warmup |
 
 CLI dataset options replace the corresponding YAML lists instead of appending

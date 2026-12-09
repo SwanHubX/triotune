@@ -1,5 +1,18 @@
 [
   {
+    "dataset_name": "gsm8k",
+    "hf_dataset_id": "openai/gsm8k",
+    "default_subset": "main",
+    "default_split": "train",
+    "format": "response",
+    "columns": {
+      "question": "query",
+      "answer": "response"
+    },
+    "subsets": ["main", "socratic"],
+    "tags": ["sft", "math", "reasoning", "en"]
+  },
+  {
     "dataset_name": "alpaca_gpt4_zh",
     "hf_dataset_id": "llamafactory/alpaca_gpt4_zh",
     "ms_dataset_id": "AI-ModelScope/alpaca-gpt4-data-zh",

@@ -51,7 +51,7 @@ uv run --extra tensorboard triotune sft \
   --run-name gsm8k-sft-tensorboard \
   --log-dir output/sft-tensorboard \
   --logging-steps 10 \
-  --record-histograms \
+  --record-histograms true \
   --max-steps 100
 ```
 

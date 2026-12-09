@@ -16,6 +16,19 @@ from triotune.dataset import (
 
 
 class DatasetRegistryTests(unittest.TestCase):
+    def test_default_gsm8k_alias_uses_huggingface_main_and_response_format(self) -> None:
+        with patch(
+            "triotune.dataset.sources._load_hugging_face",
+            return_value=[{"question": "1 + 1?", "answer": "2"}],
+        ):
+            loaded = load_registered_dataset("gsm8k")
+
+        self.assertEqual(loaded.provenance.provider, "huggingface")
+        self.assertEqual(loaded.provenance.dataset_id, "openai/gsm8k")
+        self.assertEqual(loaded.provenance.subset, "main")
+        self.assertEqual(loaded.data[0]["prompt"], "1 + 1?")
+        self.assertEqual(loaded.data[0]["completion"], "2")
+
     def test_compact_syntax_defaults_to_huggingface_and_parses_modelscope(self) -> None:
         default = parse_dataset_reference("openai/gsm8k:main#10")
         modelscope = parse_dataset_reference("ms::AI-ModelScope/example#5")

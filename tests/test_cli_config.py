@@ -1,6 +1,5 @@
 """Configuration precedence and path semantics for the SFT CLI."""
 
-import argparse
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,19 +17,24 @@ class CLIConfigTests(unittest.TestCase):
                     "--eval-steps",
                     "10",
                     "--eval-before-train",
-                    "--no-eval-after-train",
+                    "true",
+                    "--eval-after-train",
+                    "false",
                     "--eval-batch-size",
                     "2",
                     "--eval-max-batches",
                     "4",
                     "--completion-only-loss",
+                    "true",
                     "--assistant-only-loss",
-                    "--no-add-eos-token",
+                    "true",
+                    "--add-eos-token",
+                    "false",
                     "--weight-decay",
                     "0.01",
                     "--grad-clip-norm",
                     "1.0",
-                    "--lr-scheduler-type",
+                    "--lr-scheduler",
                     "cosine",
                     "--warmup-steps",
                     "5",
@@ -62,12 +66,14 @@ class CLIConfigTests(unittest.TestCase):
                     "two/data",
                     "--train-dataset-split",
                     "train",
-                    "--train-dataset-shuffle",
+                    "--train-shuffle",
+                    "true",
                     "--valid-dataset",
                     "one/data:main#10",
                     "--valid-dataset-split",
                     "test",
-                    "--no-valid-dataset-shuffle",
+                    "--valid-shuffle",
+                    "false",
                 ]
             )
         )
@@ -90,6 +96,19 @@ class CLIConfigTests(unittest.TestCase):
         self.assertIn("--eval-steps", help_text)
         self.assertNotIn("--dataset DATASET", help_text)
         self.assertNotIn("--eval-dataset EVAL_DATASET", help_text)
+        self.assertNotIn("--no-train", help_text)
+        self.assertNotIn("--no-eval", help_text)
+
+    def test_cli_defaults_provide_a_runnable_sft_recipe(self) -> None:
+        config = build_sft_config(build_parser().parse_args(["sft"]))
+
+        self.assertEqual(config.model.name, "Qwen/Qwen3.5-4B")
+        self.assertEqual(config.model.lora_rank, 32)
+        self.assertEqual(config.data.train_dataset[0].source, "gsm8k")
+        self.assertEqual(config.data.chat_template_kwargs["enable_thinking"], False)
+        self.assertEqual(config.training.max_steps, 20)
+        self.assertEqual(config.training.seed, 42)
+        self.assertEqual(config.optimizer.scheduler.type, "linear")
 
     def test_new_dataset_options_populate_role_lists_and_default_to_hf(self) -> None:
         namespace = build_parser().parse_args(
@@ -134,7 +153,9 @@ optimizer: {learning_rate: 0.0001}
 """,
                 encoding="utf-8",
             )
-            namespace = build_parser().parse_args(["sft", str(config_path)])
+            namespace = build_parser().parse_args(
+                ["sft", "--config", str(config_path)]
+            )
 
             settings = resolve_sft_settings(namespace)
             config = build_sft_config(namespace)
@@ -198,6 +219,7 @@ optimizer: {learning_rate: 0.0001}
                     "--logging-steps",
                     "5",
                     "--record-histograms",
+                    "true",
                 ]
             )
             config = build_sft_config(namespace)
@@ -236,16 +258,21 @@ optimizer: {learning_rate: 0.0001}
             )
             config = build_sft_config(
                 build_parser().parse_args(
-                    ["sft", str(config_path), "--no-record-histograms"]
+                    [
+                        "sft",
+                        "--config",
+                        str(config_path),
+                        "--record-histograms",
+                        "false",
+                    ]
                 )
             )
 
         self.assertFalse(config.record_histograms)
 
-    def test_duplicate_config_spellings_are_rejected(self) -> None:
-        namespace = argparse.Namespace(config_path=Path("one.yaml"), config=Path("two.yaml"))
-        with self.assertRaisesRegex(ValueError, "either positionally"):
-            resolve_sft_settings(namespace)
+    def test_positional_config_path_is_rejected(self) -> None:
+        with self.assertRaises(SystemExit):
+            build_parser().parse_args(["sft", "config.yaml"])
 
     def test_output_options_override_automatic_defaults(self) -> None:
         namespace = build_parser().parse_args(

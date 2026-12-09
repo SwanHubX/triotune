@@ -116,7 +116,7 @@ tensorboard --logdir <log-dir>.
 The SFT command accepts a YAML/JSON file, direct options, or explicit overrides:
 
 ```bash
-triotune sft config.yaml
+triotune sft --config config.yaml
 triotune sft --config config.yaml --learning-rate 5e-5 --max-steps 200
 triotune sft --base-model Qwen/Qwen3.5-4B \
   --train-dataset data/train.jsonl \
@@ -137,7 +137,7 @@ uv run --extra tensorboard triotune sft \
   --run-name sft-10-step \
   --log-dir output/tensorboard \
   --logging-steps 10 \
-  --record-histograms
+  --record-histograms true
 ```
 
 

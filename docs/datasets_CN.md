@@ -29,6 +29,7 @@ train_dataset 参与梯度更新。valid_dataset 用于训练期间的验证及�
 
 | 别名 | Hugging Face ID | ModelScope ID | 格式 | 常见用途 |
 | --- | --- | --- | --- | --- |
+| gsm8k | openai/gsm8k | — | Query/Response | 默认数学 SFT 数据集 |
 | alpaca_gpt4_zh | llamafactory/alpaca_gpt4_zh | AI-ModelScope/alpaca-gpt4-data-zh | Alpaca | 中文 SFT |
 | alpaca_gpt4_en | vicgalle/alpaca-gpt4 | AI-ModelScope/alpaca-gpt4-data-en | Alpaca | 英文 SFT |
 | open_o1_sft | O1-OPEN/OpenO1-SFT | AI-ModelScope/OpenO1-SFT | 自动识别 | 推理 SFT |
@@ -346,14 +347,14 @@ JSON 注册表只能选择内置转换器。自定义 Python 转换器必须显�
 
 使用配置文件：
 
-    triotune sft examples/sft/gsm8k_sft_args.yaml
+    triotune sft --config examples/sft/gsm8k_sft_args.yaml
 
 直接提供多个训练数据源：
 
     triotune sft \
       --base-model Qwen/Qwen3.5-4B \
       --train-dataset openai/gsm8k:main#1000 \
-      --train-dataset-shuffle \
+      --train-shuffle true \
       --train-dataset ms::AI-ModelScope/alpaca-gpt4-data-zh#500 \
       --valid-dataset openai/gsm8k:main#100 \
       --valid-dataset-split test \
@@ -370,27 +371,26 @@ JSON 注册表只能选择内置转换器。自定义 Python 转换器必须显�
 | --test-dataset | 可重复传入的测试数据源 |
 | --train-dataset-split | 覆盖所有 CLI 训练数据源的 split |
 | --valid-dataset-split | 覆盖所有 CLI 验证数据源的 split |
-| --train-dataset-shuffle | 随机化所有 CLI 训练数据源 |
-| --valid-dataset-shuffle | 随机化所有 CLI 验证数据源 |
+| --train-shuffle | true 或 false，随机化所有 CLI 训练数据源 |
+| --valid-shuffle | true 或 false，随机化所有 CLI 验证数据源 |
 | --dataset-info | 可重复传入的外部注册表路径 |
 | --dataset-plugin | 可重复传入的可信 Python 转换器路径 |
 | --default-hub | huggingface 或 modelscope，默认 huggingface |
 | --dataset-columns | 全局原始字段到标准字段的 JSON 映射 |
 | --split-dataset-ratio | valid_dataset 为空时，从训练集切分验证集 |
 | --dataset-seed | 数据随机化及切分种子 |
-| --dataset-strict | 遇到格式错误立即失败 |
-| --no-dataset-strict | 过滤格式错误的数据 |
+| --dataset-strict | true 遇错失败，false 过滤错误数据 |
 | --eval-steps | 每 N 个已完成 update 验证一次，零表示关闭周期验证 |
-| --eval-before-train | 第一次优化前执行验证 |
-| --eval-after-train | 对最终模型执行验证 |
+| --eval-before-train | true 或 false，第一次优化前执行验证 |
+| --eval-after-train | true 或 false，对最终模型执行验证 |
 | --eval-batch-size | 单个验证 batch 的行数，默认复用训练 batch size |
 | --eval-max-batches | 单轮验证最多执行的 batch 数 |
-| --completion-only-loss | 对成对 SFT 数据屏蔽 prompt token |
-| --assistant-only-loss | messages 数据仅训练 assistant 区间 |
-| --add-eos-token | 为非对话原始数据补充 EOS |
+| --completion-only-loss | true、false 或省略后自动判断成对数据行为 |
+| --assistant-only-loss | true 或 false，messages 数据仅训练 assistant 区间 |
+| --add-eos-token | true 或 false，为非对话原始数据补充 EOS |
 | --weight-decay | 提交给 PyTRIO AdamW 的 weight decay |
 | --grad-clip-norm | 远端全局梯度范数上限，零表示关闭 |
-| --lr-scheduler-type | constant、linear 或 cosine |
+| --lr-scheduler | constant、linear 或 cosine |
 | --warmup-steps | 学习率 warmup 使用的 optimizer update 数 |
 
 CLI 数据集参数会整体替换对应的 YAML 列表，不会在 YAML 后面隐式追加。

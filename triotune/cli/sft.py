@@ -53,6 +53,17 @@ def _json_mapping(value: str) -> dict[str, str]:
     return parsed
 
 
+def _boolean(value: str) -> bool:
+    """Parse an explicit true/false CLI value without Python truthiness traps."""
+
+    normalized = value.strip().lower()
+    if normalized == "true":
+        return True
+    if normalized == "false":
+        return False
+    raise argparse.ArgumentTypeError("value must be true or false")
+
+
 def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     """Register the SFT subcommand and its intentionally explicit options."""
 
@@ -60,12 +71,6 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
         "sft",
         help="Run supervised fine-tuning.",
         description="Run supervised fine-tuning with SFTTrainer.",
-    )
-    parser.add_argument(
-        "config_path",
-        nargs="?",
-        type=Path,
-        help="YAML or JSON config path.",
     )
     parser.add_argument("--config", type=Path, default=argparse.SUPPRESS)
     parser.add_argument("--base-model", default=argparse.SUPPRESS)
@@ -101,16 +106,28 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     )
     parser.add_argument("--valid-dataset", action="append", default=argparse.SUPPRESS)
     parser.add_argument("--test-dataset", action="append", default=argparse.SUPPRESS)
-    parser.add_argument("--train-dataset-split", default=argparse.SUPPRESS)
-    parser.add_argument("--valid-dataset-split", default=argparse.SUPPRESS)
     parser.add_argument(
-        "--train-dataset-shuffle",
-        action=argparse.BooleanOptionalAction,
+        "--train-dataset-split",
+        default=argparse.SUPPRESS,
+        help="Logical Hub split for all CLI training sources; does not create validation data.",
+    )
+    parser.add_argument(
+        "--valid-dataset-split",
+        default=argparse.SUPPRESS,
+        help="Logical Hub split for all CLI validation sources.",
+    )
+    parser.add_argument(
+        "--train-shuffle",
+        dest="train_dataset_shuffle",
+        type=_boolean,
+        metavar="{true,false}",
         default=argparse.SUPPRESS,
     )
     parser.add_argument(
-        "--valid-dataset-shuffle",
-        action=argparse.BooleanOptionalAction,
+        "--valid-shuffle",
+        dest="valid_dataset_shuffle",
+        type=_boolean,
+        metavar="{true,false}",
         default=argparse.SUPPRESS,
     )
     parser.add_argument("--dataset-info", action="append", default=argparse.SUPPRESS)
@@ -120,11 +137,17 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
         choices=("huggingface", "modelscope"),
         default=argparse.SUPPRESS,
     )
-    parser.add_argument("--split-dataset-ratio", type=float, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--split-dataset-ratio",
+        type=float,
+        default=argparse.SUPPRESS,
+        help="Fraction split from training data when no valid dataset is supplied.",
+    )
     parser.add_argument("--dataset-seed", type=int, default=argparse.SUPPRESS)
     parser.add_argument(
         "--dataset-strict",
-        action=argparse.BooleanOptionalAction,
+        type=_boolean,
+        metavar="{true,false}",
         default=argparse.SUPPRESS,
     )
     parser.add_argument("--dataset-columns", type=_json_mapping, default=argparse.SUPPRESS)
@@ -149,7 +172,8 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser.add_argument("--weight-decay", type=float, default=argparse.SUPPRESS)
     parser.add_argument("--grad-clip-norm", type=float, default=argparse.SUPPRESS)
     parser.add_argument(
-        "--lr-scheduler-type",
+        "--lr-scheduler",
+        dest="lr_scheduler",
         choices=("constant", "linear", "cosine"),
         default=argparse.SUPPRESS,
     )
@@ -157,33 +181,48 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser.add_argument("--max-length", type=int, default=argparse.SUPPRESS)
     parser.add_argument(
         "--completion-only-loss",
-        action=argparse.BooleanOptionalAction,
+        type=_boolean,
+        metavar="{true,false}",
         default=argparse.SUPPRESS,
     )
     parser.add_argument(
         "--assistant-only-loss",
-        action=argparse.BooleanOptionalAction,
+        type=_boolean,
+        metavar="{true,false}",
         default=argparse.SUPPRESS,
     )
     parser.add_argument(
         "--add-eos-token",
-        action=argparse.BooleanOptionalAction,
+        type=_boolean,
+        metavar="{true,false}",
         default=argparse.SUPPRESS,
     )
     parser.add_argument("--max-in-flight", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--eval-steps", type=int, default=argparse.SUPPRESS)
     parser.add_argument(
         "--eval-before-train",
-        action=argparse.BooleanOptionalAction,
+        type=_boolean,
+        metavar="{true,false}",
         default=argparse.SUPPRESS,
     )
     parser.add_argument(
         "--eval-after-train",
-        action=argparse.BooleanOptionalAction,
+        type=_boolean,
+        metavar="{true,false}",
         default=argparse.SUPPRESS,
     )
-    parser.add_argument("--eval-batch-size", type=int, default=argparse.SUPPRESS)
-    parser.add_argument("--eval-max-batches", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--eval-batch-size",
+        type=int,
+        default=argparse.SUPPRESS,
+        help="Rows per validation request; defaults to training batch size.",
+    )
+    parser.add_argument(
+        "--eval-max-batches",
+        type=int,
+        default=argparse.SUPPRESS,
+        help="Maximum validation batches per pass; omitted means the full validation set.",
+    )
     parser.add_argument("--save-steps", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--state-dir", default=argparse.SUPPRESS)
     parser.add_argument("--resume-from", default=argparse.SUPPRESS)
@@ -198,7 +237,8 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser.add_argument("--logging-steps", type=int, default=argparse.SUPPRESS)
     parser.add_argument(
         "--record-histograms",
-        action=argparse.BooleanOptionalAction,
+        type=_boolean,
+        metavar="{true,false}",
         default=argparse.SUPPRESS,
     )
     parser.add_argument("--stop-after-step", type=int)
