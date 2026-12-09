@@ -164,14 +164,21 @@ class _ServiceClient:
 class _SwanLabRun:
     def __init__(self) -> None:
         self.logs: list[tuple[object, int]] = []
-        self.texts: list[tuple[str, object]] = []
+        self.texts: list[tuple[str, object, object | None]] = []
         self.finished: str | None = None
 
     def log(self, metrics: object, *, step: int) -> None:
         self.logs.append((metrics, step))
 
-    def log_text(self, *, key: str, data: object, step: int) -> None:
-        self.texts.append((key, data))
+    def log_text(
+        self,
+        *,
+        key: str,
+        data: object,
+        step: int,
+        caption: object | None = None,
+    ) -> None:
+        self.texts.append((key, data, caption))
 
     def finish(self, *, state: str, error: str | None = None) -> None:
         self.finished = state
@@ -215,15 +222,31 @@ class DPOTrainerTests(unittest.TestCase):
         progress.return_value.update.assert_called_once_with(1)
 
     def test_rejects_unsupported_report_targets(self) -> None:
+        self.assertEqual(DPOConfig(report_to="tensorboard").report_to, "tensorboard")
         for target in ("disabled", "online", "local", "offline"):
             with self.subTest(target=target), self.assertRaisesRegex(ValueError, "report_to"):
                 DPOConfig(report_to=target)
 
-    def test_logging_step_must_be_positive_integer(self) -> None:
-        self.assertEqual(DPOConfig().logging_step, 1)
+    def test_logging_steps_must_be_positive_integer(self) -> None:
+        self.assertEqual(DPOConfig().logging_steps, 1)
         for value in (0, -1, 1.5, True):
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "logging_step"):
-                DPOConfig(logging_step=value)
+            with self.subTest(value=value), self.assertRaisesRegex(
+                ValueError, "logging_steps"
+            ):
+                DPOConfig(logging_steps=value)
+
+    def test_legacy_logging_step_alias_is_accepted_but_conflicts_are_rejected(self):
+        with self.assertWarns(DeprecationWarning):
+            flat = DPOConfig(logging_step=2)
+        with self.assertWarns(DeprecationWarning):
+            nested = DPOConfig(reporting={"logging_step": 3})
+
+        self.assertEqual(flat.logging_steps, 2)
+        self.assertEqual(nested.logging_steps, 3)
+        with self.assertRaisesRegex(ValueError, "cannot both be set"):
+            DPOConfig(
+                reporting={"logging_step": 2, "logging_steps": 3}
+            )
 
     def test_step_starts_artifacts_and_close_finalizes_result(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -365,7 +388,7 @@ class DPOTrainerTests(unittest.TestCase):
         self.assertAlmostEqual(metrics["time/pairs_per_second"], 1 / metrics["time/step"])
 
     def test_logging_step_averages_all_training_scalars_and_flushes_last_interval(self) -> None:
-        trainer = self.trainer(logging_step=2, max_steps=3)
+        trainer = self.trainer(logging_steps=2, max_steps=3)
         trainer.train_dataset = [{"messages": "P", "chosen": "A", "rejected": "B"}] * 3
         forward = self.service.training.forward_backward_custom
         losses = iter((0.2, 0.4, 0.6))
@@ -424,10 +447,13 @@ class DPOTrainerTests(unittest.TestCase):
         self.assertEqual(state.checkpoint_path, "checkpoint://dpo-step-00000001")
         self.assertEqual(self.service.training.save_calls, 1)
         self.assertEqual(self.run.finished, "success")
-        self.assertEqual(self.run.texts[0], ("checkpoint/path", state.checkpoint_path))
+        self.assertEqual(
+            self.run.texts[0],
+            ("checkpoint/path", state.checkpoint_path, None),
+        )
         self.assertEqual(self.run.texts[1][0], "sample/text")
-        sample = self.run.texts[1][1][0]
-        self.assertEqual((sample.caption, sample.content), ("P", "generated answer"))
+        self.assertEqual(self.run.texts[1][1], ["generated answer"])
+        self.assertEqual(self.run.texts[1][2], ["P"])
         self.assertEqual(self.service.training.sampler.requests[0][0], [80])
         self.assertEqual(
             {name.split("/", 1)[0] for name in self.run.logs[-1][0]},
@@ -456,7 +482,7 @@ class DPOTrainerTests(unittest.TestCase):
         )
 
     def test_async_train_saves_final_checkpoint(self) -> None:
-        trainer = self.trainer(logging_step=10)
+        trainer = self.trainer(logging_steps=10)
         trainer.train_dataset = [{"messages": "P", "chosen": "A", "rejected": "B"}]
         state = asyncio.run(trainer.train_async())
         self.assertEqual(state.checkpoint_path, "checkpoint://dpo-step-00000001")
@@ -479,7 +505,8 @@ class DPOTrainerTests(unittest.TestCase):
         self.assertEqual([tokens for tokens, _ in requests], [[80, ord(str(i))] for i in range(4)])
         self.assertTrue(all(params.max_tokens == 2 for _, params in requests))
         texts = self.run.texts[0][1]
-        self.assertEqual([(item.caption, item.content) for item in texts], [(f"P{i}", "AB") for i in range(4)])
+        captions = self.run.texts[0][2]
+        self.assertEqual(list(zip(captions, texts, strict=True)), [(f"P{i}", "AB") for i in range(4)])
 
     def test_final_samples_use_configured_chat_template(self) -> None:
         trainer = self.trainer(chat_template_kwargs={"enable_thinking": False})
@@ -491,7 +518,7 @@ class DPOTrainerTests(unittest.TestCase):
         trainer._log_final_samples([{"messages": [{"role": "user", "content": "P"}]}])
 
         self.assertEqual(tokenizer.thinking_values, [False, False])
-        self.assertEqual(self.run.texts[0][1][0].caption, "user:P;assistant:")
+        self.assertEqual(self.run.texts[0][2], ["user:P;assistant:"])
         self.assertEqual(
             self.service.training.sampler.requests[0][0], tokenizer.encode("user:P;assistant:")
         )

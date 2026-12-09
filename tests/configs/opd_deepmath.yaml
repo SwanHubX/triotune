@@ -44,7 +44,7 @@ opd:
 
 swanlab:
   report_to: swanlab
-  logging_step: 1
+  logging_steps: 1
   project: cookbook-test
   workspace: pytrio
   run_name: opd-deepmath-qwen35-4b-framework-async

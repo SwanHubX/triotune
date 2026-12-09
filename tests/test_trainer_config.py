@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+import warnings
 from dataclasses import asdict
 
 try:
@@ -153,6 +154,31 @@ class TrainerConfigTests(unittest.TestCase):
             },
         )
         self.assertEqual(SFTConfig(**serialized), config)
+
+    def test_reporting_serializes_only_canonical_logging_fields(self) -> None:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            legacy = ReportingConfig(logging_step=4)
+
+        self.assertTrue(
+            any(item.category is DeprecationWarning for item in caught)
+        )
+        self.assertEqual(legacy.logging_steps, 4)
+        self.assertEqual(
+            asdict(legacy),
+            {
+                "report_to": None,
+                "project": "trio-cookbook",
+                "workspace": None,
+                "tags": None,
+                "run_name": None,
+                "log_dir": None,
+                "logging_steps": 4,
+                "record_histograms": False,
+            },
+        )
+        with self.assertRaisesRegex(ValueError, "cannot both be set"):
+            ReportingConfig(logging_step=2, logging_steps=3)
 
     def test_ppo_composes_functional_modules(self) -> None:
         config = PPOConfig(

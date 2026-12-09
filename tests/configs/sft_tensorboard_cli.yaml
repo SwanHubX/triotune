@@ -1,0 +1,37 @@
+model:
+  name: Qwen/Qwen3.5-4B
+  lora_rank: 8
+
+train_dataset:
+  path: sft_tensorboard_cli.jsonl
+  split: train
+  max_examples: 30
+  shuffle: false
+
+training:
+  batch_size: 1
+  max_steps: 30
+  seed: 42
+
+optimizer:
+  learning_rate: 0.0001
+
+checkpoint:
+  save_every: 0
+
+evaluation:
+  before_train: false
+  after_train: false
+
+reporting:
+  report_to: tensorboard
+  run_name: sft-cli-tensorboard
+  logging_steps: 1
+  record_histograms: true
+
+data:
+  max_length: 128
+  completion_only_loss: true
+
+execution:
+  max_in_flight: 1

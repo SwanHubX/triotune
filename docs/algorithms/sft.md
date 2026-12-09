@@ -24,7 +24,51 @@ uv run python -c "import triotune; print(triotune.__name__)"
 uv run python examples/sft/gsm8k_sft.py --config examples/sft/gsm8k_sft_args.yaml
 ```
 
-First complete [Prepare GSM8K Data](#prepare-gsm8k-data). The entry point accepts only --config; edit hyperparameters in YAML.
+First complete [Prepare GSM8K Data](#prepare-gsm8k-data). The example script
+accepts only --config; the formal SFT CLI also supports explicit overrides.
+
+### SFT CLI and experiment reporting
+
+CLI options override matching YAML values. To use SwanLab:
+
+```bash
+uv run triotune sft \
+  --config examples/sft/gsm8k_sft_args.yaml \
+  --report-to swanlab \
+  --run-name gsm8k-sft-swanlab \
+  --log-dir output/sft-swanlab \
+  --logging-steps 10 \
+  --max-steps 100
+```
+
+Set project, workspace, and tags in the YAML reporting module. To use
+TensorBoard:
+
+```bash
+uv run --extra tensorboard triotune sft \
+  --config examples/sft/gsm8k_sft_args.yaml \
+  --report-to tensorboard \
+  --run-name gsm8k-sft-tensorboard \
+  --log-dir output/sft-tensorboard \
+  --logging-steps 10 \
+  --record-histograms \
+  --max-steps 100
+```
+
+Start TensorBoard in another terminal:
+
+```bash
+uv run --extra tensorboard tensorboard \
+  --logdir output/sft-tensorboard \
+  --host 127.0.0.1 \
+  --port 6006
+```
+
+Open http://127.0.0.1:6006. logging_steps controls training scalar and enabled
+histogram writes. --record-histograms records only input-length and
+supervised-token distributions, not remote parameters or gradients. Use
+--report-to none to disable the experiment backend while retaining terminal
+progress and local JSONL history.
 
 ### Configuration Interfaces
 
@@ -136,7 +180,7 @@ The example calls the async entry point with asyncio.run; calls on one trainer m
 ## Triotune Implementation Notes
 
 - **Evaluation:** evaluation.steps: 20, before_train: true, and after_train: true; batch_size: 4 and max_batches: 4 bound each pass. Set valid_dataset: null to disable validation. Forward-only validation reports supervised-token-weighted eval/loss and eval/perplexity, not generated-answer accuracy.
-- **Logging:** reporting.report_to: swanlab enables uploads; project, workspace, run_name, and tags identify the run. A null workspace uses the account default. Set report_to to null to disable uploads. log_dir is relative to the working directory and stores SwanLab artifacts and unique JSONL history. logging_step controls DPO/OPD aggregation windows; SFT publishes each step.
+- **Logging:** reporting.report_to accepts swanlab, tensorboard, or null. SwanLab uses project, workspace, run_name, and tags; TensorBoard writes events below log_dir/run_name. A null value disables the experiment backend. logging_steps controls training scalar windows and enabled histograms; record_histograms opts into local input-length and supervised-token distributions, not remote parameter or gradient histograms. Evaluation and final summaries publish immediately.
 - **Saving:** checkpoint.save_every: 20 counts updates; 0 still saves the final training state. The URI is recorded in checkpoint/path and the returned state's checkpoint_path. The example also enables checkpoint.sampler: enabled exports inference weights, sampler.save_every sets its independent global-step interval, and 0 means final-only. Omitted or null sampler.ttl_seconds uses PyTRIO's retention policy. The sampler URI is returned as sampler_checkpoint_path and does not contain optimizer state.
 
 See the [configuration source](../../triotune/api/cli_args.py) and [trainer implementation](../../triotune/trainer/sft_trainer.py) for more details.

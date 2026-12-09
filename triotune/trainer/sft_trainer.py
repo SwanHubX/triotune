@@ -87,7 +87,7 @@ class SFTTrainer:
             self.args,
             default_name=f"{self.model.rsplit('/', 1)[-1]}-sft",
             metadata={"model": self.model, "lora_rank": lora_rank},
-            logging_step=self.args.logging_step,
+            logging_steps=self.args.logging_steps,
             defer_start=True,
         )
         self._artifacts = RunArtifacts(
@@ -122,10 +122,16 @@ class SFTTrainer:
         """Start local artifacts, metrics, and terminal reporting idempotently."""
 
         paths = self._artifacts.start()
+        start_options = {}
+        if (
+            self.args.checkpoint.resume_from is not None
+            and self.state.global_step > 0
+        ):
+            start_options["purge_step"] = self.state.global_step + 1
         if paths is None:
-            self._metrics_api.start()
+            self._metrics_api.start(**start_options)
         else:
-            self._metrics_api.start(log_dir=str(paths.logs))
+            self._metrics_api.start(log_dir=str(paths.logs), **start_options)
         self._artifacts.register_local(
             "metrics", self._metrics_api.history_path, kind="metrics"
         )
@@ -329,6 +335,17 @@ class SFTTrainer:
             for example in examples
             for target in example.target_tokens
         )
+        histograms = None
+        if self.args.report_to == "tensorboard" and self.args.record_histograms:
+            histograms = {
+                "train/input_tokens_per_example": [
+                    len(example.model_input) for example in examples
+                ],
+                "train/supervised_tokens_per_example": [
+                    sum(target != -100 for target in example.target_tokens)
+                    for example in examples
+                ],
+            }
 
         async def collect() -> dict[str, float]:
             """Resolve one queued update and publish it in dataset order."""
@@ -387,6 +404,7 @@ class SFTTrainer:
                     )
                     if name in metrics
                 },
+                histograms=histograms,
             )
             if save_future is not None:
                 self._checkpoint.remote_saved(self)

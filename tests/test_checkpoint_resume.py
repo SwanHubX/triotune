@@ -1,5 +1,6 @@
 """Continuous N-step runs must match independent K + (N-K) trainer instances."""
 
+import hashlib
 import json
 import random
 import tempfile
@@ -372,6 +373,44 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
                         )
                     remote.assert_not_called()
 
+    async def test_legacy_reporting_checkpoint_resumes_after_field_rename(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            rows = self.rows("sft")
+            service = Service()
+            with patch("pytrio.ServiceClient", return_value=service):
+                trainer = SFTTrainer(
+                    args=self.config("sft", root),
+                    train_dataset=rows,
+                )
+                await trainer.train(stop_after_step=1)
+
+            payload = json.loads(
+                Path(trainer.state.checkpoint_manifest_path).read_text()
+            )
+            identity_config = payload["identity"]["config"]
+            identity_config["logging_step"] = identity_config.pop(
+                "logging_steps"
+            )
+            payload["identity_sha256"] = hashlib.sha256(
+                json.dumps(
+                    payload["identity"],
+                    sort_keys=True,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                ).encode("utf-8")
+            ).hexdigest()
+            payload["reporting"].pop("_histogram_window")
+            legacy_path = root / "legacy-reporting.json"
+            legacy_path.write_text(json.dumps(payload), encoding="utf-8")
+
+            config = self.config("sft", root, resume=str(legacy_path))
+            with patch("pytrio.ServiceClient", return_value=service):
+                resumed = SFTTrainer(args=config, train_dataset=rows)
+
+            self.assertEqual(resumed.state.global_step, 1)
+            self.assertEqual(resumed._metrics_api._histogram_window, {})
+
     async def test_failed_remote_save_keeps_previous_manifest(self):
         with (
             tempfile.TemporaryDirectory() as root,
@@ -470,25 +509,46 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
         from unittest.mock import Mock
 
         full_run, head_run, tail_run = Mock(), Mock(), Mock()
-        full = MetricsAPI(full_run, logging_step=3)
-        head = MetricsAPI(head_run, logging_step=3)
+        full = MetricsAPI(full_run, logging_steps=3)
+        head = MetricsAPI(head_run, logging_steps=3)
         for api in (full, head):
             api.record(
-                {"train/loss": 1.0, "reward/mean": 1.0, "reward/std": 0.2}, step=1
+                {"train/loss": 1.0, "reward/mean": 1.0, "reward/std": 0.2},
+                step=1,
+                histograms={"train/length": [1, 2]},
             )
         state = json.loads(json.dumps(head.state_dict()))
         head.finish(flush=False)
         head_run.log.assert_not_called()
-        tail = MetricsAPI(tail_run, logging_step=3)
+        tail = MetricsAPI(tail_run, logging_steps=3)
         tail.load_state_dict(state)
         for api in (full, tail):
             api.record(
-                {"train/loss": 3.0, "reward/mean": 2.0, "reward/std": 0.4}, step=2
+                {"train/loss": 3.0, "reward/mean": 2.0, "reward/std": 0.4},
+                step=2,
+                histograms={"train/length": [3]},
             )
             api.record(
-                {"train/loss": 5.0, "reward/mean": 3.0, "reward/std": 0.6}, step=3
+                {"train/loss": 5.0, "reward/mean": 3.0, "reward/std": 0.6},
+                step=3,
+                histograms={"train/length": [4, 5]},
             )
         self.assertEqual(full_run.log.call_args, tail_run.log.call_args)
+        self.assertEqual(
+            full_run.log_histogram.call_args,
+            tail_run.log_histogram.call_args,
+        )
+
+        legacy_state = dict(state)
+        legacy_state.pop("_histogram_window")
+        legacy = MetricsAPI(Mock(), logging_steps=3)
+        legacy.load_state_dict(legacy_state)
+        self.assertEqual(legacy._histogram_window, {})
+
+    def test_metrics_api_accepts_deprecated_logging_step_keyword(self):
+        with self.assertWarns(DeprecationWarning):
+            api = MetricsAPI(logging_step=3)
+        self.assertEqual(api._logging_steps, 3)
 
     async def test_one_shot_source_rejected_before_remote_work(self):
         with (

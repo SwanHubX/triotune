@@ -276,7 +276,11 @@ def load_training_checkpoint(path):
         "_latest",
         "_last_step",
     }
-    if set(payload["reporting"]) != reporting_fields or set(payload["loop"]) != {
+    reporting = set(payload["reporting"])
+    if reporting not in (
+        reporting_fields,
+        reporting_fields | {"_histogram_window"},
+    ) or set(payload["loop"]) != {
         "kind",
         "identity",
         "state",
@@ -406,7 +410,7 @@ class TrainingCheckpoint:
         reporting = values.pop("reporting")
         values.pop("output", None)
         values.pop("algorithm_name", None)
-        values["logging_step"] = reporting["logging_step"]
+        values["logging_steps"] = reporting["logging_steps"]
         values["training"].pop("max_steps")
         # Zero disables the opt-in objective and is semantically identical to
         # checkpoints written before this field existed. Omitting the default
@@ -425,6 +429,17 @@ class TrainingCheckpoint:
         if config.checkpoint.resume_from:
             self.loaded = load_training_checkpoint(config.checkpoint.resume_from)
             previous_identity = copy.deepcopy(self.loaded["identity"])
+            previous_config = previous_identity["config"]
+            if (
+                "logging_step" in previous_config
+                and "logging_steps" not in previous_config
+            ):
+                # Reporting cadence was renamed without changing its behavior.
+                # Normalize the historical identity after its stored hash has
+                # been verified so old complete checkpoints remain resumable.
+                previous_config["logging_steps"] = previous_config.pop(
+                    "logging_step"
+                )
             if self.loaded["format_version"] == 1:
                 # P0-02 manifests describe constant LR without a scheduler
                 # module. Normalize only that historical default; changing LR

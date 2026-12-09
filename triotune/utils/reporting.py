@@ -117,16 +117,21 @@ class _RunProcess:
 
 
 def isolated_metrics(config, *, name, metadata):
-    """Create a metrics client backed by a separate SwanLab process.
+    """Create an optional metrics client, isolating SwanLab when required.
 
-    Reporting-disabled configurations return the normal no-op capable
-    :class:`MetricsAPI`; enabled configurations use a pipe-backed secondary
-    run.  The function does not know whether the run belongs to a critic or
-    another trainer component.
+    Reporting-disabled and TensorBoard configurations use the normal
+    :class:`MetricsAPI`; SwanLab uses a pipe-backed secondary run. The function
+    does not know whether the run belongs to a critic or another component.
     """
 
     if config.report_to is None:
         return MetricsAPI()
+    if config.report_to == "tensorboard":
+        return MetricsAPI.from_config(
+            config,
+            default_name=name,
+            metadata=metadata,
+        )
     return MetricsAPI(
         _RunProcess(
             dict(

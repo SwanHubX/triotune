@@ -82,7 +82,7 @@ trainer:
     project: revisql-agent
     run_name: revisql-cispo-qwen3.8-27b
     log_dir: output/revisql-agent/metrics
-    logging_step: 1
+    logging_steps: 1
 
 agent:
   parser: strict_json

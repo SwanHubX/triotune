@@ -290,7 +290,7 @@ class PPOTrainer:
                 "lora_rank": self.lora_rank,
                 "components": ["actor", "critic"] if self._owns_critic else ["actor"],
             },
-            logging_step=self.args.logging_step,
+            logging_steps=self.args.logging_steps,
             defer_start=True,
         )
         self._actor = PPOActor(
@@ -733,8 +733,8 @@ class PPOTrainer:
         """Finish the experiment reporter; injected critics retain ownership."""
 
         if self._metrics is not None:
-            # SwanLab restores signal handlers on finish and therefore remains
-            # on the main thread even though actor/critic updates are concurrent.
+            # Reporter shutdown remains on the main thread because some
+            # backends restore process-level signal handlers when they finish.
             self._metrics.finish(state=state, error=error, flush=flush)
         if not finalize_artifacts:
             return

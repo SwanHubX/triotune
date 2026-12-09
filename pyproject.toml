@@ -24,6 +24,10 @@ triotune = "triotune.cli.main:cli_main"
 [project.optional-dependencies]
 dpo = ["torch>=2.3"]
 ppo = ["torch>=2.3"]
+tensorboard = [
+    "tensorboard>=2.14,<3",
+    "tensorboardX>=2.6,<3",
+]
 openai = ["openai>=1.66,<3"]
 openai-proxy = ["openai>=1.66,<3", "fastapi>=0.100"]
 revisql = [

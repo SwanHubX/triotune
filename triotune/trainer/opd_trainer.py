@@ -499,7 +499,7 @@ class OPDTrainer:
                 "sampling_top_p": 1.0,
                 "sampling_top_k": -1,
             },
-            logging_step=self.args.logging_step,
+            logging_steps=self.args.logging_steps,
             defer_start=True,
         )
         self._artifacts = RunArtifacts(
@@ -813,7 +813,7 @@ class OPDTrainer:
     def _finish_run(
         self, state: str, error: str | None = None, *, flush: bool = True
     ) -> None:
-        """Close SwanLab once and clear the owned run handle."""
+        """Close the reporting backend once and clear the owned run handle."""
 
         self._metrics_api.finish(state=state, error=error, flush=flush)
 

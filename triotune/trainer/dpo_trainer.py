@@ -14,7 +14,6 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 import pytrio as trio
-import swanlab
 from tqdm import tqdm
 
 from ..api.cli_args import DPOConfig
@@ -137,7 +136,7 @@ class DPOTrainer:
                 "ref_model": self.ref_model,
                 "lora_rank": lora_rank,
             },
-            logging_step=self.args.logging_step,
+            logging_steps=self.args.logging_steps,
             defer_start=True,
         )
         self._artifacts = RunArtifacts(
@@ -420,11 +419,11 @@ class DPOTrainer:
         return metrics
 
     def _finish_run(self, state: str, error: str | None = None, *, flush: bool = True) -> None:
-        """Close SwanLab once and clear the owned run handle."""
+        """Close the reporting backend once and clear the owned run handle."""
 
         self._metrics_api.finish(state=state, error=error, flush=flush)
 
-    def _log_swanlab(self, metrics: dict[str, float], count: int) -> None:
+    def _record_metrics(self, metrics: dict[str, float], count: int) -> None:
         """Accumulate step metrics and flush at the configured interval."""
 
         self._metrics_api.record(
@@ -439,7 +438,7 @@ class DPOTrainer:
             },
         )
 
-    def _flush_swanlab(self) -> None:
+    def _flush_metrics(self) -> None:
         """Publish and clear the current DPO metric window."""
 
         self._metrics_api.flush(step=self.state.global_step)
@@ -473,7 +472,7 @@ class DPOTrainer:
         metrics["time/step"] = time.perf_counter() - started
         metrics["time/tokens_per_second"] = metrics["data/tokens"] / metrics["time/step"]
         metrics["time/pairs_per_second"] = count / metrics["time/step"]
-        self._log_swanlab(metrics, count)
+        self._record_metrics(metrics, count)
         self._checkpoint.publish(self)
         if self._sampler_checkpoint.due(self.state.global_step):
             self.save_sampler_checkpoint()
@@ -624,7 +623,7 @@ class DPOTrainer:
         metrics["time/step"] = time.perf_counter() - started
         metrics["time/tokens_per_second"] = metrics["data/tokens"] / metrics["time/step"]
         metrics["time/pairs_per_second"] = len(pairs) / metrics["time/step"]
-        self._log_swanlab(metrics, len(pairs))
+        self._record_metrics(metrics, len(pairs))
         self._checkpoint.publish(self)
         if self._sampler_checkpoint.due(self.state.global_step):
             await self.save_sampler_checkpoint_async()
@@ -684,6 +683,7 @@ class DPOTrainer:
         """Decode and publish current-policy responses to validation prompts."""
 
         texts = []
+        captions = []
         input_tokens = 0
         output_tokens = 0
         for prompt, response in zip(prompts, responses, strict=True):
@@ -693,7 +693,8 @@ class DPOTrainer:
             completion = sequence.text
             if completion is None:
                 completion = self._tokenizer.decode(sequence.tokens, skip_special_tokens=True)
-            texts.append(swanlab.Text(completion, caption=prompt.text))
+            texts.append(completion)
+            captions.append(prompt.text)
             usage = compute_sample_tokens(
                 response,
                 prompt_tokens=len(prompt.tokens),
@@ -712,6 +713,7 @@ class DPOTrainer:
         self._metrics_api.log_text(
             key="sample/text",
             data=texts,
+            caption=captions,
             step=self.state.global_step,
         )
 
@@ -838,7 +840,7 @@ class DPOTrainer:
             ):
                 self.evaluate()
             if not paused:
-                self._flush_swanlab()
+                self._flush_metrics()
             self._log_final_checkpoint()
             if not paused:
                 self._log_final_samples(last_rows)
@@ -939,7 +941,7 @@ class DPOTrainer:
             ):
                 await self.evaluate_async()
             if not paused:
-                self._flush_swanlab()
+                self._flush_metrics()
             self._log_final_checkpoint()
             if not paused:
                 await self._log_final_samples_async(last_rows)

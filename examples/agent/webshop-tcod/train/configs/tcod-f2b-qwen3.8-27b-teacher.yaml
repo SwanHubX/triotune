@@ -77,7 +77,7 @@ trainer:
     tags: [opd, tcod-f2b, qwen3.5-4b, qwen3.8-27b-teacher]
     run_name: tcod-f2b-qwen3.5-4b-qwen3.8-27b-k1-g4-s200-b16-t15-eval1-e20-lr1e-6-kl1-seed42
     log_dir: $PROJECT_ROOT/output/webshop-opd/train/tcod-f2b-qwen3.5-4b-qwen3.8-27b-k1-g4-s200-b16-t15-eval1-e20-lr1e-6-kl1-seed42/metrics
-    logging_step: 1
+    logging_steps: 1
 
 agent:
   parser: strict_json

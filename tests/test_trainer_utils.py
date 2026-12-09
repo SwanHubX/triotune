@@ -85,6 +85,137 @@ class LoggingTests(unittest.TestCase):
         )
         self.assertEqual(init.call_args.kwargs["tags"], ["grpo"])
 
+    def test_tensorboard_events_include_scalars_text_and_final_status(self):
+        from tensorboard.backend.event_processing.event_accumulator import (
+            EventAccumulator,
+        )
+        from tensorboard.plugins.hparams.plugin_data_pb2 import HParamsPluginData
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = PPOConfig(
+                report_to="tensorboard",
+                log_dir=directory,
+                run_name="test run",
+                logging_steps=2,
+                record_histograms=True,
+            )
+            api = MetricsAPI.from_config(
+                config,
+                default_name="fallback",
+                metadata={"model": "example/model"},
+            )
+
+            api.record(
+                {"train/loss": 1.0},
+                step=1,
+                histograms={"train/input_tokens_per_example": [2, 3]},
+            )
+            api.record(
+                {"train/loss": 3.0},
+                step=2,
+                histograms={"train/input_tokens_per_example": [4]},
+            )
+            api.log_text(
+                key="sample/text",
+                data=["first", "second"],
+                caption=["Prompt 1", "Prompt 2"],
+                step=2,
+            )
+            api.finish(state="crashed", error="remote failure")
+
+            event_dir = Path(directory) / "test-run"
+            self.assertTrue(list(event_dir.glob("events.out.tfevents.*")))
+            events = EventAccumulator(str(event_dir)).Reload()
+            hparams_dir = next(event_dir.glob("hparams-*"))
+            hparams = EventAccumulator(str(hparams_dir)).Reload()
+
+        loss = events.Scalars("train/loss")
+        self.assertEqual([(event.step, event.value) for event in loss], [(2, 2.0)])
+        self.assertIn("run/config/text_summary", events.Tags()["tensors"])
+        self.assertIn("sample/text/text_summary", events.Tags()["tensors"])
+        self.assertIn("run/status/text_summary", events.Tags()["tensors"])
+        self.assertIn("run/error/text_summary", events.Tags()["tensors"])
+        histogram = events.Histograms("train/input_tokens_per_example")[0]
+        self.assertEqual(histogram.step, 2)
+        self.assertEqual(histogram.histogram_value.num, 3)
+        self.assertEqual(histogram.histogram_value.min, 2)
+        self.assertEqual(histogram.histogram_value.max, 4)
+        self.assertEqual(hparams.Scalars("train/loss")[0].value, 2.0)
+        self.assertEqual(hparams.Scalars("hparams/final_step")[0].value, 2.0)
+        self.assertEqual(hparams.Scalars("hparams/success")[0].value, 0.0)
+        plugin = hparams.PluginTagToContent("hparams")
+        session = HParamsPluginData.FromString(
+            plugin["_hparams_/session_start_info"]
+        ).session_start_info
+        self.assertEqual(
+            session.hparams["model.name"].string_value,
+            "example/model",
+        )
+        self.assertIn("optimizer.learning_rate", session.hparams)
+        self.assertEqual(
+            session.hparams["reporting.logging_steps"].number_value,
+            2,
+        )
+        self.assertTrue(
+            session.hparams["reporting.record_histograms"].bool_value
+        )
+        self.assertNotIn("train_dataset.loader_options", session.hparams)
+
+    def test_tensorboard_resume_purges_only_reused_event_steps(self):
+        from tensorboard.backend.event_processing.event_accumulator import (
+            EventAccumulator,
+        )
+
+        with tempfile.TemporaryDirectory() as directory:
+            config = PPOConfig(
+                report_to="tensorboard",
+                log_dir=directory,
+                run_name="resumed",
+            )
+            first = MetricsAPI.from_config(
+                config,
+                default_name="fallback",
+                metadata={"model": "example/model"},
+            )
+            for step in range(1, 16):
+                first.publish({"train/loss": float(step)}, step=step)
+            first.finish()
+
+            resumed = MetricsAPI.from_config(
+                config,
+                default_name="fallback",
+                metadata={"model": "example/model"},
+                purge_step=11,
+            )
+            resumed.publish({"train/loss": 101.0}, step=11)
+            resumed.finish()
+
+            event_dir = Path(directory) / "resumed"
+            events = EventAccumulator(str(event_dir)).Reload()
+            values = [
+                (event.step, event.value)
+                for event in events.Scalars("train/loss")
+            ]
+
+            fresh = MetricsAPI.from_config(
+                PPOConfig(
+                    report_to="tensorboard",
+                    log_dir=directory,
+                    run_name="fresh",
+                ),
+                default_name="fallback",
+                metadata={"model": "example/model"},
+                purge_step=11,
+            )
+            fresh_purge_step = fresh._run._writer.purge_step
+            fresh.finish()
+
+        self.assertEqual(
+            values,
+            [(step, float(step)) for step in range(1, 11)] + [(11, 101.0)],
+        )
+        self.assertIsNone(fresh_purge_step)
+
     def test_finish_disabled_and_failed_runs(self):
         finish_run(None, state="success")
         run = Mock()
@@ -93,7 +224,7 @@ class LoggingTests(unittest.TestCase):
 
     def test_metrics_api_normalizes_and_averages_arbitrary_metrics(self):
         run = Mock()
-        api = MetricsAPI(run, logging_step=2)
+        api = MetricsAPI(run, logging_steps=2)
 
         api.record(
             {
@@ -122,7 +253,7 @@ class LoggingTests(unittest.TestCase):
 
     def test_metrics_api_uses_weights_and_pools_standard_deviations(self):
         run = Mock()
-        api = MetricsAPI(run, logging_step=2)
+        api = MetricsAPI(run, logging_steps=2)
         api.record(
             {"reward/mean": 0.0, "reward/std": 0.0, "reward/min": -1.0},
             weights={"reward/mean": 1, "reward/std": 1},
@@ -163,13 +294,34 @@ class LoggingTests(unittest.TestCase):
 
     def test_finish_flushes_a_partial_logging_window(self):
         run = Mock()
-        api = MetricsAPI(run, logging_step=3)
-        api.record({"train/loss": 1.0}, step=1)
+        api = MetricsAPI(run, logging_steps=3)
+        api.record(
+            {"train/loss": 1.0},
+            step=1,
+            histograms={"train/length": [2, 3]},
+        )
         api.finish()
         run.log.assert_called_once_with(
             {"train/loss": 1.0, "train/step": 1.0},
             step=1,
         )
+        run.log_histogram.assert_called_once_with(
+            key="train/length",
+            values=[2.0, 3.0],
+            step=1,
+        )
+
+    def test_histograms_ignore_empty_and_nonfinite_values(self):
+        run = Mock()
+        api = MetricsAPI(run, logging_steps=1)
+
+        api.record(
+            {"train/loss": 1.0},
+            step=1,
+            histograms={"train/length": [True, float("nan"), float("inf")]},
+        )
+
+        run.log_histogram.assert_not_called()
 
     def test_metrics_api_writes_step_checkpoint_and_final_jsonl(self):
         with tempfile.TemporaryDirectory() as folder:

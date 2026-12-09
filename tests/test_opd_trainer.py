@@ -289,7 +289,7 @@ class OPDConfigTests(unittest.TestCase):
             {"discount_factor": math.inf}, {"beta2": 1}, {"learning_rate": 0},
             {"importance_ratio_cap": 0}, {"importance_ratio_cap": math.nan},
             {"importance_ratio_cap": True},
-            {"eps": -1}, {"save_every": -1}, {"logging_step": 0}, {"seed": -1},
+            {"eps": -1}, {"save_every": -1}, {"logging_steps": 0}, {"seed": -1},
             {"prompt_key": ""}, {"project": ""}, {"stop": []}, {"stop": "END"},
             {"report_to": "other"}, {"chat_template_kwargs": {"tokenize": True}},
         ):
@@ -563,7 +563,7 @@ class OPDTrainerTests(unittest.TestCase):
             "triotune.utils.metrics.swanlab.init",
             return_value=self.run,
         ):
-            trainer = self.trainer(report_to="swanlab", logging_step=10, batch_size=1)
+            trainer = self.trainer(report_to="swanlab", logging_steps=10, batch_size=1)
             trainer.train_dataset = [{"messages": "P"}] * 2
             trainer.train()
         self.assertEqual(self.run.finished, "success")

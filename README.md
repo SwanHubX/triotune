@@ -37,7 +37,7 @@ Choose from four PyTRIO-backed trainers:
 - **SFT**: text-only supervised fine-tuning with prompt/completion masking and an asynchronous training path.
 - **OPD**: on-policy distillation in which a student samples completions and a fixed teacher supplies token-level scores.
 
-PPO, DPO, and OPD include asynchronous training paths where the underlying PyTRIO client supports them. Shared utilities handle text, token-ID, and chat-message inputs, checkpoint naming, and SwanLab metrics.
+PPO, DPO, and OPD include asynchronous training paths where the underlying PyTRIO client supports them. Shared utilities handle text, token-ID, and chat-message inputs, checkpoint naming, and SwanLab or TensorBoard metrics.
 
 For multi-turn agents, `triotune.agentrl` adds tool execution, trajectory export, scoring, and evaluation to the PPO trainer.
 
@@ -81,6 +81,12 @@ compatible older release, pip may keep it. Upgrade both packages explicitly:
 python -m pip install --upgrade triotune pytrio
 ```
 
+TensorBoard reporting is available through an optional extra:
+
+```bash
+python -m pip install 'triotune[tensorboard]'
+```
+
 Then clone the repository and create the complete locked environment:
 
 ```bash
@@ -99,6 +105,10 @@ Run the GSM8K PPO example with its YAML configuration:
 uv run python examples/ppo/gsm8k_ppo.py --config examples/ppo/gsm8k_ppo_args.yaml
 ```
 
+Set reporting.report_to to swanlab, tensorboard, or null. TensorBoard
+events are stored below reporting.log_dir; launch the viewer with
+tensorboard --logdir <log-dir>.
+
 ### 🖥️ SFT CLI
 
 The SFT command accepts a YAML/JSON file, direct options, or explicit overrides:
@@ -107,6 +117,18 @@ The SFT command accepts a YAML/JSON file, direct options, or explicit overrides:
 triotune sft config.yaml
 triotune sft --config config.yaml --learning-rate 5e-5 --max-steps 200
 triotune sft --base-model Qwen/Qwen3.5-4B --dataset data/train.jsonl --lora-rank 8
+```
+
+TensorBoard reporting can be selected and named directly from the CLI:
+
+```bash
+uv run --extra tensorboard triotune sft \
+  --config config.yaml \
+  --report-to tensorboard \
+  --run-name sft-10-step \
+  --log-dir output/tensorboard \
+  --logging-steps 10 \
+  --record-histograms
 ```
 
 
@@ -243,7 +265,7 @@ See the [trainer guide](triotune/trainer/README.md) for validation rules and com
 
 ## Token Usage Metrics
 
-[PyTRIO](https://pytrio.com/dashboard) records training, prefill, and sampler tokens. Triotune reports these counts and their running totals in SwanLab, using PyTRIO's sampling counters when available and submitted compute requests for training usage.
+[PyTRIO](https://pytrio.com/dashboard) records training, prefill, and sampler tokens. Triotune reports these counts and their running totals through the configured reporting backend, using PyTRIO's sampling counters when available and submitted compute requests for training usage.
 
 Fallback counting, failed requests, or retries may cause differences. PyTRIO's server-side records are authoritative.
 
