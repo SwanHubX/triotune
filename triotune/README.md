@@ -88,6 +88,71 @@ The CLI also accepts a YAML or JSON configuration:
 triotune sft --config config.yaml
 ```
 
+### Reporting backends
+
+`report_to` selects one experiment backend. Use `None` in Python or `null` in
+YAML to keep terminal progress and local JSONL history without starting a
+backend.
+
+| Python / YAML value | SFT CLI value | Behavior |
+| --- | --- | --- |
+| `None` / `null` | `--report-to none` | Disable the experiment backend. |
+| `"swanlab"` | `--report-to swanlab` | Publish metrics and text to SwanLab. |
+| `"tensorboard"` | `--report-to tensorboard` | Write TensorBoard event files locally. |
+
+The common options are `run_name`, `log_dir`, and `logging_steps`. SwanLab also
+uses `project`, `workspace`, and `tags`. TensorBoard can additionally enable
+SFT input-length and supervised-token distributions with
+`record_histograms: true`; these are local data diagnostics, not remote model
+parameter or gradient histograms.
+
+For example, start a named TensorBoard run from the SFT CLI:
+
+```bash
+uv run --extra tensorboard triotune sft \
+  --config config.yaml \
+  --report-to tensorboard \
+  --run-name sft-10-step \
+  --log-dir output/tensorboard \
+  --logging-steps 10 \
+  --record-histograms
+```
+
+Then inspect all runs below that directory with one TensorBoard process:
+
+```bash
+uv run --extra tensorboard tensorboard \
+  --logdir output/tensorboard \
+  --port 6006
+```
+
+Python API callers configure the same fields through the reporting module:
+
+```python
+config = SFTConfig(
+    reporting={
+        "report_to": "tensorboard",
+        "run_name": "sft-10-step",
+        "log_dir": "output/tensorboard",
+        "logging_steps": 10,
+        "record_histograms": True,
+    }
+)
+```
+
+For SwanLab, replace the reporting module with, for example:
+
+```python
+reporting={
+    "report_to": "swanlab",
+    "project": "triotune-sft",
+    "workspace": None,
+    "tags": ["sft"],
+    "run_name": "sft-10-step",
+    "logging_steps": 10,
+}
+```
+
 ## Quick Start: Python API
 
 Trainers accept in-memory iterables, so a small SFT job can be defined directly
