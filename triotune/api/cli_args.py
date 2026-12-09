@@ -563,6 +563,9 @@ class ReportingConfig:
         logging_step (`int`, default `1`):
             Number of updates accumulated before DPO/OPD metric windows flush.
             Trainers that publish every step ignore this cadence.
+        histogram_steps (`int`, default `0`):
+            SFT cadence for local input-length and supervised-token histograms.
+            Zero disables histogram reporting.
     """
 
     report_to: Literal["swanlab", "tensorboard"] | None = None
@@ -572,6 +575,7 @@ class ReportingConfig:
     run_name: str | None = None
     log_dir: str | None = None
     logging_step: int = 1
+    histogram_steps: int = 0
 
     def __post_init__(self) -> None:
         if self.report_to not in (None, "swanlab", "tensorboard"):
@@ -589,6 +593,7 @@ class ReportingConfig:
         ):
             raise ValueError("tags must be a list of non-empty strings when provided.")
         _integer("logging_step", self.logging_step, minimum=1)
+        _integer("histogram_steps", self.histogram_steps, minimum=0)
 
 
 @dataclass(slots=True)
@@ -728,6 +733,7 @@ class BaseTrainerConfig:
         "run_name": ("reporting", "run_name"),
         "log_dir": ("reporting", "log_dir"),
         "logging_step": ("reporting", "logging_step"),
+        "histogram_steps": ("reporting", "histogram_steps"),
     }
 
     def __init__(

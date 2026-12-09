@@ -62,6 +62,58 @@ optimizer: {learning_rate: 0.0001}
         self.assertEqual(config.training.max_steps, 20)
         self.assertEqual(config.train_dataset.path, "hub/data")
 
+    def test_reporting_options_override_file_and_accept_none(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_path = root / "config.yaml"
+            config_path.write_text(
+                "reporting:\n"
+                "  report_to: swanlab\n"
+                "  run_name: file-run\n"
+                "  log_dir: file-logs\n",
+                encoding="utf-8",
+            )
+            namespace = build_parser().parse_args(
+                [
+                    "sft",
+                    "--config",
+                    str(config_path),
+                    "--report-to",
+                    "tensorboard",
+                    "--run-name",
+                    "cli-run",
+                    "--log-dir",
+                    "cli-logs",
+                    "--histogram-steps",
+                    "5",
+                ]
+            )
+            config = build_sft_config(namespace)
+
+            disabled = build_sft_config(
+                build_parser().parse_args(
+                    [
+                        "sft",
+                        "--config",
+                        str(config_path),
+                        "--report-to",
+                        "none",
+                    ]
+                )
+            )
+
+        self.assertEqual(config.report_to, "tensorboard")
+        self.assertEqual(config.run_name, "cli-run")
+        self.assertEqual(config.log_dir, "cli-logs")
+        self.assertEqual(config.histogram_steps, 5)
+        self.assertIsNone(disabled.report_to)
+        self.assertEqual(disabled.run_name, "file-run")
+        self.assertEqual(disabled.log_dir, str((root / "file-logs").resolve()))
+
+    def test_invalid_reporting_option_is_rejected_by_parser(self) -> None:
+        with self.assertRaises(SystemExit):
+            build_parser().parse_args(["sft", "--report-to", "wandb"])
+
     def test_duplicate_config_spellings_are_rejected(self) -> None:
         namespace = argparse.Namespace(config_path=Path("one.yaml"), config=Path("two.yaml"))
         with self.assertRaisesRegex(ValueError, "either positionally"):

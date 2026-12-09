@@ -119,6 +119,17 @@ triotune sft --config config.yaml --learning-rate 5e-5 --max-steps 200
 triotune sft --base-model Qwen/Qwen3.5-4B --dataset data/train.jsonl --lora-rank 8
 ```
 
+TensorBoard reporting can be selected and named directly from the CLI:
+
+```bash
+uv run --extra tensorboard triotune sft \
+  --config config.yaml \
+  --report-to tensorboard \
+  --run-name sft-10-step \
+  --log-dir output/tensorboard \
+  --histogram-steps 10
+```
+
 
 ## 🔧 Supported Features
 

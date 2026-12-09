@@ -26,6 +26,19 @@ from .config import build_sft_config, render_config
 # ---------------------------------------------------------------------------
 
 
+def _report_target(value: str) -> str | None:
+    """Parse one explicit reporting backend or the disabled CLI spelling."""
+
+    normalized = value.strip().lower()
+    if normalized == "none":
+        return None
+    if normalized in {"swanlab", "tensorboard"}:
+        return normalized
+    raise argparse.ArgumentTypeError(
+        "report target must be 'swanlab', 'tensorboard', or 'none'"
+    )
+
+
 def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     """Register the SFT subcommand and its intentionally explicit options."""
 
@@ -66,6 +79,15 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser.add_argument("--save-steps", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--state-dir", default=argparse.SUPPRESS)
     parser.add_argument("--resume-from", default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--report-to",
+        type=_report_target,
+        metavar="{swanlab,tensorboard,none}",
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument("--run-name", default=argparse.SUPPRESS)
+    parser.add_argument("--log-dir", default=argparse.SUPPRESS)
+    parser.add_argument("--histogram-steps", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--stop-after-step", type=int)
     parser.add_argument("--print-config", action="store_true")
     parser.add_argument("--output-format", choices=("text", "json"), default="text")

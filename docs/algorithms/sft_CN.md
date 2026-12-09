@@ -136,7 +136,7 @@ $$
 ## Triotune 实现说明
 
 - **评估：**evaluation.steps: 20、before_train: true、after_train: true；batch_size: 4、max_batches: 4 限制每轮验证规模。设 valid_dataset: null 关闭验证。只做 forward，记录按有效监督 token 加权的 eval/loss、eval/perplexity，不是生成答案准确率。
-- **日志：**reporting.report_to 支持 swanlab、tensorboard 或 null。SwanLab 使用 project、workspace、run_name 和 tags；TensorBoard 将事件写入 log_dir/run_name。null 关闭实验后端。log_dir 还保存独立 JSONL 历史。logging_step 控制 DPO/OPD 聚合窗口；SFT 每步上报。
+- **日志：**reporting.report_to 支持 swanlab、tensorboard 或 null。SwanLab 使用 project、workspace、run_name 和 tags；TensorBoard 将事件写入 log_dir/run_name。null 关闭实验后端。log_dir 还保存独立 JSONL 历史。SFT 每步上报标量；histogram_steps 可记录本地输入长度和监督 token 分布，不表示远端参数或梯度 histogram。
 - **保存：**checkpoint.save_every: 20 按更新次数保存，0 仍保存最终训练状态；URI 记录在 checkpoint/path 和返回状态的 checkpoint_path。案例还启用了 checkpoint.sampler：enabled 开启推理权重导出，sampler.save_every 使用独立的 global step 周期，0 表示只导出最终权重；sampler.ttl_seconds 省略或为 null 时使用 PyTRIO 的保留策略。sampler URI 返回在 sampler_checkpoint_path 中，不包含优化器状态。
 
 更多接口细节见[配置源码](../../triotune/api/cli_args.py)和[trainer 实现](../../triotune/trainer/sft_trainer.py)。

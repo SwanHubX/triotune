@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -36,6 +37,27 @@ _COMMON_NAMES = {
     "data/total_pairs": "train/total_pairs",
     "token_count": "train/backend_token_count",
 }
+
+_TENSORBOARD_HPARAM_PATHS = (
+    ("training.batch_size", ("training", "batch_size")),
+    ("training.max_steps", ("training", "max_steps")),
+    ("training.seed", ("training", "seed")),
+    ("optimizer.learning_rate", ("optimizer", "learning_rate")),
+    ("optimizer.beta1", ("optimizer", "beta1")),
+    ("optimizer.beta2", ("optimizer", "beta2")),
+    ("optimizer.weight_decay", ("optimizer", "weight_decay")),
+    ("data.max_length", ("data", "max_length")),
+    ("execution.max_in_flight", ("execution", "max_in_flight")),
+)
+
+_TENSORBOARD_FINAL_METRICS = (
+    "train/loss",
+    "train/perplexity",
+    "train/learning_rate",
+    "train/token_accuracy",
+    "eval/loss",
+    "eval/perplexity",
+)
 
 
 def metric_name(name: str) -> str:
@@ -135,6 +157,43 @@ def _text_markdown(data: Any, caption: Any = None) -> str:
     return "\n\n---\n\n".join(sections)
 
 
+def _nested_config_value(config: Mapping[str, Any], path: tuple[str, ...]) -> Any:
+    """Read a nested configuration value without reflecting over arbitrary data."""
+
+    value: Any = config
+    for part in path:
+        if not isinstance(value, Mapping) or part not in value:
+            return None
+        value = value[part]
+    return value
+
+
+def _tensorboard_hparams(
+    config: Mapping[str, Any],
+) -> dict[str, bool | str | float | int]:
+    """Select a safe, stable hyperparameter subset for TensorBoard."""
+
+    model = config.get("model")
+    hparams: dict[str, bool | str | float | int] = {}
+    model_name = (
+        model
+        if isinstance(model, str)
+        else _nested_config_value(config, ("model", "name"))
+    )
+    lora_rank = config.get(
+        "lora_rank",
+        _nested_config_value(config, ("model", "lora_rank")),
+    )
+    for name, value in (("model.name", model_name), ("model.lora_rank", lora_rank)):
+        if isinstance(value, (bool, str, int, float)):
+            hparams[name] = value
+    for name, path in _TENSORBOARD_HPARAM_PATHS:
+        value = _nested_config_value(config, path)
+        if isinstance(value, (bool, str, int, float)):
+            hparams[name] = value
+    return hparams
+
+
 class _TensorBoardRun:
     """Adapt a TensorBoard summary writer to the shared metrics run API."""
 
@@ -144,6 +203,7 @@ class _TensorBoardRun:
         name: str,
         log_dir: str | None,
         config: Mapping[str, Any],
+        purge_step: int | None = None,
     ) -> None:
         try:
             from tensorboardX import SummaryWriter
@@ -159,8 +219,21 @@ class _TensorBoardRun:
         ).strip("-.") or "triotune"
         root = Path(log_dir or "runs").expanduser().resolve()
         self.log_dir = str(root / safe_name)
-        self._writer = SummaryWriter(logdir=self.log_dir)
+        event_dir = Path(self.log_dir)
+        existing_events = event_dir.is_dir() and any(
+            event_dir.glob("events.out.tfevents.*")
+        )
+        effective_purge_step = purge_step if existing_events else None
+        session_id = f"{time.time_ns():020d}-{uuid4().hex[:8]}"
+        self._writer = SummaryWriter(
+            logdir=self.log_dir,
+            purge_step=effective_purge_step,
+            filename_suffix=f".{session_id}",
+        )
+        self._hparams_name = f"hparams-{session_id}"
         self._last_step = 0
+        self._latest: dict[str, float] = {}
+        self._hparams = _tensorboard_hparams(config)
         payload = json.dumps(
             config,
             ensure_ascii=False,
@@ -176,6 +249,10 @@ class _TensorBoardRun:
         self._last_step = int(step)
         for name, value in data.items():
             self._writer.add_scalar(str(name), value, self._last_step)
+            if isinstance(value, Real) and not isinstance(value, bool):
+                number = float(value)
+                if math.isfinite(number):
+                    self._latest[str(name)] = number
 
     def log_text(
         self,
@@ -194,6 +271,12 @@ class _TensorBoardRun:
             self._last_step,
         )
 
+    def log_histogram(self, *, key: str, values: list[float], step: int) -> None:
+        """Write one finite local value distribution at a completed step."""
+
+        self._last_step = int(step)
+        self._writer.add_histogram(key, values, global_step=self._last_step)
+
     def finish(self, *, state: str = "success", error: str | None = None) -> None:
         """Persist final status and close the event writer."""
 
@@ -201,6 +284,23 @@ class _TensorBoardRun:
             self._writer.add_text("run/status", state, self._last_step)
             if error is not None:
                 self._writer.add_text("run/error", error, self._last_step)
+            final_metrics = {
+                name: self._latest[name]
+                for name in _TENSORBOARD_FINAL_METRICS
+                if name in self._latest
+            }
+            final_metrics.update(
+                {
+                    "hparams/final_step": float(self._last_step),
+                    "hparams/success": float(state == "success"),
+                }
+            )
+            self._writer.add_hparams(
+                self._hparams,
+                final_metrics,
+                name=self._hparams_name,
+                global_step=self._last_step,
+            )
             self._writer.flush()
         finally:
             self._writer.close()
@@ -212,6 +312,7 @@ def start_run(
     default_name: str,
     metadata: Mapping[str, Any],
     log_dir: str | None | object = _UNSET,
+    purge_step: int | None = None,
 ) -> Any:
     """Initialize the reporting backend selected by trainer configuration."""
 
@@ -236,6 +337,7 @@ def start_run(
             name=name,
             log_dir=selected_log_dir,
             config=config,
+            purge_step=purge_step,
         )
     return swanlab.init(
         project=args.project,
@@ -295,6 +397,7 @@ class MetricsAPI:
         metadata: Mapping[str, Any],
         logging_step: int = 1,
         defer_start: bool = False,
+        purge_step: int | None = None,
     ) -> MetricsAPI:
         """Create a reporter immediately or defer all output until training.
 
@@ -309,7 +412,12 @@ class MetricsAPI:
             return api
 
         api = cls(
-            start_run(args, default_name=default_name, metadata=metadata),
+            start_run(
+                args,
+                default_name=default_name,
+                metadata=metadata,
+                purge_step=purge_step,
+            ),
             logging_step=logging_step,
             log_dir=args.log_dir,
         )
@@ -324,7 +432,12 @@ class MetricsAPI:
         )
         return api
 
-    def start(self, *, log_dir: str | None | object = _UNSET) -> None:
+    def start(
+        self,
+        *,
+        log_dir: str | None | object = _UNSET,
+        purge_step: int | None = None,
+    ) -> None:
         """Activate a deferred reporting backend and JSONL history once."""
 
         if self._deferred_start is None:
@@ -336,6 +449,7 @@ class MetricsAPI:
             default_name=default_name,
             metadata=metadata,
             log_dir=log_dir,
+            purge_step=purge_step,
         )
         selected_log_dir = args.log_dir if log_dir is _UNSET else log_dir
         if selected_log_dir is not None:
@@ -498,6 +612,24 @@ class MetricsAPI:
             if caption is not None:
                 kwargs["caption"] = caption
             self._run.log_text(**kwargs)
+
+    def log_histogram(self, *, key: str, values: Any, step: int) -> None:
+        """Publish a nonempty finite distribution when the backend supports it."""
+
+        if self._run is None:
+            return
+        publish = getattr(self._run, "log_histogram", None)
+        if not callable(publish):
+            return
+        payload = [
+            float(value)
+            for value in values
+            if isinstance(value, Real)
+            and not isinstance(value, bool)
+            and math.isfinite(float(value))
+        ]
+        if payload:
+            publish(key=key, values=payload, step=step)
 
     def state_dict(self) -> dict:
         """Retain unfinished weighted metric windows across an orderly pause."""
