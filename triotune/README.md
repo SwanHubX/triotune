@@ -96,14 +96,14 @@ backend.
 
 | Python / YAML value | SFT CLI value | Behavior |
 | --- | --- | --- |
-| `None` / `null` | `--report-to none` | Disable the experiment backend. |
-| `"swanlab"` | `--report-to swanlab` | Publish metrics and text to SwanLab. |
-| `"tensorboard"` | `--report-to tensorboard` | Write TensorBoard event files locally. |
+| None / null | --report-to none | Disable the experiment backend. |
+| swanlab | --report-to swanlab | Publish metrics and text to SwanLab. |
+| tensorboard | --report-to tensorboard | Write TensorBoard event files locally. |
 
-The common options are `run_name`, `log_dir`, and `logging_steps`. SwanLab also
-uses `project`, `workspace`, and `tags`. TensorBoard can additionally enable
+The common options are run_name, log_dir, and logging_steps. SwanLab also
+uses project, workspace, and tags. TensorBoard can additionally enable
 SFT input-length and supervised-token distributions with
-`record_histograms: true`; these are local data diagnostics, not remote model
+record_histograms: true; these are local data diagnostics, not remote model
 parameter or gradient histograms.
 
 For example, start a named TensorBoard run from the SFT CLI:

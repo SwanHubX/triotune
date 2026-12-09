@@ -24,7 +24,50 @@ uv run python -c "import triotune; print(triotune.__name__)"
 uv run python examples/sft/gsm8k_sft.py --config examples/sft/gsm8k_sft_args.yaml
 ```
 
-运行前先完成[准备 GSM8K 数据](#准备-gsm8k-数据)。入口只接受 --config，超参数在 YAML 中修改。
+运行前先完成[准备 GSM8K 数据](#准备-gsm8k-数据)。上述案例脚本只接受
+--config，超参数在 YAML 中修改；正式 SFT CLI 还支持显式覆盖参数。
+
+### SFT CLI 与实验日志
+
+CLI 参数覆盖 YAML 中的同名设置。使用 SwanLab：
+
+```bash
+uv run triotune sft \
+  --config examples/sft/gsm8k_sft_args.yaml \
+  --report-to swanlab \
+  --run-name gsm8k-sft-swanlab \
+  --log-dir output/sft-swanlab \
+  --logging-steps 10 \
+  --max-steps 100
+```
+
+project、workspace 和 tags 继续在 YAML 的 reporting 模块中设置。使用
+TensorBoard：
+
+```bash
+uv run --extra tensorboard triotune sft \
+  --config examples/sft/gsm8k_sft_args.yaml \
+  --report-to tensorboard \
+  --run-name gsm8k-sft-tensorboard \
+  --log-dir output/sft-tensorboard \
+  --logging-steps 10 \
+  --record-histograms \
+  --max-steps 100
+```
+
+在另一个终端启动 TensorBoard：
+
+```bash
+uv run --extra tensorboard tensorboard \
+  --logdir output/sft-tensorboard \
+  --host 127.0.0.1 \
+  --port 6006
+```
+
+浏览器访问 http://127.0.0.1:6006。logging_steps 控制训练 scalar 和已启用
+histogram 的写入周期；--record-histograms 只记录输入长度和监督 token 数，
+不包含远端参数或梯度。使用 --report-to none 可关闭实验后端，终端进度和本地
+JSONL 仍然保留。
 
 ### 配置接口
 

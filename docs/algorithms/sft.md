@@ -24,7 +24,51 @@ uv run python -c "import triotune; print(triotune.__name__)"
 uv run python examples/sft/gsm8k_sft.py --config examples/sft/gsm8k_sft_args.yaml
 ```
 
-First complete [Prepare GSM8K Data](#prepare-gsm8k-data). The entry point accepts only --config; edit hyperparameters in YAML.
+First complete [Prepare GSM8K Data](#prepare-gsm8k-data). The example script
+accepts only --config; the formal SFT CLI also supports explicit overrides.
+
+### SFT CLI and experiment reporting
+
+CLI options override matching YAML values. To use SwanLab:
+
+```bash
+uv run triotune sft \
+  --config examples/sft/gsm8k_sft_args.yaml \
+  --report-to swanlab \
+  --run-name gsm8k-sft-swanlab \
+  --log-dir output/sft-swanlab \
+  --logging-steps 10 \
+  --max-steps 100
+```
+
+Set project, workspace, and tags in the YAML reporting module. To use
+TensorBoard:
+
+```bash
+uv run --extra tensorboard triotune sft \
+  --config examples/sft/gsm8k_sft_args.yaml \
+  --report-to tensorboard \
+  --run-name gsm8k-sft-tensorboard \
+  --log-dir output/sft-tensorboard \
+  --logging-steps 10 \
+  --record-histograms \
+  --max-steps 100
+```
+
+Start TensorBoard in another terminal:
+
+```bash
+uv run --extra tensorboard tensorboard \
+  --logdir output/sft-tensorboard \
+  --host 127.0.0.1 \
+  --port 6006
+```
+
+Open http://127.0.0.1:6006. logging_steps controls training scalar and enabled
+histogram writes. --record-histograms records only input-length and
+supervised-token distributions, not remote parameters or gradients. Use
+--report-to none to disable the experiment backend while retaining terminal
+progress and local JSONL history.
 
 ### Configuration Interfaces
 

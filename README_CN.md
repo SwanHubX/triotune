@@ -104,8 +104,8 @@ uv run python -c "import triotune; print(triotune.__name__)"
 uv run python examples/ppo/gsm8k_ppo.py --config examples/ppo/gsm8k_ppo_args.yaml
 ```
 
-`reporting.report_to` 可设为 `swanlab`、`tensorboard` 或 `null`。TensorBoard
-事件保存在 `reporting.log_dir` 下，可用 `tensorboard --logdir <日志目录>` 查看。
+reporting.report_to 可设为 swanlab、tensorboard 或 null。TensorBoard
+事件保存在 reporting.log_dir 下，可用 tensorboard --logdir <日志目录> 查看。
 
 ### 🖥️ SFT CLI
 

@@ -105,9 +105,9 @@ Run the GSM8K PPO example with its YAML configuration:
 uv run python examples/ppo/gsm8k_ppo.py --config examples/ppo/gsm8k_ppo_args.yaml
 ```
 
-Set `reporting.report_to` to `swanlab`, `tensorboard`, or `null`. TensorBoard
-events are stored below `reporting.log_dir`; launch the viewer with
-`tensorboard --logdir <log-dir>`.
+Set reporting.report_to to swanlab, tensorboard, or null. TensorBoard
+events are stored below reporting.log_dir; launch the viewer with
+tensorboard --logdir <log-dir>.
 
 ### 🖥️ SFT CLI
 
