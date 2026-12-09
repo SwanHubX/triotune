@@ -96,25 +96,29 @@ class LoggingTests(unittest.TestCase):
                 report_to="tensorboard",
                 log_dir=directory,
                 run_name="test run",
+                logging_steps=2,
+                record_histograms=True,
             )
             api = MetricsAPI.from_config(
                 config,
                 default_name="fallback",
                 metadata={"model": "example/model"},
-                logging_step=2,
             )
 
-            api.record({"train/loss": 1.0}, step=1)
-            api.record({"train/loss": 3.0}, step=2)
+            api.record(
+                {"train/loss": 1.0},
+                step=1,
+                histograms={"train/input_tokens_per_example": [2, 3]},
+            )
+            api.record(
+                {"train/loss": 3.0},
+                step=2,
+                histograms={"train/input_tokens_per_example": [4]},
+            )
             api.log_text(
                 key="sample/text",
                 data=["first", "second"],
                 caption=["Prompt 1", "Prompt 2"],
-                step=2,
-            )
-            api.log_histogram(
-                key="train/input_tokens_per_example",
-                values=[2, 3, 4],
                 step=2,
             )
             api.finish(state="crashed", error="remote failure")
@@ -148,6 +152,13 @@ class LoggingTests(unittest.TestCase):
             "example/model",
         )
         self.assertIn("optimizer.learning_rate", session.hparams)
+        self.assertEqual(
+            session.hparams["reporting.logging_steps"].number_value,
+            2,
+        )
+        self.assertTrue(
+            session.hparams["reporting.record_histograms"].bool_value
+        )
         self.assertNotIn("train_dataset.loader_options", session.hparams)
 
     def test_tensorboard_resume_purges_only_reused_event_steps(self):
@@ -213,7 +224,7 @@ class LoggingTests(unittest.TestCase):
 
     def test_metrics_api_normalizes_and_averages_arbitrary_metrics(self):
         run = Mock()
-        api = MetricsAPI(run, logging_step=2)
+        api = MetricsAPI(run, logging_steps=2)
 
         api.record(
             {
@@ -242,7 +253,7 @@ class LoggingTests(unittest.TestCase):
 
     def test_metrics_api_uses_weights_and_pools_standard_deviations(self):
         run = Mock()
-        api = MetricsAPI(run, logging_step=2)
+        api = MetricsAPI(run, logging_steps=2)
         api.record(
             {"reward/mean": 0.0, "reward/std": 0.0, "reward/min": -1.0},
             weights={"reward/mean": 1, "reward/std": 1},
@@ -283,13 +294,34 @@ class LoggingTests(unittest.TestCase):
 
     def test_finish_flushes_a_partial_logging_window(self):
         run = Mock()
-        api = MetricsAPI(run, logging_step=3)
-        api.record({"train/loss": 1.0}, step=1)
+        api = MetricsAPI(run, logging_steps=3)
+        api.record(
+            {"train/loss": 1.0},
+            step=1,
+            histograms={"train/length": [2, 3]},
+        )
         api.finish()
         run.log.assert_called_once_with(
             {"train/loss": 1.0, "train/step": 1.0},
             step=1,
         )
+        run.log_histogram.assert_called_once_with(
+            key="train/length",
+            values=[2.0, 3.0],
+            step=1,
+        )
+
+    def test_histograms_ignore_empty_and_nonfinite_values(self):
+        run = Mock()
+        api = MetricsAPI(run, logging_steps=1)
+
+        api.record(
+            {"train/loss": 1.0},
+            step=1,
+            histograms={"train/length": [True, float("nan"), float("inf")]},
+        )
+
+        run.log_histogram.assert_not_called()
 
     def test_metrics_api_writes_step_checkpoint_and_final_jsonl(self):
         with tempfile.TemporaryDirectory() as folder:

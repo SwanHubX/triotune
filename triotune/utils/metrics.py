@@ -13,6 +13,7 @@ import copy
 import json
 import math
 import time
+import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -48,6 +49,8 @@ _TENSORBOARD_HPARAM_PATHS = (
     ("optimizer.weight_decay", ("optimizer", "weight_decay")),
     ("data.max_length", ("data", "max_length")),
     ("execution.max_in_flight", ("execution", "max_in_flight")),
+    ("reporting.logging_steps", ("reporting", "logging_steps")),
+    ("reporting.record_histograms", ("reporting", "record_histograms")),
 )
 
 _TENSORBOARD_FINAL_METRICS = (
@@ -192,6 +195,27 @@ def _tensorboard_hparams(
         if isinstance(value, (bool, str, int, float)):
             hparams[name] = value
     return hparams
+
+
+def _resolve_logging_steps(
+    logging_steps: Any = _UNSET,
+    logging_step: Any = _UNSET,
+) -> int:
+    """Resolve the canonical cadence while accepting one deprecated spelling."""
+
+    if logging_steps is not _UNSET and logging_step is not _UNSET:
+        raise ValueError("logging_step and logging_steps cannot both be set.")
+    if logging_step is not _UNSET:
+        warnings.warn(
+            "logging_step is deprecated; use logging_steps.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
+        logging_steps = logging_step
+    value = 1 if logging_steps is _UNSET else logging_steps
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ValueError("logging_steps must be a positive integer.")
+    return value
 
 
 class _TensorBoardRun:
@@ -363,18 +387,14 @@ class MetricsAPI:
         self,
         run: Any = None,
         *,
-        logging_step: int = 1,
+        logging_steps: Any = _UNSET,
         log_dir: str | None = None,
+        logging_step: Any = _UNSET,
     ) -> None:
-        if (
-            isinstance(logging_step, bool)
-            or not isinstance(logging_step, int)
-            or logging_step < 1
-        ):
-            raise ValueError("logging_step must be a positive integer.")
         self._run = run
-        self._logging_step = logging_step
+        self._logging_steps = _resolve_logging_steps(logging_steps, logging_step)
         self._window: dict[str, tuple[float, float]] = {}
+        self._histogram_window: dict[str, list[float]] = {}
         self._second_moments: dict[str, tuple[float, float]] = {}
         self._extrema: dict[str, float] = {}
         self._latest: dict[str, float] = {}
@@ -395,9 +415,10 @@ class MetricsAPI:
         *,
         default_name: str,
         metadata: Mapping[str, Any],
-        logging_step: int = 1,
+        logging_steps: Any = _UNSET,
         defer_start: bool = False,
         purge_step: int | None = None,
+        logging_step: Any = _UNSET,
     ) -> MetricsAPI:
         """Create a reporter immediately or defer all output until training.
 
@@ -406,8 +427,11 @@ class MetricsAPI:
         runs. Standalone MetricsAPI callers retain eager behavior by default.
         """
 
+        if logging_steps is _UNSET and logging_step is _UNSET:
+            logging_steps = args.logging_steps
+        cadence = _resolve_logging_steps(logging_steps, logging_step)
         if defer_start:
-            api = cls(logging_step=logging_step)
+            api = cls(logging_steps=cadence)
             api._deferred_start = (args, default_name, dict(metadata))
             return api
 
@@ -418,7 +442,7 @@ class MetricsAPI:
                 metadata=metadata,
                 purge_step=purge_step,
             ),
-            logging_step=logging_step,
+            logging_steps=cadence,
             log_dir=args.log_dir,
         )
         api._write_history(
@@ -508,6 +532,7 @@ class MetricsAPI:
         step: int,
         weights: Mapping[str, float] | None = None,
         exclude: MetricFilter | None = None,
+        histograms: Mapping[str, Any] | None = None,
     ) -> dict[str, float]:
         """Add one training step and flush when its interval is complete."""
 
@@ -523,6 +548,20 @@ class MetricsAPI:
             else {metric_name(name): float(value) for name, value in weights.items()}
         )
         accumulate_metrics(self._window, payload, normalized_weights)
+        if histograms is not None and callable(
+            getattr(self._run, "log_histogram", None)
+        ):
+            for raw_name, values in histograms.items():
+                name = metric_name(str(raw_name))
+                finite_values = [
+                    float(value)
+                    for value in values
+                    if isinstance(value, Real)
+                    and not isinstance(value, bool)
+                    and math.isfinite(float(value))
+                ]
+                if finite_values:
+                    self._histogram_window.setdefault(name, []).extend(finite_values)
         for name, value in payload.items():
             if name.endswith(("/min", "_min")):
                 self._extrema[name] = min(self._extrema.get(name, value), value)
@@ -542,7 +581,7 @@ class MetricsAPI:
                 total + weight * (std**2 + payload[mean_name] ** 2),
                 count + weight,
             )
-        if step % self._logging_step == 0:
+        if step % self._logging_steps == 0:
             self.flush(step=step)
         return payload
 
@@ -589,6 +628,16 @@ class MetricsAPI:
                 {**payload, "train/step": float(step)},
                 step=step,
             )
+        publish_histogram = (
+            None
+            if self._run is None
+            else getattr(self._run, "log_histogram", None)
+        )
+        if callable(publish_histogram):
+            for key, values in self._histogram_window.items():
+                if values:
+                    publish_histogram(key=key, values=values, step=step)
+        self._histogram_window.clear()
         return payload
 
     def log_text(
@@ -613,39 +662,27 @@ class MetricsAPI:
                 kwargs["caption"] = caption
             self._run.log_text(**kwargs)
 
-    def log_histogram(self, *, key: str, values: Any, step: int) -> None:
-        """Publish a nonempty finite distribution when the backend supports it."""
-
-        if self._run is None:
-            return
-        publish = getattr(self._run, "log_histogram", None)
-        if not callable(publish):
-            return
-        payload = [
-            float(value)
-            for value in values
-            if isinstance(value, Real)
-            and not isinstance(value, bool)
-            and math.isfinite(float(value))
-        ]
-        if payload:
-            publish(key=key, values=payload, step=step)
-
     def state_dict(self) -> dict:
         """Retain unfinished weighted metric windows across an orderly pause."""
         return copy.deepcopy({name: getattr(self, name) for name in (
-            "_window", "_second_moments", "_extrema", "_latest", "_last_step",
+            "_window", "_histogram_window", "_second_moments", "_extrema",
+            "_latest", "_last_step",
         )})
 
     def load_state_dict(self, state: Mapping[str, Any]) -> None:
         """Restore aggregation only; output handles belong to the new process."""
-        for name in ("_window", "_second_moments", "_extrema", "_latest", "_last_step"):
+        for name in (
+            "_window", "_second_moments", "_extrema", "_latest", "_last_step",
+        ):
             setattr(self, name, copy.deepcopy(state[name]))
+        # Checkpoints written before histogram windows existed are safe to
+        # resume: diagnostic distributions never affect optimizer semantics.
+        self._histogram_window = copy.deepcopy(state.get("_histogram_window", {}))
 
     def finish(self, *, state: str = "success", error: str | None = None, flush: bool = True) -> None:
         """Finish the active run once and make later calls no-ops."""
 
-        if self._window and flush:
+        if (self._window or self._histogram_window) and flush:
             self.flush(step=self._last_step)
         self._write_history(
             "finish",

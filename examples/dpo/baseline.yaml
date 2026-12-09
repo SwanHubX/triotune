@@ -31,4 +31,4 @@ checkpoint:
     ttl_seconds: null
 reporting:
   report_to: null
-  logging_step: 1
+  logging_steps: 1

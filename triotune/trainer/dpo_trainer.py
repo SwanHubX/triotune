@@ -136,7 +136,7 @@ class DPOTrainer:
                 "ref_model": self.ref_model,
                 "lora_rank": lora_rank,
             },
-            logging_step=self.args.logging_step,
+            logging_steps=self.args.logging_steps,
             defer_start=True,
         )
         self._artifacts = RunArtifacts(

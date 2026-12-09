@@ -26,8 +26,8 @@ evaluation:
 reporting:
   report_to: tensorboard
   run_name: sft-cli-tensorboard
-  logging_step: 1
-  histogram_steps: 1
+  logging_steps: 1
+  record_histograms: true
 
 data:
   max_length: 128

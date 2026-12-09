@@ -595,11 +595,11 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
     async def test_reporting_uses_configured_logging_interval(self):
         trainer = PPOTrainer(
             "fake",
-            raw_config(logging_step=3),
+            raw_config(logging_steps=3),
             training_client=TrainingClient(),
         )
         await trainer.initialize()
-        self.assertEqual(trainer._metrics._logging_step, 3)
+        self.assertEqual(trainer._metrics._logging_steps, 3)
 
     async def test_train_reports_progress_and_writes_local_metric_history(self):
         client = TrainingClient()

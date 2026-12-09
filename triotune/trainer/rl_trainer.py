@@ -290,7 +290,7 @@ class PPOTrainer:
                 "lora_rank": self.lora_rank,
                 "components": ["actor", "critic"] if self._owns_critic else ["actor"],
             },
-            logging_step=self.args.logging_step,
+            logging_steps=self.args.logging_steps,
             defer_start=True,
         )
         self._actor = PPOActor(

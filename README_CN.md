@@ -125,7 +125,8 @@ uv run --extra tensorboard triotune sft \
   --report-to tensorboard \
   --run-name sft-10-step \
   --log-dir output/tensorboard \
-  --histogram-steps 10
+  --logging-steps 10 \
+  --record-histograms
 ```
 
 

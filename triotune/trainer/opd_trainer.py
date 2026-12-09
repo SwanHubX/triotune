@@ -499,7 +499,7 @@ class OPDTrainer:
                 "sampling_top_p": 1.0,
                 "sampling_top_k": -1,
             },
-            logging_step=self.args.logging_step,
+            logging_steps=self.args.logging_steps,
             defer_start=True,
         )
         self._artifacts = RunArtifacts(

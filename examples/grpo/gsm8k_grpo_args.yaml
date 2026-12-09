@@ -177,4 +177,4 @@ reporting:
   # SwanLab artifacts plus a portable JSONL history of metrics/checkpoint URIs.
   log_dir: ../output/gsm8k-grpo
   # DPO/OPD use this metric-window cadence; PPOTrainer publishes each step.
-  logging_step: 1
+  logging_steps: 1

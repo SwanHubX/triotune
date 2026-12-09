@@ -87,7 +87,7 @@ class SFTTrainer:
             self.args,
             default_name=f"{self.model.rsplit('/', 1)[-1]}-sft",
             metadata={"model": self.model, "lora_rank": lora_rank},
-            logging_step=self.args.logging_step,
+            logging_steps=self.args.logging_steps,
             defer_start=True,
         )
         self._artifacts = RunArtifacts(
@@ -336,7 +336,7 @@ class SFTTrainer:
             for target in example.target_tokens
         )
         histograms = None
-        if self.args.histogram_steps and step % self.args.histogram_steps == 0:
+        if self.args.report_to == "tensorboard" and self.args.record_histograms:
             histograms = {
                 "train/input_tokens_per_example": [
                     len(example.model_input) for example in examples
@@ -404,14 +404,8 @@ class SFTTrainer:
                     )
                     if name in metrics
                 },
+                histograms=histograms,
             )
-            if histograms is not None:
-                for key, values in histograms.items():
-                    self._metrics_api.log_histogram(
-                        key=key,
-                        values=values,
-                        step=step,
-                    )
             if save_future is not None:
                 self._checkpoint.remote_saved(self)
             if sampler_error is not None:

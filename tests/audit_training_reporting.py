@@ -64,7 +64,7 @@ async def audit(root):
             args.reporting.project = "triotune-integration-audit"
             args.reporting.run_name = case
             args.reporting.log_dir = str(directory / "logs")
-            args.reporting.logging_step = 3
+            args.reporting.logging_steps = 3
             args.evaluation.before_train = True
             args.evaluation.after_train = True
             args.evaluation.steps = 1

@@ -157,16 +157,19 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
         return SFTTrainer("test-model", args=SFTConfig(**kwargs))
 
     def test_reporting_uses_configured_logging_interval(self) -> None:
-        trainer = self.trainer(logging_step=3)
-        self.assertEqual(trainer._metrics_api._logging_step, 3)
+        trainer = self.trainer(logging_steps=3)
+        self.assertEqual(trainer._metrics_api._logging_steps, 3)
 
-    def test_histogram_interval_must_be_nonnegative_integer(self) -> None:
-        self.assertEqual(SFTConfig().histogram_steps, 0)
-        for value in (-1, 1.5, True):
+    def test_logging_interval_and_histogram_switch_are_validated(self) -> None:
+        self.assertEqual(SFTConfig().logging_steps, 1)
+        self.assertFalse(SFTConfig().record_histograms)
+        for value in (0, -1, 1.5, True):
             with self.subTest(value=value), self.assertRaisesRegex(
-                ValueError, "histogram_steps"
+                ValueError, "logging_steps"
             ):
-                SFTConfig(histogram_steps=value)
+                SFTConfig(logging_steps=value)
+        with self.assertRaisesRegex(ValueError, "record_histograms"):
+            SFTConfig(record_histograms=1)
 
     async def test_step_starts_artifacts_and_close_finalizes_result(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -490,30 +493,31 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(metrics["train/token_accuracy"], 0.75)
         self.assertEqual(self.client.optim_calls, 1)
 
-    async def test_histograms_use_local_sft_lengths_at_configured_steps(self) -> None:
-        trainer = self.trainer(histogram_steps=2, output={"enabled": False})
-        with patch.object(trainer._metrics_api, "log_histogram") as histogram:
-            await trainer.step([{"text": "ab"}])
-            histogram.assert_not_called()
+    async def test_sft_contributes_local_histograms_only_when_enabled(self) -> None:
+        trainer = self.trainer(
+            report_to="tensorboard",
+            logging_steps=2,
+            record_histograms=True,
+            output={"enabled": False},
+        )
+        with (
+            patch.object(trainer._metrics_api, "start"),
+            patch.object(trainer._metrics_api, "record") as record,
+        ):
             await trainer.step([{"text": "abcd"}, {"text": "abc"}])
 
-        self.assertEqual(histogram.call_count, 2)
         self.assertEqual(
-            histogram.call_args_list[0].kwargs,
+            record.call_args.kwargs["histograms"],
             {
-                "key": "train/input_tokens_per_example",
-                "values": [4, 3],
-                "step": 2,
+                "train/input_tokens_per_example": [4, 3],
+                "train/supervised_tokens_per_example": [4, 3],
             },
         )
-        self.assertEqual(
-            histogram.call_args_list[1].kwargs,
-            {
-                "key": "train/supervised_tokens_per_example",
-                "values": [4, 3],
-                "step": 2,
-            },
-        )
+
+        disabled = self.trainer(output={"enabled": False})
+        with patch.object(disabled._metrics_api, "record") as record:
+            await disabled.step([{"text": "ab"}])
+        self.assertIsNone(record.call_args.kwargs["histograms"])
 
     async def test_assistant_mask_and_pretokenized_labels(self) -> None:
         trainer = self.trainer(assistant_only_loss=True)

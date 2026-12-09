@@ -97,4 +97,4 @@ reporting:
   # Relative to the process working directory; also writes unique JSONL history.
   log_dir: output/gsm8k-dpo
   # DPO/OPD aggregate this many updates per metric window; SFT reports each step.
-  logging_step: 1
+  logging_steps: 1

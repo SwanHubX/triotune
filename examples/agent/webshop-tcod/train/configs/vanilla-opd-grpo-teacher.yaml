@@ -74,7 +74,7 @@ trainer:
     tags: [opd, vanilla-opd, qwen3.5-4b, qwen3.5-4b-grpo-teacher]
     run_name: vanilla-opd-qwen3.5-4b-teacher-step400-s200-b16-t15-eval1-e20-lr1e-6-kl1-seed42
     log_dir: $PROJECT_ROOT/output/webshop-opd/train/vanilla-opd-qwen3.5-4b-teacher-step400-s200-b16-t15-eval1-e20-lr1e-6-kl1-seed42/metrics
-    logging_step: 1
+    logging_steps: 1
 
 agent:
   parser: strict_json

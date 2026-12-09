@@ -84,8 +84,9 @@ optimizer: {learning_rate: 0.0001}
                     "cli-run",
                     "--log-dir",
                     "cli-logs",
-                    "--histogram-steps",
+                    "--logging-steps",
                     "5",
+                    "--record-histograms",
                 ]
             )
             config = build_sft_config(namespace)
@@ -105,7 +106,8 @@ optimizer: {learning_rate: 0.0001}
         self.assertEqual(config.report_to, "tensorboard")
         self.assertEqual(config.run_name, "cli-run")
         self.assertEqual(config.log_dir, "cli-logs")
-        self.assertEqual(config.histogram_steps, 5)
+        self.assertEqual(config.logging_steps, 5)
+        self.assertTrue(config.record_histograms)
         self.assertIsNone(disabled.report_to)
         self.assertEqual(disabled.run_name, "file-run")
         self.assertEqual(disabled.log_dir, str((root / "file-logs").resolve()))
@@ -113,6 +115,21 @@ optimizer: {learning_rate: 0.0001}
     def test_invalid_reporting_option_is_rejected_by_parser(self) -> None:
         with self.assertRaises(SystemExit):
             build_parser().parse_args(["sft", "--report-to", "wandb"])
+
+    def test_no_record_histograms_overrides_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "config.yaml"
+            config_path.write_text(
+                "reporting: {record_histograms: true}\n",
+                encoding="utf-8",
+            )
+            config = build_sft_config(
+                build_parser().parse_args(
+                    ["sft", str(config_path), "--no-record-histograms"]
+                )
+            )
+
+        self.assertFalse(config.record_histograms)
 
     def test_duplicate_config_spellings_are_rejected(self) -> None:
         namespace = argparse.Namespace(config_path=Path("one.yaml"), config=Path("two.yaml"))

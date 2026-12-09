@@ -27,9 +27,13 @@ algorithm implementations do not need duplicate legacy branches.
 from __future__ import annotations
 
 import math
+import warnings
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field, fields
 from typing import Any, ClassVar, Literal
+
+
+_MISSING = object()
 
 
 # ---------------------------------------------------------------------------
@@ -538,7 +542,7 @@ class EvaluationConfig:
                 _integer(f"evaluation.{name}", value, minimum=1)
 
 
-@dataclass(slots=True)
+@dataclass(slots=True, init=False)
 class ReportingConfig:
     """Configure metric aggregation and optional experiment reporting.
 
@@ -560,12 +564,15 @@ class ReportingConfig:
             Optional local output directory. Trainers append a unique JSONL
             history containing step metrics, checkpoint URIs and final status.
             Enabled backends also store their local artifacts below this path.
-        logging_step (`int`, default `1`):
-            Number of updates accumulated before DPO/OPD metric windows flush.
-            Trainers that publish every step ignore this cadence.
-        histogram_steps (`int`, default `0`):
-            SFT cadence for local input-length and supervised-token histograms.
-            Zero disables histogram reporting.
+        logging_steps (`int`, default `1`):
+            Number of successful training updates accumulated before scalar and
+            enabled histogram windows flush. Evaluation and final summaries are
+            still published immediately.
+        record_histograms (`bool`, default `False`):
+            Whether algorithms may contribute local value distributions. SFT
+            currently provides input-length and supervised-token histograms.
+        logging_step (`int` or omitted):
+            Deprecated constructor alias for ``logging_steps``.
     """
 
     report_to: Literal["swanlab", "tensorboard"] | None = None
@@ -574,8 +581,71 @@ class ReportingConfig:
     tags: list[str] | None = None
     run_name: str | None = None
     log_dir: str | None = None
-    logging_step: int = 1
-    histogram_steps: int = 0
+    logging_steps: int = 1
+    record_histograms: bool = False
+
+    def __init__(
+        self,
+        report_to: Literal["swanlab", "tensorboard"] | None = None,
+        project: str = "trio-cookbook",
+        workspace: str | None = None,
+        tags: list[str] | None = None,
+        run_name: str | None = None,
+        log_dir: str | None = None,
+        logging_steps: Any = _MISSING,
+        record_histograms: bool = False,
+        *,
+        logging_step: Any = _MISSING,
+    ) -> None:
+        """Construct reporting settings while accepting the legacy cadence name.
+
+        The explicit sentinel distinguishes an omitted canonical value from an
+        explicitly supplied default. This lets conflicting old and new keys
+        fail deterministically instead of depending on mapping insertion order.
+        """
+
+        if logging_steps is not _MISSING and logging_step is not _MISSING:
+            raise ValueError(
+                "reporting.logging_step and reporting.logging_steps cannot both be set."
+            )
+        if logging_step is not _MISSING:
+            warnings.warn(
+                "reporting.logging_step is deprecated; use logging_steps.",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            logging_steps = logging_step
+        self.report_to = report_to
+        self.project = project
+        self.workspace = workspace
+        self.tags = tags
+        self.run_name = run_name
+        self.log_dir = log_dir
+        self.logging_steps = 1 if logging_steps is _MISSING else logging_steps
+        self.record_histograms = record_histograms
+        self.__post_init__()
+
+    @property
+    def logging_step(self) -> int:
+        """Return the canonical cadence through the deprecated attribute name."""
+
+        warnings.warn(
+            "reporting.logging_step is deprecated; use logging_steps.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return self.logging_steps
+
+    @logging_step.setter
+    def logging_step(self, value: int) -> None:
+        """Route legacy assignments to the canonical cadence field."""
+
+        warnings.warn(
+            "reporting.logging_step is deprecated; use logging_steps.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        self.logging_steps = value
 
     def __post_init__(self) -> None:
         if self.report_to not in (None, "swanlab", "tensorboard"):
@@ -592,8 +662,9 @@ class ReportingConfig:
             or any(not isinstance(tag, str) or not tag.strip() for tag in self.tags)
         ):
             raise ValueError("tags must be a list of non-empty strings when provided.")
-        _integer("logging_step", self.logging_step, minimum=1)
-        _integer("histogram_steps", self.histogram_steps, minimum=0)
+        _integer("logging_steps", self.logging_steps, minimum=1)
+        if not isinstance(self.record_histograms, bool):
+            raise ValueError("record_histograms must be boolean.")
 
 
 @dataclass(slots=True)
@@ -732,8 +803,9 @@ class BaseTrainerConfig:
         "tags": ("reporting", "tags"),
         "run_name": ("reporting", "run_name"),
         "log_dir": ("reporting", "log_dir"),
-        "logging_step": ("reporting", "logging_step"),
-        "histogram_steps": ("reporting", "histogram_steps"),
+        "logging_steps": ("reporting", "logging_steps"),
+        "logging_step": ("reporting", "logging_steps"),
+        "record_histograms": ("reporting", "record_histograms"),
     }
 
     def __init__(
@@ -860,6 +932,20 @@ class BaseTrainerConfig:
         if unknown:
             joined = ", ".join(unknown)
             raise TypeError(f"Unexpected configuration field(s): {joined}.")
+        if "logging_step" in values and "logging_steps" in values:
+            raise ValueError(
+                "logging_step and logging_steps cannot both be set."
+            )
+        if "logging_step" in values:
+            if self.reporting.logging_steps != 1:
+                raise ValueError(
+                    "logging_step cannot override reporting.logging_steps."
+                )
+            warnings.warn(
+                "logging_step is deprecated; use logging_steps.",
+                DeprecationWarning,
+                stacklevel=3,
+            )
         for name, value in values.items():
             # The old flat API required callers to construct NormConfig
             # explicitly. Mapping coercion belongs to the new actor module and
@@ -923,7 +1009,19 @@ def _common_modules(settings: Mapping[str, Any]) -> dict[str, Any]:
     )
     checkpoint = _module_values(CheckpointConfig, settings.get("checkpoint"))
     evaluation = _module_values(EvaluationConfig, settings.get("evaluation"))
-    reporting = _module_values(ReportingConfig, settings.get("reporting"))
+    reporting_source = settings.get("reporting")
+    if isinstance(reporting_source, Mapping) and {
+        "logging_step",
+        "logging_steps",
+    }.issubset(reporting_source):
+        raise ValueError(
+            "reporting.logging_step and reporting.logging_steps cannot both be set."
+        )
+    reporting = _module_values(
+        ReportingConfig,
+        reporting_source,
+        {"logging_step": "logging_steps"},
+    )
     output = _module_values(OutputConfig, settings.get("output"))
 
     if isinstance(training_source, Mapping):
@@ -943,11 +1041,19 @@ def _common_modules(settings: Mapping[str, Any]) -> dict[str, Any]:
         )
 
     for section in ("logging", "swanlab"):
+        legacy_source = settings.get(section)
+        if isinstance(legacy_source, Mapping) and {
+            "logging_step",
+            "logging_steps",
+        }.issubset(legacy_source):
+            raise ValueError(
+                f"{section}.logging_step and {section}.logging_steps cannot both be set."
+            )
         reporting.update(
             _module_values(
                 ReportingConfig,
-                settings.get(section),
-                {"name": "run_name"},
+                legacy_source,
+                {"name": "run_name", "logging_step": "logging_steps"},
             )
         )
     return {

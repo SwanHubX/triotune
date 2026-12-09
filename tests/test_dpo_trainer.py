@@ -227,11 +227,26 @@ class DPOTrainerTests(unittest.TestCase):
             with self.subTest(target=target), self.assertRaisesRegex(ValueError, "report_to"):
                 DPOConfig(report_to=target)
 
-    def test_logging_step_must_be_positive_integer(self) -> None:
-        self.assertEqual(DPOConfig().logging_step, 1)
+    def test_logging_steps_must_be_positive_integer(self) -> None:
+        self.assertEqual(DPOConfig().logging_steps, 1)
         for value in (0, -1, 1.5, True):
-            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "logging_step"):
-                DPOConfig(logging_step=value)
+            with self.subTest(value=value), self.assertRaisesRegex(
+                ValueError, "logging_steps"
+            ):
+                DPOConfig(logging_steps=value)
+
+    def test_legacy_logging_step_alias_is_accepted_but_conflicts_are_rejected(self):
+        with self.assertWarns(DeprecationWarning):
+            flat = DPOConfig(logging_step=2)
+        with self.assertWarns(DeprecationWarning):
+            nested = DPOConfig(reporting={"logging_step": 3})
+
+        self.assertEqual(flat.logging_steps, 2)
+        self.assertEqual(nested.logging_steps, 3)
+        with self.assertRaisesRegex(ValueError, "cannot both be set"):
+            DPOConfig(
+                reporting={"logging_step": 2, "logging_steps": 3}
+            )
 
     def test_step_starts_artifacts_and_close_finalizes_result(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -373,7 +388,7 @@ class DPOTrainerTests(unittest.TestCase):
         self.assertAlmostEqual(metrics["time/pairs_per_second"], 1 / metrics["time/step"])
 
     def test_logging_step_averages_all_training_scalars_and_flushes_last_interval(self) -> None:
-        trainer = self.trainer(logging_step=2, max_steps=3)
+        trainer = self.trainer(logging_steps=2, max_steps=3)
         trainer.train_dataset = [{"messages": "P", "chosen": "A", "rejected": "B"}] * 3
         forward = self.service.training.forward_backward_custom
         losses = iter((0.2, 0.4, 0.6))
@@ -467,7 +482,7 @@ class DPOTrainerTests(unittest.TestCase):
         )
 
     def test_async_train_saves_final_checkpoint(self) -> None:
-        trainer = self.trainer(logging_step=10)
+        trainer = self.trainer(logging_steps=10)
         trainer.train_dataset = [{"messages": "P", "chosen": "A", "rejected": "B"}]
         state = asyncio.run(trainer.train_async())
         self.assertEqual(state.checkpoint_path, "checkpoint://dpo-step-00000001")

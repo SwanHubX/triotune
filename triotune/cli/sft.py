@@ -87,7 +87,12 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     )
     parser.add_argument("--run-name", default=argparse.SUPPRESS)
     parser.add_argument("--log-dir", default=argparse.SUPPRESS)
-    parser.add_argument("--histogram-steps", type=int, default=argparse.SUPPRESS)
+    parser.add_argument("--logging-steps", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--record-histograms",
+        action=argparse.BooleanOptionalAction,
+        default=argparse.SUPPRESS,
+    )
     parser.add_argument("--stop-after-step", type=int)
     parser.add_argument("--print-config", action="store_true")
     parser.add_argument("--output-format", choices=("text", "json"), default="text")

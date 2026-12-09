@@ -294,7 +294,7 @@ token_rewards、turn_ids 与回答 token 对齐；values 的长度为回答长�
   指标位于 reward/&#42;、train/&#42;、policy/&#42;、critic/&#42;、eval/&#42;、time/&#42;、usage/&#42;。
   部分指标需要启用对应组件或选项。TensorBoard 事件写入 reporting.log_dir/run_name；
   reporting.log_dir 还会写入独立 JSONL 历史；
-  PPO 每步发布指标，不受 reporting.logging_step 控制。
+  reporting.logging_steps 控制训练指标聚合窗口。
 - **Token 用量：** usage/actor_train_tokens 和 usage/critic_train_tokens
   分别统计每步各组件处理的输入 token，usage/train_tokens 为两者之和；
   _total 后缀表示跨 step 累计。统计包含重复 epoch 和准备 logprob/value 的前向计算。
