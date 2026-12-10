@@ -505,6 +505,67 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
                 actor_uri,
             )
 
+    async def test_prefetch_completion_before_update_failure_keeps_manifest(self):
+        from triotune.trainer.ppo.actor import PPOActor
+
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            rows = self.rows("ppo")
+            service = Service()
+            first_config = self.config("ppo", root, save_every=3)
+            first_config.rollout.async_rollouts = True
+            first_config.rollout.max_policy_staleness = 1
+            with patch("pytrio.ServiceClient", return_value=service):
+                first = PPOTrainer(
+                    args=first_config,
+                    train_dataset=rows,
+                    reward_fn=lambda **kw: kw["row"]["reward"],
+                )
+                await first.train(stop_after_step=1)
+
+            manifest_path = Path(first.state.checkpoint_manifest_path)
+            original_manifest = manifest_path.read_bytes()
+            previous = load_training_checkpoint(manifest_path)
+            previous_usage = previous["runtime"]["_sample_input_tokens"]
+            resumed = PPOTrainer(
+                args=self.config("ppo", root, resume=str(manifest_path), save_every=3),
+                train_dataset=rows,
+                reward_fn=lambda **kw: kw["row"]["reward"],
+            )
+            prefetch_completed = asyncio.Event()
+            original_collect = resumed._collect_prefetched
+            collected_batches = 0
+
+            async def signal_after_prefetch(*args, **kwargs):
+                nonlocal collected_batches
+                batch = await original_collect(*args, **kwargs)
+                collected_batches += 1
+                if collected_batches == 2:
+                    prefetch_completed.set()
+                return batch
+
+            async def fail_update_after_prefetch(actor, batch):
+                await prefetch_completed.wait()
+                raise ConnectionError("optimizer result is unknown")
+
+            resumed._collect_prefetched = signal_after_prefetch
+            with (
+                patch("pytrio.ServiceClient", return_value=service),
+                patch.object(PPOActor, "update", new=fail_update_after_prefetch),
+                self.assertRaisesRegex(ConnectionError, "result is unknown"),
+            ):
+                await resumed.train()
+
+            self.assertTrue(prefetch_completed.is_set())
+            self.assertEqual(collected_batches, 2)
+            self.assertEqual(manifest_path.read_bytes(), original_manifest)
+            self.assertEqual(
+                load_training_checkpoint(manifest_path)["state"]["global_step"], 1
+            )
+            self.assertEqual(resumed.state.data_cursor, 1)
+            self.assertEqual(resumed._sample_input_tokens, previous_usage)
+            self.assertTrue(resumed._async_update_failed)
+
     async def test_async_checkpoint_rejects_mode_conflict_and_invalid_schedule(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
