@@ -203,6 +203,7 @@ class PPOTrainer:
             },
         )
         self._rollout_schedule = self._checkpoint.rollout_schedule
+        self._async_update_failed = False
         self._rollout_input_snapshot = (
             self.args.rollout.async_rollouts,
             self.args.rollout.rollout_prefetch_capacity,
@@ -1258,6 +1259,9 @@ class PPOTrainer:
                 )
                 finished = time.perf_counter()
                 commit_batch(batch)
+            except BaseException:
+                self._async_update_failed = True
+                raise
             finally:
                 self._rollout_metrics = {}
             self._checkpoint.defer_publication(False)
@@ -1304,6 +1308,11 @@ class PPOTrainer:
     def _validate_train_rollouts(self, stop_after_step: int | None) -> None:
         """Check that ordinary training can consume one-step-old rollouts."""
 
+        if self._async_update_failed:
+            raise RuntimeError(
+                "An asynchronous PPO update failed; create a new trainer from "
+                "the last published checkpoint before training again."
+            )
         rollout = self.args.rollout
         rollout._validate_async_schedule()
         current_inputs = (
@@ -1425,7 +1434,12 @@ class PPOTrainer:
                     )
             if not self.state.global_step:
                 raise ValueError("No trainable rollout batch was collected.")
-            if (
+            saved_async_boundary = (
+                async_rollouts
+                and self._checkpoint.enabled
+                and self._checkpoint.saved_step == self.state.global_step
+            )
+            if not saved_async_boundary and (
                 not self.args.save_every
                 or self.state.global_step % self.args.save_every
             ):

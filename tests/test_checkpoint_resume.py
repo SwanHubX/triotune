@@ -463,6 +463,48 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(service.samples[-1][0], rows[1]["messages"])
             self.assertEqual(service.samples[-1][1:], (1, 2))
 
+    async def test_async_resume_at_saved_target_reuses_remote_checkpoint(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            rows = self.rows("ppo")[:1]
+            service = Service()
+            config = self.config("ppo", root, save_every=2)
+            config.max_steps = 1
+            config.rollout.async_rollouts = True
+            config.rollout.max_policy_staleness = 1
+            with patch("pytrio.ServiceClient", return_value=service):
+                first = PPOTrainer(
+                    args=config,
+                    train_dataset=rows,
+                    reward_fn=lambda **kw: kw["row"]["reward"],
+                )
+                state = await first.train(stop_after_step=1)
+
+            manifest = load_training_checkpoint(state.checkpoint_manifest_path)
+            actor_uri = manifest["components"]["actor"]["uri"]
+            saved_client_count = len(service.saved)
+            resumed_config = self.config(
+                "ppo", root, resume=state.checkpoint_manifest_path, save_every=2
+            )
+            resumed_config.max_steps = 1
+            resumed = PPOTrainer(
+                args=resumed_config,
+                train_dataset=rows,
+                reward_fn=lambda **kw: kw["row"]["reward"],
+            )
+            with patch("pytrio.ServiceClient", return_value=service):
+                await resumed.train()
+
+            self.assertEqual(resumed.state.global_step, 1)
+            self.assertEqual(resumed.state.data_cursor, 1)
+            self.assertEqual(len(service.saved), saved_client_count)
+            self.assertEqual(
+                load_training_checkpoint(resumed.state.checkpoint_manifest_path)[
+                    "components"
+                ]["actor"]["uri"],
+                actor_uri,
+            )
+
     async def test_async_checkpoint_rejects_mode_conflict_and_invalid_schedule(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)

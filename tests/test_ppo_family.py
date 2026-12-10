@@ -1240,6 +1240,27 @@ class PrefetchedTrainerTests(unittest.IsolatedAsyncioTestCase):
                         "fake", config, training_client=TrainingClient()
                     )
 
+    async def test_failed_async_update_poison_trainer_for_retry(self):
+        class FailingClient(TrainingClient):
+            async def optim_step_async(self, params):
+                self.trace.append("submit:optim")
+                raise ConnectionError("optimizer result is unknown")
+
+        client = FailingClient()
+        trainer = self.make_trainer(
+            client, [{"messages": [11]}, {"messages": [12]}], max_steps=2
+        )
+        with self.assertRaisesRegex(ConnectionError, "result is unknown"):
+            await trainer.train()
+
+        snapshots_after_failure = len(client.snapshots)
+        calls_after_failure = len(client.calls)
+        with self.assertRaisesRegex(RuntimeError, "create a new trainer"):
+            await trainer.train()
+
+        self.assertEqual(len(client.snapshots), snapshots_after_failure)
+        self.assertEqual(len(client.calls), calls_after_failure)
+
 
 if __name__ == "__main__":
     unittest.main()
