@@ -11,6 +11,7 @@ from triotune.trainer import PPOConfig
 from triotune.utils.config import load_yaml_config
 
 CONFIG_PATH = example.ROOT / "examples/grpo/gsm8k_grpo_args.yaml"
+ASYNC_CONFIG_PATH = example.ROOT / "examples/grpo/gsm8k_grpo_async_args.yaml"
 
 
 class GRPOExampleTests(unittest.TestCase):
@@ -22,6 +23,15 @@ class GRPOExampleTests(unittest.TestCase):
         self.assertEqual(config.reward_norm.mean_level, "group")
         self.assertEqual(config.reward_norm.std_level, "group")
         self.assertEqual(config.reference.name, config.model.name)
+
+    def test_async_configuration_only_enables_the_single_rollout_slot(self):
+        config = PPOConfig(**load_yaml_config(ASYNC_CONFIG_PATH))
+
+        self.assertTrue(config.rollout.async_rollouts)
+        self.assertEqual(config.rollout.rollout_prefetch_capacity, 1)
+        self.assertEqual(config.rollout.max_policy_staleness, 1)
+        self.assertFalse(config.use_critic)
+        self.assertEqual(config.seed, PPOConfig(**load_yaml_config(CONFIG_PATH)).seed)
 
     def test_reward_uses_the_last_boxed_answer(self):
         cases = [

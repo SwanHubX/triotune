@@ -959,5 +959,308 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent[0].loss_fn_inputs["target_tokens"].data, [-100, 20])
 
 
+class PrefetchedTrainerTests(unittest.IsolatedAsyncioTestCase):
+    def make_trainer(self, client, rows, *, reward=None, eval_dataset=None, **kwargs):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = directory.name
+        config = PPOConfig.for_algorithm(
+            "grpo",
+            rollout={"async_rollouts": True, "max_policy_staleness": 1, "num_generations": 2},
+            output={"output_dir": root},
+            batch_size=1,
+            seed=42,
+            **kwargs,
+        )
+        return PPOTrainer(
+            "fake", config, iter(rows), reward or (lambda **kw: float(kw["completion"])),
+            eval_dataset=eval_dataset, training_client=client,
+        )
+
+    async def test_prefetch_overlaps_update_and_keeps_the_exported_version(self):
+        class Client(TrainingClient):
+            def __init__(self):
+                super().__init__()
+                self.updating = asyncio.Event()
+                self.sampling = asyncio.Event()
+                self.first_update_completed = asyncio.Event()
+                self.committed_at_update = None
+
+            async def optim_step_async(self, params):
+                if not self.version:
+                    self.updating.set()
+                    await self.sampling.wait()
+                    self.committed_at_update = (
+                        self.trainer.state.data_cursor,
+                        self.trainer._next_group,
+                        self.trainer._sample_input_tokens,
+                        self.trainer._sample_output_tokens,
+                    )
+                return await super().optim_step_async(params)
+
+            async def save_weights_and_get_sampling_client_async(self):
+                sampler = await super().save_weights_and_get_sampling_client_async()
+                sample = sampler.sample_async
+
+                async def gated_sample(**kwargs):
+                    if kwargs["sampling_params"].seed == 43:
+                        await self.updating.wait()
+                        self.sampling.set()
+                        await self.first_update_completed.wait()
+                    return await sample(**kwargs)
+
+                sampler.sample_async = gated_sample
+                return sampler
+
+        client = Client()
+        trainer = self.make_trainer(
+            client, [{"messages": [10 + i]} for i in range(4)], max_steps=3,
+        )
+        client.trainer = trainer
+        step = trainer.step
+        versions = []
+        ages = []
+
+        async def record_step(trajectories, **kwargs):
+            versions.append((trainer.state.global_step, {t.policy_version for t in trajectories}))
+            ages.append(
+                trainer.state.global_step - trajectories[0].policy_version
+            )
+            result = await step(trajectories, **kwargs)
+            client.first_update_completed.set()
+            return result
+
+        trainer.step = record_step
+        state = await asyncio.wait_for(trainer.train(), timeout=2)
+        self.assertEqual(versions, [(0, {0}), (1, {0}), (2, {1})])
+        self.assertEqual(ages, [0, 1, 1])
+        self.assertEqual(client.committed_at_update, (0, 0, 0, 0))
+        self.assertEqual([s.seeds for s in client.snapshots], [[42, 43], [44]])
+        self.assertEqual(state.optimizer_steps, 3)
+        saved_config = json.loads(
+            trainer._artifacts.paths.config.read_text(encoding="utf-8")
+        )
+        self.assertEqual(
+            saved_config["rollout"]["async_rollouts"], True
+        )
+        self.assertEqual(saved_config["rollout"]["max_policy_staleness"], 1)
+        events = [
+            json.loads(line)
+            for line in Path(trainer._metrics.history_path).read_text().splitlines()
+        ]
+        self.assertTrue(any(e.get("metrics", {}).get("pipeline/update_overlap_seconds", 0) > 0 for e in events))
+        self.assertEqual(state.metrics["train/policy_staleness_max"], 1)
+
+    async def test_refills_keep_original_order_and_usage(self):
+        client = TrainingClient()
+        trainer = self.make_trainer(
+            client,
+            [{"messages": [10 + i] * (i + 1), "drop": i in (0, 3)} for i in range(4)],
+            reward=lambda **kw: 0.0 if kw["row"]["drop"] else float(kw["completion"]),
+            dynamic_sampling=True,
+        )
+        state = await trainer.train()
+        self.assertEqual(state.global_step, 2)
+        self.assertEqual([seed for s in client.snapshots for seed in s.seeds], [42, 43, 44, 45])
+        self.assertEqual(state.metrics["usage/sample_input_tokens_total"], 10)
+        self.assertEqual(state.metrics["usage/sample_output_tokens_total"], 16)
+        events = [
+            json.loads(line)
+            for line in Path(trainer._metrics.history_path).read_text().splitlines()
+        ]
+        self.assertEqual(
+            {e["step"]: e["metrics"]["usage/sample_input_tokens"]
+             for e in events if "usage/sample_input_tokens" in e.get("metrics", {})},
+            {1: 3, 2: 3},
+        )
+        self.assertEqual(
+            {e["step"]: e["metrics"]["rollout/rejected_groups"]
+             for e in events if "rollout/rejected_groups" in e.get("metrics", {})},
+            {1: 1, 2: 0},
+        )
+
+    async def test_periodic_evaluation_and_save_do_not_read_ahead(self):
+        client = TrainingClient()
+        trainer = self.make_trainer(
+            client, [{"messages": [10 + i]} for i in range(5)],
+            eval_dataset=[{"messages": [90]}],
+            eval_steps=2, eval_after_train=True, save_every=2, max_steps=4,
+        )
+        evaluate, save = trainer.evaluate, trainer.save_checkpoint
+        boundaries = []
+
+        async def observe_eval(*args, **kwargs):
+            boundaries.append(("eval", trainer.state.global_step, trainer._next_group))
+            return await evaluate(*args, **kwargs)
+
+        async def observe_save():
+            boundaries.append(("save", trainer.state.global_step, trainer._next_group))
+            return await save()
+
+        trainer.evaluate = observe_eval
+        trainer.save_checkpoint = observe_save
+        await trainer.train()
+        self.assertEqual(boundaries, [("save", 2, 1), ("eval", 2, 2), ("save", 4, 3), ("eval", 4, 4)])
+        events = [
+            json.loads(line)
+            for line in Path(trainer._metrics.history_path).read_text().splitlines()
+        ]
+        self.assertEqual(
+            {e["step"]: e["metrics"]["train/policy_staleness_max"]
+             for e in events if "train/policy_staleness_max" in e.get("metrics", {})},
+            {1: 0, 2: 1, 3: 0, 4: 1},
+        )
+
+    async def test_sampler_export_alone_prevents_prefetch(self):
+        class Client(TrainingClient):
+            async def save_weights_for_sampler_async(self, **kwargs):
+                self.trace.append("submit:sampler")
+                return SimpleNamespace(path="trio://sampler/frozen")
+
+        client = Client()
+        trainer = self.make_trainer(
+            client,
+            [{"messages": [10 + i]} for i in range(3)],
+            checkpoint={"sampler": {"enabled": True, "save_every": 2}},
+            max_steps=3,
+        )
+        export = trainer.save_sampler_checkpoint_async
+        saved = []
+
+        async def observe_export():
+            saved.append((trainer.state.global_step, trainer._next_group))
+            return await export()
+
+        trainer.save_sampler_checkpoint_async = observe_export
+        await trainer.train()
+        self.assertEqual(saved, [(2, 1), (3, 3)])
+        self.assertEqual([sampler.version for sampler in client.snapshots], [0, 2])
+        self.assertEqual(trainer.state.metrics["train/policy_staleness_max"], 0)
+
+    async def test_invalid_provenance_rejected_before_optimizer_submission(self):
+        for case in ("missing", "mixed", "snapshot_id", "future", "stale"):
+            with self.subTest(case=case):
+                client = TrainingClient()
+                trainer = self.make_trainer(client, [{"messages": [11]}], max_steps=1)
+                collect = trainer._collect_prefetched
+
+                async def corrupt(
+                    rows,
+                    snapshot,
+                    *,
+                    start_cursor,
+                    first_group,
+                    collect=collect,
+                    case=case,
+                    trainer=trainer,
+                ):
+                    batch = await collect(
+                        rows,
+                        snapshot,
+                        start_cursor=start_cursor,
+                        first_group=first_group,
+                    )
+                    first = batch.trajectories[0]
+                    if case == "missing":
+                        first.policy_version = None
+                    elif case == "mixed":
+                        first.policy_version = 1
+                    elif case == "snapshot_id":
+                        first.snapshot_id = "unexpected"
+                    else:
+                        version = 1 if case == "future" else 0
+                        trainer.state.global_step = 0 if case == "future" else 2
+                        batch.snapshot = replace(snapshot, policy_version=version)
+                        for item in batch.trajectories:
+                            item.policy_version = version
+                    return batch
+
+                trainer._collect_prefetched = corrupt
+                with self.assertRaisesRegex(ValueError, "snapshot|policy_version"):
+                    await trainer.train()
+                self.assertNotIn("submit:optim", client.trace)
+
+    async def test_decoupled_loss_with_rejection_uses_existing_forward(self):
+        client = TrainingClient()
+        trainer = self.make_trainer(
+            client,
+            [{"messages": [11]}, {"messages": [12]}],
+            use_decoupled_loss=True, rejection_upper=2.0, max_steps=2,
+        )
+        await trainer.train()
+        self.assertEqual(client.trace.count("submit:forward"), 2)
+        self.assertEqual(trainer.state.metrics["train/policy_staleness_max"], 1)
+
+    async def test_short_final_batch_keeps_all_generations(self):
+        client = TrainingClient()
+        trainer = self.make_trainer(
+            client, [{"messages": [10 + i]} for i in range(3)],
+        )
+        trainer.args.batch_size = 2
+        await trainer.train()
+        self.assertEqual(trainer.state.global_step, 2)
+        self.assertEqual([sampler.seeds for sampler in client.snapshots], [[42, 43, 44]])
+        self.assertEqual([len(data) for kind, data, _ in client.calls if kind == "custom"], [4, 2])
+
+    async def test_incompatible_settings_fail_before_sampling(self):
+        rows = [{"messages": [11]}]
+        for options, pause, error in (
+            ({"recompute_logprob": True}, None, "recompute_logprob"),
+            ({"use_decoupled_loss": True}, None, "rejection_lower"),
+        ):
+            with self.subTest(options=options, pause=pause):
+                client = TrainingClient()
+                trainer = self.make_trainer(client, rows, **options)
+                with self.assertRaisesRegex(ValueError, error):
+                    await trainer.train(stop_after_step=pause)
+                self.assertFalse(client.snapshots)
+        client = TrainingClient()
+        trainer = self.make_trainer(client, rows * 2, max_steps=2)
+        state = await trainer.train(stop_after_step=1)
+        self.assertEqual(state.global_step, 1)
+        trainer = self.make_trainer(TrainingClient(), rows)
+        trainer.args.rollout.max_policy_staleness = 2
+        with self.assertRaisesRegex(ValueError, "changed after trainer construction"):
+            await trainer.train()
+        for settings in (
+            {"rollout_prefetch_capacity": 2, "max_policy_staleness": 1},
+            {"rollout_prefetch_capacity": 1, "max_policy_staleness": 2},
+        ):
+            with self.subTest(settings=settings):
+                config = PPOConfig.for_algorithm(
+                    "grpo",
+                    rollout={
+                        "async_rollouts": True,
+                        "num_generations": 2,
+                        **settings,
+                    },
+                )
+                with self.assertRaisesRegex(ValueError, "require.*=1"):
+                    PPOTrainer(
+                        "fake", config, training_client=TrainingClient()
+                    )
+
+    async def test_failed_async_update_poison_trainer_for_retry(self):
+        class FailingClient(TrainingClient):
+            async def optim_step_async(self, params):
+                self.trace.append("submit:optim")
+                raise ConnectionError("optimizer result is unknown")
+
+        client = FailingClient()
+        trainer = self.make_trainer(
+            client, [{"messages": [11]}, {"messages": [12]}], max_steps=2
+        )
+        with self.assertRaisesRegex(ConnectionError, "result is unknown"):
+            await trainer.train()
+
+        snapshots_after_failure = len(client.snapshots)
+        calls_after_failure = len(client.calls)
+        with self.assertRaisesRegex(RuntimeError, "create a new trainer"):
+            await trainer.train()
+
+        self.assertEqual(len(client.snapshots), snapshots_after_failure)
+        self.assertEqual(len(client.calls), calls_after_failure)
+
+
 if __name__ == "__main__":
     unittest.main()

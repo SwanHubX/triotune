@@ -1301,6 +1301,16 @@ class PPORolloutConfig:
         chat_template_kwargs (`dict`, default `{}`):
             Model-specific options passed to tokenizer chat rendering. Core
             tokenization and generation-prefix controls remain trainer-owned.
+        async_rollouts (`bool` or `None`, default `None`):
+            Whether to overlap one fixed-snapshot rollout batch with an update.
+            ``None`` inherits a saved mode during resume and otherwise means
+            synchronous rollouts.
+        rollout_prefetch_capacity (`int` or `None`, default `None`):
+            Maximum future batches. The single-slot pipeline resolves this to
+            one in either mode.
+        max_policy_staleness (`int` or `None`, default `None`):
+            Maximum rollout-update age. The effective value is one when
+            asynchronous rollouts are enabled and zero otherwise.
 
     PyTRIO supplies the sampling service, so engine topology and serving
     backend settings do not belong in this request-level module.
@@ -1312,6 +1322,9 @@ class PPORolloutConfig:
     top_p: float = 1.0
     prompt_key: str = "messages"
     chat_template_kwargs: dict[str, Any] = field(default_factory=dict)
+    async_rollouts: bool | None = None
+    rollout_prefetch_capacity: int | None = None
+    max_policy_staleness: int | None = None
 
     def __post_init__(self) -> None:
         _integer("num_generations", self.num_generations, minimum=1)
@@ -1322,6 +1335,25 @@ class PPORolloutConfig:
         _chat_template_options(
             self.chat_template_kwargs, {"tokenize", "add_generation_prompt"}
         )
+        self._validate_async_schedule()
+
+    def _validate_async_schedule(self) -> None:
+        """Validate the single-slot schedule, including after config edits."""
+
+        if self.async_rollouts is not None and not isinstance(
+            self.async_rollouts, bool
+        ):
+            raise ValueError("rollout.async_rollouts must be a bool or null.")
+        if self.rollout_prefetch_capacity is not None:
+            _integer(
+                "rollout.rollout_prefetch_capacity",
+                self.rollout_prefetch_capacity,
+                minimum=1,
+            )
+        if self.max_policy_staleness is not None:
+            _integer(
+                "rollout.max_policy_staleness", self.max_policy_staleness, minimum=0
+            )
 
 
 @dataclass(slots=True)
@@ -1679,6 +1711,9 @@ class PPOConfig(BaseTrainerConfig):
         "top_p": ("rollout", "top_p"),
         "prompt_key": ("rollout", "prompt_key"),
         "chat_template_kwargs": ("rollout", "chat_template_kwargs"),
+        "async_rollouts": ("rollout", "async_rollouts"),
+        "rollout_prefetch_capacity": ("rollout", "rollout_prefetch_capacity"),
+        "max_policy_staleness": ("rollout", "max_policy_staleness"),
         **{item.name: ("actor", item.name) for item in fields(PPOActorConfig)},
         "use_critic": ("critic", "enabled"),
         "critic_lora_rank": ("critic", "lora_rank"),

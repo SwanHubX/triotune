@@ -14,6 +14,7 @@ import math
 import sys
 import time
 from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -48,9 +49,35 @@ from .ppo.rollout import (
     score_reference,
 )
 from .ppo.trajectory import PPOState, Trajectory, validate_policy_versions
+from .rollout_pipeline import RolloutTiming, run_rollout_pipeline
 
 if TYPE_CHECKING:
     from ..agentrl.runtime.sampling import SamplingSnapshot
+
+
+@dataclass(frozen=True, slots=True)
+class _RolloutSnapshot:
+    """Keep the exported sampling client and its behavior-policy version together."""
+
+    client: Any
+    policy_version: int
+    snapshot_id: str
+
+
+@dataclass(slots=True)
+class _CollectedRollout:
+    """Hold collected trajectories and their uncommitted source boundaries."""
+
+    snapshot: _RolloutSnapshot
+    trajectories: list[Trajectory]
+    usage: SampleTokens
+    metrics: dict[str, float]
+    seconds: float
+    exhausted: bool
+    start_cursor: int
+    end_cursor: int
+    first_group: int
+    next_group: int
 
 
 class PPOTrainer:
@@ -163,6 +190,7 @@ class PPOTrainer:
         self._rollout_metrics: dict[str, float] = {}
         self.state = PPOState()
         self._sampler_checkpoint = SamplerCheckpoint(self.args.checkpoint.sampler, "ppo")
+        self.args.rollout._validate_async_schedule()
         self._checkpoint = TrainingCheckpoint(
             self.args,
             "ppo",
@@ -173,6 +201,14 @@ class PPOTrainer:
                 "lora_rank": lora_rank,
                 "reference": self.reference_model,
             },
+        )
+        self._rollout_schedule = self._checkpoint.rollout_schedule
+        self._async_update_failed = False
+        self._rollout_input_snapshot = (
+            self.args.rollout.async_rollouts,
+            self.args.rollout.rollout_prefetch_capacity,
+            self.args.rollout.max_policy_staleness,
+            self.args.checkpoint.resume_from,
         )
         self._artifacts = RunArtifacts(
             self.args.algorithm_name,
@@ -312,6 +348,7 @@ class PPOTrainer:
         agent_config: Any | None = None,
         episode_path: str | None = None,
         create_episodes: bool = True,
+        config_overrides: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
         """Start artifacts and reporting before the first optimizer update."""
 
@@ -320,6 +357,7 @@ class PPOTrainer:
             agent_config=agent_config,
             episode_path=episode_path,
             create_episodes=create_episodes,
+            config_overrides=config_overrides,
         )
         await self.initialize()
         if paths is None:
@@ -770,35 +808,116 @@ class PPOTrainer:
             self._sampling = await call_async(
                 self._client, "save_weights_and_get_sampling_client"
             )
+        trajectories, metrics, _, _, _ = await self._collect_rollout_groups(
+            rows, self._record_sample_usage
+        )
+        if metrics:
+            self._rollout_metrics = metrics
+        return trajectories
+
+    async def _export_rollout_snapshot(self) -> _RolloutSnapshot:
+        """Export the actor between updates and bind the version to its client."""
+
+        version = self.state.global_step
+        client = await call_async(self._client, "save_weights_and_get_sampling_client")
+        snapshot_id = getattr(client, "sampling_run_cuid", None)
+        if not isinstance(snapshot_id, str) or not snapshot_id:
+            snapshot_id = f"step-{version}"
+        return _RolloutSnapshot(
+            client, version, snapshot_id
+        )
+
+    async def _collect_prefetched(
+        self,
+        rows,
+        snapshot: _RolloutSnapshot,
+        *,
+        start_cursor: int,
+        first_group: int,
+    ) -> _CollectedRollout:
+        """Collect from a fixed snapshot with batch-local metrics and usage."""
+
+        started = time.perf_counter()
+        input_tokens = output_tokens = 0
+
+        def record_usage(usage: SampleTokens) -> None:
+            nonlocal input_tokens, output_tokens
+            input_tokens += usage.input_tokens
+            output_tokens += usage.output_tokens
+
+        trajectories, metrics, exhausted, next_group, raw_rows = (
+            await self._collect_rollout_groups(
+                rows,
+                record_usage,
+                snapshot=snapshot,
+                first_group=first_group,
+            )
+        )
+        end_cursor = start_cursor + raw_rows
+        try:
+            exhausted = exhausted or end_cursor >= len(self.train_dataset)
+        except TypeError:
+            pass
+        return _CollectedRollout(
+            snapshot,
+            trajectories,
+            SampleTokens(input_tokens, output_tokens),
+            metrics,
+            time.perf_counter() - started,
+            exhausted,
+            start_cursor,
+            end_cursor,
+            first_group,
+            next_group,
+        )
+
+    async def _collect_rollout_groups(
+        self,
+        rows,
+        record_usage,
+        *,
+        snapshot: _RolloutSnapshot | None = None,
+        first_group: int | None = None,
+    ) -> tuple[list[Trajectory], dict[str, float], bool, int, int]:
+        """Assemble complete prompt groups and refill using the same sampler."""
+
         accepted, empty = [], 0
         sampled_groups = rejected_groups = refill_count = 0
         group_count = 0
+        exhausted = False
+        next_group = self._next_group if first_group is None else first_group
+        raw_rows = 0
         while group_count < self.args.batch_size:
-            # Dynamic sampling may reject entire prompt groups, so keep reading
-            # source rows until the target number of informative groups exists.
-            source = list(itertools.islice(rows, self.args.batch_size - group_count))
+            remaining = self.args.batch_size - group_count
+            source = list(itertools.islice(rows, remaining))
             if not source:
+                exhausted = True
                 break
+            batch_first_group = next_group
             generated = await generate_rollouts(
-                self._sampling,
+                self._sampling if snapshot is None else snapshot.client,
                 self._tokenizer,
                 source,
                 self.reward_fn,
                 self.args,
-                first_group=self._next_group,
-                sample_usage_callback=self._record_sample_usage,
+                first_group=batch_first_group,
+                sample_usage_callback=record_usage,
             )
-            # The sampler is an export of this exact completed policy version.
-            # Recreated clients after resume receive a new physical run ID but
-            # retain the same logical version and the same per-group seed range.
-            for trajectory in generated:
-                trajectory.policy_version = self.state.global_step
-                trajectory.snapshot_id = getattr(
-                    self._sampling,
-                    "sampling_run_cuid",
-                    f"step-{self.state.global_step}",
+            next_group += len(source)
+            raw_rows += len(source)
+            if snapshot is None:
+                # The synchronous wrapper owns the sampler and update boundary.
+                version = self.state.global_step
+                snapshot_id = getattr(
+                    self._sampling, "sampling_run_cuid", f"step-{version}"
                 )
-            self._next_group += len(source)
+                self._next_group = next_group
+            else:
+                version = snapshot.policy_version
+                snapshot_id = snapshot.snapshot_id
+            for trajectory in generated:
+                trajectory.policy_version = version
+                trajectory.snapshot_id = snapshot_id
             sampled_groups += len(source)
             if self.args.dynamic_sampling:
                 filtered = filter_informative_groups(generated)
@@ -818,15 +937,19 @@ class PPOTrainer:
                 raise RuntimeError(
                     "Dynamic sampling found too many consecutive uninformative batches."
                 )
+            if snapshot is not None and len(source) < remaining:
+                exhausted = True
+                break
+        metrics = {}
         if self.args.dynamic_sampling:
-            self._rollout_metrics = {
+            metrics = {
                 "rollout/degenerate_group_fraction": (
                     rejected_groups / sampled_groups if sampled_groups else 0.0
                 ),
                 "rollout/rejected_groups": float(rejected_groups),
                 "rollout/refill_count": float(refill_count),
             }
-        return accepted
+        return accepted, metrics, exhausted, next_group, raw_rows
 
     def _record_sample_usage(self, usage: SampleTokens) -> None:
         """Accumulate authoritative PyTRIO sampling usage across refill calls."""
@@ -971,17 +1094,284 @@ class PPOTrainer:
         write_progress_metrics(progress, metrics, PPO_EVAL_FIELDS)
         return self._publish_evaluation(metrics)
 
+    def _periodic_evaluation_due(self, step: int) -> bool:
+        """Use the same evaluation boundary for prefetch and step finalization."""
+
+        return (
+            self.eval_dataset is not None
+            and self.args.eval_steps > 0
+            and step % self.args.eval_steps == 0
+            and self._last_eval_step != step
+        )
+
+    async def _finish_train_step(
+        self,
+        progress,
+        *,
+        usage: SampleTokens,
+        rollout_time: float,
+        started: float,
+        timing: RolloutTiming | None = None,
+        publish_before_evaluation: bool = False,
+    ) -> None:
+        """Publish usage and progress, then run the scheduled evaluation."""
+
+        self.state.metrics.update(
+            self._metrics.publish(
+                {
+                    "usage/sample_input_tokens": float(usage.input_tokens),
+                    "usage/sample_output_tokens": float(usage.output_tokens),
+                    "usage/sample_input_tokens_total": float(self._sample_input_tokens),
+                    "usage/sample_output_tokens_total": float(self._sample_output_tokens),
+                },
+                step=self.state.global_step,
+            )
+        )
+        progress.update(1)
+        write_step_progress(
+            progress,
+            self.state.metrics,
+            PPO_TRAIN_FIELDS,
+            log_callback=self._run_reporter.log_step,
+        )
+        metrics = {
+            "time/rollout": rollout_time,
+            "time/step": time.perf_counter() - started,
+        }
+        if timing is not None:
+            metrics.update(
+                {
+                    "pipeline/rollout_wait_seconds": timing.wait_seconds,
+                    "pipeline/update_overlap_seconds": timing.overlap_seconds,
+                    "pipeline/prefetch_queue_depth": float(timing.queue_depth),
+                    "pipeline/snapshot_export_seconds": timing.snapshot_seconds,
+                    "pipeline/prefetched_rollout_seconds": timing.prefetched_seconds,
+                }
+            )
+        self.state.metrics.update(
+            self._metrics.publish(metrics, step=self.state.global_step)
+        )
+        if publish_before_evaluation:
+            self._checkpoint.publish(self)
+        if self._periodic_evaluation_due(self.state.global_step):
+            await self.evaluate()
+            self._checkpoint.publish(self)
+
+    async def _train_prefetched(self, rows, progress, limit: int | None) -> None:
+        """Collect the next batch during updates outside eval and save boundaries."""
+
+        if self._checkpoint.enabled and self.state.data_cursor >= len(self.train_dataset):
+            return
+
+        snapshot: _RolloutSnapshot | None = None
+        read_cursor = self.state.data_cursor
+        read_group = self._next_group
+
+        async def current_snapshot() -> _RolloutSnapshot:
+            nonlocal snapshot
+            if snapshot is None or snapshot.policy_version != self.state.global_step:
+                snapshot = await self._export_rollout_snapshot()
+            return snapshot
+
+        async def collect(policy: _RolloutSnapshot) -> _CollectedRollout:
+            nonlocal read_cursor, read_group
+            batch = await self._collect_prefetched(
+                rows,
+                policy,
+                start_cursor=read_cursor,
+                first_group=read_group,
+            )
+            read_cursor, read_group = batch.end_cursor, batch.next_group
+            return batch
+
+        def can_prefetch(batch: _CollectedRollout) -> bool:
+            step = self.state.global_step + 1
+            return (
+                (limit is None or step < limit)
+                and not batch.exhausted
+                and not self._periodic_evaluation_due(step)
+                and not (self.args.save_every and step % self.args.save_every == 0)
+                and not (
+                    self._checkpoint.loop_owner is None
+                    and self._sampler_checkpoint.due(step)
+                )
+            )
+
+        def validate_batch(batch: _CollectedRollout) -> None:
+            policy = batch.snapshot
+            if type(policy.policy_version) is not int:
+                raise ValueError("Rollout snapshot policy_version must be an integer.")
+            age = self.state.global_step - policy.policy_version
+            if age not in {0, 1}:
+                raise ValueError("Rollout snapshot age must be zero or one update.")
+            if batch.start_cursor != self.state.data_cursor:
+                raise ValueError("Rollout batch does not start at the committed data cursor.")
+            if batch.first_group != self._next_group:
+                raise ValueError("Rollout batch does not start at the committed group ID.")
+            if batch.end_cursor - batch.start_cursor != batch.next_group - batch.first_group:
+                raise ValueError("Rollout row and group ranges are inconsistent.")
+            if not batch.trajectories:
+                return
+            validate_policy_versions(
+                batch.trajectories,
+                current_version=self.state.global_step,
+                max_staleness=self._rollout_schedule[2],
+            )
+            if any(
+                type(item.policy_version) is not int
+                or item.policy_version != policy.policy_version
+                or item.snapshot_id != policy.snapshot_id
+                for item in batch.trajectories
+            ):
+                raise ValueError(
+                    "Rollout trajectories must match their sampling snapshot."
+                )
+            group_sizes: dict[str, int] = {}
+            for item in batch.trajectories:
+                group_sizes[item.group_id] = group_sizes.get(item.group_id, 0) + 1
+            if any(size != self.args.num_generations for size in group_sizes.values()):
+                raise ValueError("Every accepted rollout group must be complete.")
+            if len(group_sizes) > self.args.batch_size:
+                raise ValueError("Rollout batch contains more groups than batch_size.")
+            if not batch.exhausted and len(group_sizes) != self.args.batch_size:
+                raise ValueError("A non-final rollout batch must fill batch_size groups.")
+
+        def commit_batch(batch: _CollectedRollout) -> None:
+            if batch.start_cursor != self.state.data_cursor:
+                raise ValueError("Rollout batch does not start at the committed data cursor.")
+            if batch.first_group != self._next_group:
+                raise ValueError("Rollout batch does not start at the committed group ID.")
+            if batch.end_cursor - batch.start_cursor != batch.next_group - batch.first_group:
+                raise ValueError("Rollout row and group ranges are inconsistent.")
+            self.state.data_cursor = batch.end_cursor
+            self._next_group = batch.next_group
+            self._record_sample_usage(batch.usage)
+
+        async def consume(batch: _CollectedRollout) -> tuple[float, float]:
+            validate_batch(batch)
+            self._rollout_metrics = batch.metrics
+            started = time.perf_counter()
+            self._checkpoint.defer_publication(True)
+            try:
+                await self.step(
+                    batch.trajectories,
+                    max_staleness=self._rollout_schedule[2],
+                )
+                finished = time.perf_counter()
+                commit_batch(batch)
+            except BaseException:
+                self._async_update_failed = True
+                raise
+            finally:
+                self._rollout_metrics = {}
+            self._checkpoint.defer_publication(False)
+            return started, finished
+
+        async def finish_step(batch: _CollectedRollout, timing: RolloutTiming) -> None:
+            if (
+                self._checkpoint.saved_step == self.state.global_step
+                and timing.queue_depth != 0
+            ):
+                raise RuntimeError(
+                    "A checkpoint boundary cannot publish with a rollout pending."
+                )
+            await self._finish_train_step(
+                progress,
+                usage=batch.usage,
+                rollout_time=batch.seconds,
+                started=timing.started,
+                timing=timing,
+                publish_before_evaluation=True,
+            )
+
+        self._checkpoint.defer_publication(True)
+        try:
+            empty = await run_rollout_pipeline(
+                has_next_update=lambda: limit is None or self.state.global_step < limit,
+                snapshot=current_snapshot,
+                collect=collect,
+                is_empty=lambda batch: not batch.trajectories,
+                is_exhausted=lambda batch: batch.exhausted,
+                validate_batch=validate_batch,
+                can_prefetch=can_prefetch,
+                consume=consume,
+                finish_step=finish_step,
+            )
+            if empty is not None:
+                commit_batch(empty)
+                if self._checkpoint.saved_step == self.state.global_step:
+                    self._checkpoint.defer_publication(False)
+                    self._checkpoint.publish(self)
+        finally:
+            self._checkpoint.defer_publication(False)
+
+    def _validate_train_rollouts(self, stop_after_step: int | None) -> None:
+        """Check that ordinary training can consume one-step-old rollouts."""
+
+        if self._async_update_failed:
+            raise RuntimeError(
+                "An asynchronous PPO update failed; create a new trainer from "
+                "the last published checkpoint before training again."
+            )
+        rollout = self.args.rollout
+        rollout._validate_async_schedule()
+        current_inputs = (
+            rollout.async_rollouts,
+            rollout.rollout_prefetch_capacity,
+            rollout.max_policy_staleness,
+            self.args.checkpoint.resume_from,
+        )
+        if current_inputs != self._rollout_input_snapshot:
+            raise ValueError(
+                "Rollout scheduling or resume_from changed after trainer construction; "
+                "create a new PPOTrainer."
+            )
+        if not self._rollout_schedule[0]:
+            return
+        actor = self.args.actor
+        if actor.use_decoupled_loss:
+            if actor.rejection_lower is None and actor.rejection_upper is None:
+                raise ValueError(
+                    "rollout.async_rollouts with use_decoupled_loss requires "
+                    "rejection_lower or rejection_upper."
+                )
+        elif actor.recompute_logprob:
+            raise ValueError(
+                "rollout.async_rollouts requires recompute_logprob=False "
+                "when use_decoupled_loss is disabled."
+            )
+
     async def train(self, *, stop_after_step: int | None = None) -> PPOState:
         """Collect rollout batches until ``max_steps`` and return final state."""
         if self.train_dataset is None or not callable(self.reward_fn):
             raise ValueError(
                 "train() requires train_dataset and reward_fn; use step() for custom trajectories."
             )
+        self._validate_train_rollouts(stop_after_step)
         self._checkpoint.bind_loop()
         started = time.perf_counter()
         progress = None
         try:
-            await self._ensure_run_started()
+            async_rollouts, prefetch_capacity, max_staleness = (
+                self._rollout_schedule
+            )
+            await self._ensure_run_started(
+                config_overrides={
+                    "rollout": {
+                        "async_rollouts": async_rollouts,
+                        "rollout_prefetch_capacity": prefetch_capacity,
+                        "max_policy_staleness": max_staleness,
+                    }
+                }
+            )
+            self._metrics.publish(
+                {
+                    "rollout/async_rollouts": float(async_rollouts),
+                    "rollout/prefetch_capacity": float(prefetch_capacity),
+                    "rollout/max_policy_staleness": float(max_staleness),
+                },
+                step=self.state.global_step,
+            )
             self._run_reporter.start(
                 metrics_path=self._metrics.history_path,
                 artifact_paths=self._artifacts.display_paths(include_result=False),
@@ -990,6 +1380,23 @@ class PPOTrainer:
                 self.args, self.state.global_step, stop_after_step
             )
             self._checkpoint.begin()
+            if self._checkpoint.loaded is not None:
+                saved = self._checkpoint.loaded["state"]
+                self._metrics.log_text(
+                    key="checkpoint/resume_manifest",
+                    data=self.args.checkpoint.resume_from,
+                    step=saved["global_step"],
+                )
+                self._metrics.log_text(
+                    key="checkpoint/resume_saved_step",
+                    data=saved["global_step"],
+                    step=saved["global_step"],
+                )
+                self._metrics.log_text(
+                    key="checkpoint/resume_data_cursor",
+                    data=saved["data_cursor"],
+                    step=saved["global_step"],
+                )
             initial_step = self.state.global_step
             progress = tqdm(
                 total=self.args.max_steps,
@@ -1001,61 +1408,38 @@ class PPOTrainer:
             )
             if self._checkpoint.evaluation_due(self, self._last_eval_step):
                 await self.evaluate()
-            rows = self._checkpoint.rows(self)
-            while limit is None or self.state.global_step < limit:
-                start = time.perf_counter()
-                initial_sample_input = self._sample_input_tokens
-                initial_sample_output = self._sample_output_tokens
-                trajectories = await self._collect(rows)
-                rollout_time = time.perf_counter() - start
-                if not trajectories:
-                    break
-                await self.step(trajectories)
-                sample_metrics = {
-                    "usage/sample_input_tokens": float(
-                        self._sample_input_tokens - initial_sample_input
-                    ),
-                    "usage/sample_output_tokens": float(
-                        self._sample_output_tokens - initial_sample_output
-                    ),
-                    "usage/sample_input_tokens_total": float(self._sample_input_tokens),
-                    "usage/sample_output_tokens_total": float(
-                        self._sample_output_tokens
-                    ),
-                }
-                self.state.metrics.update(
-                    self._metrics.publish(
-                        sample_metrics,
-                        step=self.state.global_step,
+            rows = self._checkpoint.rows(
+                self, speculative=async_rollouts
+            )
+            if async_rollouts:
+                await self._train_prefetched(rows, progress, limit)
+            else:
+                while limit is None or self.state.global_step < limit:
+                    start = time.perf_counter()
+                    initial_sample_input = self._sample_input_tokens
+                    initial_sample_output = self._sample_output_tokens
+                    trajectories = await self._collect(rows)
+                    rollout_time = time.perf_counter() - start
+                    if not trajectories:
+                        break
+                    await self.step(trajectories)
+                    await self._finish_train_step(
+                        progress,
+                        usage=SampleTokens(
+                            self._sample_input_tokens - initial_sample_input,
+                            self._sample_output_tokens - initial_sample_output,
+                        ),
+                        rollout_time=rollout_time,
+                        started=start,
                     )
-                )
-                progress.update(1)
-                write_step_progress(
-                    progress,
-                    self.state.metrics,
-                    PPO_TRAIN_FIELDS,
-                    log_callback=self._run_reporter.log_step,
-                )
-                self.state.metrics.update(
-                    self._metrics.publish(
-                        {
-                            "time/rollout": rollout_time,
-                            "time/step": time.perf_counter() - start,
-                        },
-                        step=self.state.global_step,
-                    )
-                )
-                if (
-                    self.eval_dataset is not None
-                    and self.args.eval_steps > 0
-                    and self.state.global_step % self.args.eval_steps == 0
-                    and self._last_eval_step != self.state.global_step
-                ):
-                    await self.evaluate()
-                    self._checkpoint.publish(self)
             if not self.state.global_step:
                 raise ValueError("No trainable rollout batch was collected.")
-            if (
+            saved_async_boundary = (
+                async_rollouts
+                and self._checkpoint.enabled
+                and self._checkpoint.saved_step == self.state.global_step
+            )
+            if not saved_async_boundary and (
                 not self.args.save_every
                 or self.state.global_step % self.args.save_every
             ):

@@ -116,6 +116,41 @@ bash tests/scripts/train_grpo_gms8k.sh
 bash tests/scripts/train_grpo_gms8k.sh --help
 ```
 
+## GSM8K PPO 20 步观测案例
+
+该远程 smoke/benchmark 使用官方 GSM8K `train`/`test` 分割中的 64/32 条样本，
+默认执行 20 个 PPO rollout step。训练采用独立 critic；第 10、20 步导出
+actor-only sampler checkpoint，方便后续验证训推解耦。SwanLab 使用账号默认
+workspace，并记录以下核心指标：
+
+- 耗时：`time/step`、`time/rollout`、`time/eval`、`time/train_runtime`
+- token：`usage/train_tokens_total`、`usage/sample_*_tokens_total`、
+  `usage/eval_sample_*_tokens_total`
+- 准确度：`eval/success_rate`（GSM8K boxed answer exact match）
+
+只下载并检查数据，不创建远程训练客户端：
+
+```bash
+bash tests/scripts/train_ppo_gms8k.sh --prepare-only
+```
+
+启动默认 20 步训练：
+
+```bash
+bash tests/scripts/train_ppo_gms8k.sh
+```
+
+CLI 可临时覆盖步数、样本数以及 SwanLab 实验名，例如：
+
+```bash
+bash tests/scripts/train_ppo_gms8k.sh \
+  --steps 5 --train-samples 16 --validation-samples 8 \
+  --run-name gsm8k-ppo-debug
+```
+
+训练结束时还会输出一行 `PPO_SMOKE_RESULT=<json>`，便于后续测试程序直接提取
+总耗时、token 总量和最终准确率。
+
 ## 嬛嬛 SFT 案例
 
 训练数据下载：

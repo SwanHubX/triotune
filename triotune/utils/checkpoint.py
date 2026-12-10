@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from ..api.client_api import call, call_async
-from .dataloader import dataset_identity, training_rows
+from .dataloader import dataset_identity, training_rows, training_rows_from_cursor
 from .scheduler import optimizer_horizons, scheduler_state
 
 
@@ -398,6 +398,12 @@ class TrainingCheckpoint:
         self.loop_owner = None
         self.loop = {"kind": "trainer", "identity": {}, "state": {}}
         self.bound = False
+        self.publication_deferred = False
+        self.rollout_schedule = self._resolve_rollout_schedule(
+            config, None, config.checkpoint.resume_from
+        )
+        if config.checkpoint.resume_from:
+            self.loaded = load_training_checkpoint(config.checkpoint.resume_from)
         if not self.enabled:
             return
         if train_dataset is None:
@@ -412,6 +418,32 @@ class TrainingCheckpoint:
         values.pop("algorithm_name", None)
         values["logging_steps"] = reporting["logging_steps"]
         values["training"].pop("max_steps")
+        if algorithm == "ppo":
+            manifest_loop = self.loaded["loop"] if self.loaded else None
+            agent_manifest = bool(
+                manifest_loop and manifest_loop.get("kind") == "agent"
+            )
+            if not agent_manifest:
+                saved_rollout = None
+                if self.loaded and self.loaded["algorithm"] == "ppo":
+                    saved_config = self.loaded["identity"]["config"]
+                    if "rollout" in saved_config and not isinstance(
+                        saved_config["rollout"], dict
+                    ):
+                        raise ValueError(
+                            f"Checkpoint rollout configuration is invalid: "
+                            f"{config.checkpoint.resume_from}."
+                        )
+                    saved_rollout = saved_config.get("rollout", {})
+                self.rollout_schedule = self._resolve_rollout_schedule(
+                    config, saved_rollout, config.checkpoint.resume_from
+                )
+            rollout = values["rollout"]
+            if agent_manifest:
+                for name in self._ROLLOUT_SCHEDULE_FIELDS:
+                    rollout.pop(name, None)
+            else:
+                rollout.update(self._schedule_identity(self.rollout_schedule))
         # Zero disables the opt-in objective and is semantically identical to
         # checkpoints written before this field existed. Omitting the default
         # keeps those manifests resumable while enabled runs still record the
@@ -427,9 +459,23 @@ class TrainingCheckpoint:
         }
         _json_bytes(self.identity)
         if config.checkpoint.resume_from:
-            self.loaded = load_training_checkpoint(config.checkpoint.resume_from)
             previous_identity = copy.deepcopy(self.loaded["identity"])
             previous_config = previous_identity["config"]
+            if algorithm == "ppo" and self.loaded["loop"]["kind"] == "agent":
+                previous_rollout = previous_config.get("rollout")
+                current_rollout = self.identity["config"].get("rollout")
+                if isinstance(previous_rollout, dict):
+                    for name in self._ROLLOUT_SCHEDULE_FIELDS:
+                        previous_rollout.pop(name, None)
+                if isinstance(current_rollout, dict):
+                    for name in self._ROLLOUT_SCHEDULE_FIELDS:
+                        current_rollout.pop(name, None)
+            elif algorithm == "ppo" and self.loaded["algorithm"] == "ppo":
+                previous_rollout = previous_config.get("rollout")
+                if isinstance(previous_rollout, dict):
+                    previous_rollout.update(
+                        self._schedule_identity(self.rollout_schedule)
+                    )
             if (
                 "logging_step" in previous_config
                 and "logging_steps" not in previous_config
@@ -532,6 +578,99 @@ class TrainingCheckpoint:
             if config.checkpoint.state_dir
             else Path(config.checkpoint.resume_from).expanduser().parent
         )
+
+    _ROLLOUT_SCHEDULE_FIELDS = (
+        "async_rollouts",
+        "rollout_prefetch_capacity",
+        "max_policy_staleness",
+    )
+
+    @classmethod
+    def _resolve_rollout_schedule(cls, config, saved_rollout, manifest_path):
+        """Resolve ordinary PPO scheduling against a verified saved identity."""
+
+        if not hasattr(config, "rollout") or not hasattr(
+            config.rollout, "async_rollouts"
+        ):
+            return False, 1, 0
+        rollout = config.rollout
+        explicit_mode = rollout.async_rollouts
+        if explicit_mode is not None and not isinstance(explicit_mode, bool):
+            raise ValueError("rollout.async_rollouts must be a bool or null.")
+        for name, minimum in (
+            ("rollout_prefetch_capacity", 1),
+            ("max_policy_staleness", 0),
+        ):
+            value = getattr(rollout, name)
+            if value is not None and (
+                type(value) is not int or value < minimum
+            ):
+                raise ValueError(f"rollout.{name} must be an integer >= {minimum}.")
+
+        saved_mode = None
+        if saved_rollout is not None:
+            if not isinstance(saved_rollout, dict):
+                raise ValueError(
+                    f"Checkpoint rollout configuration is invalid: {manifest_path}."
+                )
+            present = [name in saved_rollout for name in cls._ROLLOUT_SCHEDULE_FIELDS]
+            if any(present) and not all(present):
+                raise ValueError(
+                    f"Checkpoint rollout schedule is incomplete: {manifest_path}."
+                )
+            if all(present):
+                saved_mode = saved_rollout["async_rollouts"]
+                capacity = saved_rollout["rollout_prefetch_capacity"]
+                staleness = saved_rollout["max_policy_staleness"]
+                if (
+                    type(saved_mode) is not bool
+                    or type(capacity) is not int
+                    or capacity < 1
+                    or type(staleness) is not int
+                    or staleness < 0
+                ):
+                    raise ValueError(
+                        f"Checkpoint rollout schedule is invalid: {manifest_path}."
+                    )
+                if saved_mode and (capacity != 1 or staleness != 1):
+                    raise ValueError(
+                        f"Checkpoint asynchronous rollout schedule is invalid: {manifest_path}."
+                    )
+            else:
+                # Manifests written before rollout scheduling are synchronous.
+                saved_mode = False
+
+        if (
+            saved_mode is not None
+            and explicit_mode is not None
+            and explicit_mode != saved_mode
+        ):
+            raise ValueError(
+                f"Checkpoint {manifest_path} saved async_rollouts={saved_mode}, "
+                f"but the explicit value is {explicit_mode}."
+            )
+        enabled = (
+            saved_mode
+            if explicit_mode is None and saved_mode is not None
+            else bool(explicit_mode)
+        )
+        capacity = rollout.rollout_prefetch_capacity
+        staleness = rollout.max_policy_staleness
+        if enabled and (
+            (capacity is not None and capacity != 1)
+            or (staleness is not None and staleness != 1)
+        ):
+            raise ValueError(
+                "Asynchronous rollouts require rollout_prefetch_capacity=1 "
+                "and max_policy_staleness=1."
+            )
+        return enabled, 1, 1 if enabled else 0
+
+    @classmethod
+    def _schedule_identity(cls, schedule):
+        """Return the canonical effective values persisted in PPO identity."""
+
+        return dict(zip(cls._ROLLOUT_SCHEDULE_FIELDS, schedule, strict=True))
 
     def bootstrap_remote_optimizer(self, uri: str) -> None:
         """Use one legacy remote optimizer snapshot before local manifests exist."""
@@ -666,11 +805,20 @@ class TrainingCheckpoint:
                 torch.manual_seed(self.config.seed)
         self.started = True
 
-    def rows(self, trainer):
+    def rows(self, trainer, *, speculative=False):
         self.in_train_loop = True
         if not self.enabled:
             return iter(trainer.train_dataset)
+        if speculative:
+            return training_rows_from_cursor(
+                trainer.train_dataset, trainer.state.data_cursor
+            )
         return training_rows(trainer.train_dataset, trainer.state)
+
+    def defer_publication(self, deferred: bool) -> None:
+        """Hold local manifest writes until an async PPO batch is committed."""
+
+        self.publication_deferred = deferred
 
     def require_training_loop(self):
         """Prevent manual steps from publishing an untracked dataset cursor."""
@@ -708,7 +856,7 @@ class TrainingCheckpoint:
 
     def publish(self, trainer):
         """Publish only a fully acknowledged actor/critic update boundary."""
-        if not self.enabled:
+        if not self.enabled or self.publication_deferred:
             return None
         if self.saved_step != trainer.state.global_step:
             return None

@@ -1,28 +1,35 @@
-# Modular PPO configuration. PPO enables the independent critic module.
+# Small remote PPO run for timing, token accounting, accuracy, and sampler tests.
 algorithm: ppo
 
 model:
   name: Qwen/Qwen3.5-4B
-  lora_rank: 32
+  lora_rank: 8
 
-data:
-  file: data/gsm8k_train.jsonl
+# Recipe-only settings. The official train/test splits stay disjoint.
+dataset:
+  name: openai/gsm8k
+  subset: main
+  train_split: train
+  validation_split: test
+  train_samples: 64
+  validation_samples: 32
   cache_dir: .cache/huggingface
 
 training:
-  batch_size: 4
-  max_steps: 100
+  batch_size: 2
+  max_steps: 20
   seed: 42
 
 optimizer:
-  lr: 0.00004
+  learning_rate: 0.00004
   beta1: 0.9
   beta2: 0.95
   eps: 0.00000001
+  grad_clip_norm: 1.0
 
 rollout:
-  group_size: 4
-  max_new_tokens: 1024
+  num_generations: 1
+  max_tokens: 256
   temperature: 1.0
   top_p: 1.0
   prompt_key: messages
@@ -30,27 +37,45 @@ rollout:
     enable_thinking: false
 
 actor:
+  reward_norm: null
+  adv_norm:
+    mean_level: batch
+    std_level: batch
   eps_clip: 0.2
-  kl_ctl: 0.0
   loss_type: ppo
-  loss_backend: custom
   update_epochs: 1
   ppo_n_minibatches: 1
-
-reference:
-  path: ${model.name}
+  loss_backend: custom
+  kl_ctl: 0.0
 
 critic:
   enabled: true
-  critic_eps_clip: 0.2
-  critic_update_epochs: 1
-  critic_n_minibatches: 1
-  critic_value_scale: 1.0
-  critic_value_bias: 0.0
+  lora_rank: 8
+  optimizer:
+    learning_rate: 0.00004
+  eps_clip: 0.2
+  update_epochs: 1
+  n_minibatches: 1
 
-swanlab:
+# Binary reward makes eval/success_rate the GSM8K exact-match accuracy.
+evaluation:
+  steps: 10
+  before_train: true
+  after_train: true
+  batch_size: 4
+
+# Mid-run and final actor-only snapshots support later train/inference tests.
+checkpoint:
+  save_every: 0
+  sampler:
+    enabled: true
+    save_every: 10
+    ttl_seconds: null
+
+reporting:
   report_to: swanlab
-  project: cookbook-test
-  run_name: gsm8k-ppo
-  workspace: pytrio
-  tags: [ppo, gsm8k]
+  project: triotune-tests
+  run_name: gsm8k-ppo-20-step
+  tags: [ppo, gsm8k, smoke, train-inference]
+  log_dir: output/gsm8k-ppo-20-step/metrics
+  logging_steps: 1
