@@ -556,8 +556,39 @@ token 的 logprob，无法重建温度变化或 nucleus 截断后的完整归一
 配置校验拒绝。
 
 采样由题目并发执行。每轮先固定 rollout 数据，再更新 actor 和可选 critic；不同 rollout
-step 仍按顺序推进。模型部署、分布式执行和 optimizer 由 PyTRIO 管理，Triotune 配置中
+step 默认按顺序推进。模型部署、分布式执行和 optimizer 由 PyTRIO 管理，Triotune 配置中
 不包含其他框架的集群后端或 Hydra override 语义。
+
+## 可选的异步 rollout
+
+普通数据集驱动的 `PPOTrainer.train()` 可以在更新当前批时，使用固定策略快照
+采集一个未来批次。每批使用单一策略版本并保留完整 prompt group，更新依然串行。
+可使用 [GSM8K GRPO 异步示例](../../examples/grpo/gsm8k_grpo_async_args.yaml)，
+或在现有配置的 `rollout` 段增加以下字段。
+
+```yaml
+rollout:
+  async_rollouts: true
+  rollout_prefetch_capacity: 1
+  max_policy_staleness: 1
+```
+
+默认使用同步采集。开启后，策略年龄以已完成的 rollout 更新数计，范围为 0 或 1。
+周期评估、actor/critic 保存与 sampler 导出仍按原频率执行，这些步跳过下一批预取。
+边界之后的采集从最新策略开始。
+
+异步 rollout 支持完整 checkpoint 和 `stop_after_step`。清单会保存有效模式，恢复时
+省略 `async_rollouts` 或设为 `null` 会继承清单模式，显式指定冲突模式则报错。暂停时
+预取槽为空，并可从已提交的数据游标继续。完整恢复要求训练集与同步模式一样保持固定且
+可索引。默认 actor 目标使用采样时的行为策略 logprob。带 rejection bound 的
+decoupled loss 也可以开启异步。普通 logprob 重算以及缺少 rejection bound 的
+decoupled loss 应使用同步采集。启用预取时，reward 函数应独立于正在进行的训练更新。
+
+使用相同同步配方对照端到端吞吐和评估 reward。`pipeline/rollout_wait_seconds`、
+`pipeline/update_overlap_seconds`、`pipeline/prefetch_queue_depth` 和
+`pipeline/snapshot_export_seconds` 反映客户端调度。`pipeline/prefetched_rollout_seconds`
+记录当前消费批在预取槽内的采集耗时，`train/policy_staleness_max` 记录策略年龄。
+服务端并行程度取决于 PyTRIO 的部署。
 
 ## 自定义轨迹与手动生命周期
 

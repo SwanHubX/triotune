@@ -151,6 +151,14 @@ PPO, DPO, OPD, and agents use the same checkpoint configuration. To resume, recr
 
 To resume an agent, create a new AgentTrainingLoop with the same agent configuration and workflow. Use synchronous rollouts and the trainer's default snapshot factory; keep async_rollouts=False.
 
+Dataset-driven PPO supports complete checkpoints and `stop_after_step` with
+asynchronous rollouts. The manifest records the effective mode. Resume inherits
+it when the setting is omitted or `null`, and rejects a conflicting explicit
+value before creating a remote client. A paused run commits its consumed rows
+before saving, then resumes with an empty rollout slot. Keep the same fixed,
+indexed dataset for complete resume. Agent rollouts continue to use their own
+`AgentConfig.async_rollouts` setting.
+
 ## 5. Everyday usage
 
 - After an unexpected interruption, resume from the most recently generated complete JSON manifest.

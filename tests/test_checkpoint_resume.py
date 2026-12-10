@@ -1,5 +1,6 @@
 """Continuous N-step runs must match independent K + (N-K) trainer instances."""
 
+import asyncio
 import hashlib
 import json
 import random
@@ -372,6 +373,303 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
                             else self.rows("sft")[:1],
                         )
                     remote.assert_not_called()
+
+    async def test_legacy_ppo_checkpoint_defaults_after_hash_validation(self):
+        with tempfile.TemporaryDirectory() as root:
+            rows = self.rows("ppo")
+            root = Path(root)
+            with patch("pytrio.ServiceClient", return_value=Service()):
+                trainer = PPOTrainer(
+                    args=self.config("ppo", root),
+                    train_dataset=rows,
+                    reward_fn=lambda **kw: 1,
+                )
+                await trainer.train(stop_after_step=1)
+            payload = json.loads(Path(trainer.state.checkpoint_manifest_path).read_text())
+            saved_rollout = payload["identity"]["config"]["rollout"]
+            for name, value in (
+                ("async_rollouts", False),
+                ("rollout_prefetch_capacity", 1),
+                ("max_policy_staleness", 0),
+            ):
+                self.assertEqual(saved_rollout.pop(name), value)
+
+            path = root / "previous.json"
+
+            def write_manifest(*, rehash=True):
+                if rehash:
+                    payload["identity_sha256"] = hashlib.sha256(
+                        json.dumps(
+                            payload["identity"], sort_keys=True,
+                            ensure_ascii=False, allow_nan=False,
+                        ).encode("utf-8")
+                    ).hexdigest()
+                path.write_text(json.dumps(payload), encoding="utf-8")
+
+            def resume():
+                return PPOTrainer(
+                    args=self.config("ppo", root, resume=str(path)),
+                    train_dataset=rows,
+                    reward_fn=lambda **kw: 1,
+                )
+
+            write_manifest(rehash=False)
+            with self.assertRaisesRegex(ValueError, "identity hash"):
+                resume()
+            write_manifest()
+            self.assertEqual(resume()._checkpoint.loaded["state"]["global_step"], 1)
+            saved_rollout["rollout_prefetch_capacity"] = 2
+            write_manifest()
+            with self.assertRaisesRegex(ValueError, "schedule is incomplete"):
+                resume()
+
+    async def test_async_ppo_checkpoint_inherits_mode_and_resumes_raw_cursor(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            rows = self.rows("ppo")
+            service = Service()
+            first_config = self.config("ppo", root)
+            first_config.rollout.async_rollouts = True
+            first_config.rollout.max_policy_staleness = 1
+
+            with patch("pytrio.ServiceClient", return_value=service):
+                first = PPOTrainer(
+                    args=first_config,
+                    train_dataset=rows,
+                    reward_fn=lambda **kw: kw["row"]["reward"],
+                )
+                await first.train(stop_after_step=1)
+
+            path = first.state.checkpoint_manifest_path
+            payload = load_training_checkpoint(path)
+            self.assertTrue(
+                payload["identity"]["config"]["rollout"]["async_rollouts"]
+            )
+            self.assertEqual(payload["state"]["data_cursor"], 1)
+            self.assertEqual(payload["runtime"]["_next_group"], 1)
+
+            resumed = PPOTrainer(
+                args=self.config("ppo", root, resume=path),
+                train_dataset=rows,
+                reward_fn=lambda **kw: kw["row"]["reward"],
+            )
+            self.assertEqual(resumed._rollout_schedule, (True, 1, 1))
+            with patch("pytrio.ServiceClient", return_value=service):
+                await resumed.train(stop_after_step=2)
+
+            self.assertEqual(resumed.state.global_step, 2)
+            self.assertEqual(resumed.state.data_cursor, 2)
+            self.assertEqual(resumed._next_group, 2)
+            self.assertEqual(service.samples[-1][0], rows[1]["messages"])
+            self.assertEqual(service.samples[-1][1:], (1, 2))
+
+    async def test_async_checkpoint_rejects_mode_conflict_and_invalid_schedule(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            rows = self.rows("ppo")
+            config = self.config("ppo", root)
+            config.rollout.async_rollouts = True
+            config.rollout.max_policy_staleness = 1
+            with patch("pytrio.ServiceClient", return_value=Service()):
+                trainer = PPOTrainer(
+                    args=config,
+                    train_dataset=rows,
+                    reward_fn=lambda **kw: kw["row"]["reward"],
+                )
+                await trainer.train(stop_after_step=1)
+
+            path = Path(trainer.state.checkpoint_manifest_path)
+            with patch("pytrio.ServiceClient") as remote:
+                mismatch = self.config("ppo", root, resume=str(path))
+                mismatch.rollout.async_rollouts = False
+                with self.assertRaisesRegex(ValueError, "saved async_rollouts=True"):
+                    PPOTrainer(
+                        args=mismatch,
+                        train_dataset=rows,
+                        reward_fn=lambda **kw: kw["row"]["reward"],
+                    )
+                remote.assert_not_called()
+
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            saved_rollout = payload["identity"]["config"]["rollout"]
+            saved_rollout["rollout_prefetch_capacity"] = 2
+            payload["identity_sha256"] = hashlib.sha256(
+                json.dumps(
+                    payload["identity"],
+                    sort_keys=True,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                ).encode("utf-8")
+            ).hexdigest()
+            malformed = root / "invalid-schedule.json"
+            malformed.write_text(json.dumps(payload), encoding="utf-8")
+            with patch("pytrio.ServiceClient") as remote:
+                with self.assertRaisesRegex(ValueError, "schedule is invalid"):
+                    PPOTrainer(
+                        args=self.config("ppo", root, resume=str(malformed)),
+                        train_dataset=rows,
+                        reward_fn=lambda **kw: kw["row"]["reward"],
+                    )
+                remote.assert_not_called()
+
+    async def _async_ppo_resume_at_step_one(self, root):
+        """Create a complete asynchronous PPO checkpoint and restore its trainer."""
+
+        root = Path(root)
+        rows = self.rows("ppo")
+        service = Service()
+        config = self.config("ppo", root)
+        config.rollout.async_rollouts = True
+        config.rollout.max_policy_staleness = 1
+        with patch("pytrio.ServiceClient", return_value=service):
+            first = PPOTrainer(
+                args=config,
+                train_dataset=rows,
+                reward_fn=lambda **kw: kw["row"]["reward"],
+            )
+            await first.train(stop_after_step=1)
+
+        manifest = Path(first.state.checkpoint_manifest_path)
+        previous_manifest = manifest.read_bytes()
+        resumed = PPOTrainer(
+            args=self.config("ppo", root, resume=str(manifest)),
+            train_dataset=rows,
+            reward_fn=lambda **kw: kw["row"]["reward"],
+        )
+        return service, resumed, manifest, previous_manifest
+
+    async def test_async_critic_save_failure_keeps_previous_manifest(self):
+        from triotune.trainer.ppo.critic import PyTRIOCritic
+        from triotune.trainer.rl_trainer import save_checkpoint_async
+
+        with tempfile.TemporaryDirectory() as root:
+            service, resumed, manifest, previous = (
+                await self._async_ppo_resume_at_step_one(root)
+            )
+            actor_saved = asyncio.Event()
+
+            async def save_actor_before_critic(*args, **kwargs):
+                result = await save_checkpoint_async(*args, **kwargs)
+                actor_saved.set()
+                return result
+
+            async def fail_critic_save(critic, step):
+                await actor_saved.wait()
+                raise RuntimeError("critic save failed")
+
+            with (
+                patch("pytrio.ServiceClient", return_value=service),
+                patch(
+                    "triotune.trainer.rl_trainer.save_checkpoint_async",
+                    new=save_actor_before_critic,
+                ),
+                patch.object(
+                    PyTRIOCritic, "save_checkpoint", new=fail_critic_save
+                ),
+                self.assertRaisesRegex(RuntimeError, "critic save failed"),
+            ):
+                await resumed.train(stop_after_step=2)
+
+            self.assertEqual(manifest.read_bytes(), previous)
+            self.assertEqual(
+                load_training_checkpoint(manifest)["state"]["global_step"], 1
+            )
+            self.assertFalse((Path(root) / "ppo-step-00000002.json").exists())
+
+    async def test_async_sampler_and_accounting_failures_keep_previous_manifest(self):
+        from contextlib import ExitStack
+
+        from triotune.utils.metrics import MetricsAPI
+
+        for failure in ("sampler", "accounting"):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as root:
+                service, resumed, manifest, previous = (
+                    await self._async_ppo_resume_at_step_one(root)
+                )
+                with ExitStack() as stack:
+                    stack.enter_context(
+                        patch("pytrio.ServiceClient", return_value=service)
+                    )
+                    if failure == "sampler":
+
+                        def sampler_due(step, *, final=False):
+                            return step == 2
+
+                        async def fail_sampler_save(*args):
+                            raise RuntimeError("sampler export failed")
+
+                        stack.enter_context(
+                            patch.object(
+                                resumed._sampler_checkpoint, "due", sampler_due
+                            )
+                        )
+                        stack.enter_context(
+                            patch.object(
+                                resumed._sampler_checkpoint,
+                                "save_async",
+                                fail_sampler_save,
+                            )
+                        )
+                        expected_error = "sampler export failed"
+                        exception_type = RuntimeError
+                    else:
+                        publish = MetricsAPI.publish
+
+                        def fail_accounting(
+                            metrics_api, values, *, step, exclude=None
+                        ):
+                            if step == 2 and "usage/sample_input_tokens" in values:
+                                raise OSError("usage accounting failed")
+                            return publish(
+                                metrics_api, values, step=step, exclude=exclude
+                            )
+
+                        stack.enter_context(
+                            patch.object(MetricsAPI, "publish", fail_accounting)
+                        )
+                        expected_error = "usage accounting failed"
+                        exception_type = OSError
+
+                    with self.assertRaisesRegex(exception_type, expected_error):
+                        await resumed.train(stop_after_step=2)
+
+                self.assertEqual(manifest.read_bytes(), previous)
+                self.assertEqual(
+                    load_training_checkpoint(manifest)["state"]["global_step"], 1
+                )
+                self.assertFalse((Path(root) / "ppo-step-00000002.json").exists())
+
+    async def test_async_atomic_publish_failure_keeps_previous_manifest(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as root:
+            service, resumed, manifest, previous = (
+                await self._async_ppo_resume_at_step_one(root)
+            )
+            replace = os.replace
+            target = Path(root) / "ppo-step-00000002.json"
+
+            def fail_step_two_manifest(source, destination):
+                if Path(destination) == target:
+                    raise OSError("manifest replacement failed")
+                return replace(source, destination)
+
+            with (
+                patch("pytrio.ServiceClient", return_value=service),
+                patch(
+                    "triotune.utils.checkpoint.os.replace",
+                    side_effect=fail_step_two_manifest,
+                ),
+                self.assertRaisesRegex(OSError, "manifest replacement failed"),
+            ):
+                await resumed.train(stop_after_step=2)
+
+            self.assertEqual(manifest.read_bytes(), previous)
+            self.assertEqual(
+                load_training_checkpoint(manifest)["state"]["global_step"], 1
+            )
+            self.assertFalse(target.exists())
+            self.assertFalse(list(Path(root).glob(".state-*")))
 
     async def test_legacy_reporting_checkpoint_resumes_after_field_rename(self):
         with tempfile.TemporaryDirectory() as root:

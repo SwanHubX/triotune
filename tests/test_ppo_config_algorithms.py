@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import unittest
+from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
-import unittest
+
+import yaml
 
 from triotune.api import NormConfig, PPOConfig
 from triotune.utils.config import load_yaml_config
@@ -76,6 +79,43 @@ rollout:
                     self.assertEqual(config.max_tokens, 128)
                     for field, value in expected.items():
                         self.assertEqual(getattr(config, field), value, field)
+
+    def test_nested_async_rollout_roundtrip(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "rollout.yaml"
+            path.write_text(
+                "rollout:\n  async_rollouts: true\n  rollout_prefetch_capacity: 1\n"
+                "  max_policy_staleness: 1\n",
+                encoding="utf-8",
+            )
+            settings = load_yaml_config(path)
+            for config in (PPOConfig(**settings), PPOConfig.from_modules(settings)):
+                rollout = asdict(config.rollout)
+                self.assertEqual(PPOConfig(rollout=yaml.safe_load(yaml.safe_dump(rollout))).rollout, config.rollout)
+                self.assertTrue(config.rollout.async_rollouts)
+        self.assertIsNone(PPOConfig().rollout.async_rollouts)
+        self.assertIsNone(PPOConfig().rollout.max_policy_staleness)
+        self.assertIsNone(PPOConfig(rollout={"async_rollouts": None}).rollout.async_rollouts)
+
+    def test_rollout_inputs_preserve_omitted_null_and_false(self):
+        omitted = PPOConfig()
+        explicit_null = PPOConfig(rollout={"async_rollouts": None})
+        explicit_false = PPOConfig(rollout={"async_rollouts": False})
+
+        self.assertIsNone(omitted.rollout.async_rollouts)
+        self.assertIsNone(explicit_null.rollout.async_rollouts)
+        self.assertIs(explicit_false.rollout.async_rollouts, False)
+
+    def test_rollout_schedule_rejects_invalid_fields(self):
+        for rollout in (
+            {"async_rollouts": 1},
+            {"rollout_prefetch_capacity": True},
+            {"rollout_prefetch_capacity": 0},
+            {"max_policy_staleness": False},
+            {"max_policy_staleness": -1},
+        ):
+            with self.subTest(rollout=rollout), self.assertRaisesRegex(ValueError, "rollout"):
+                PPOConfig(rollout=rollout)
 
     def test_unknown_algorithm_is_rejected_from_a_config_file(self) -> None:
         with TemporaryDirectory() as directory:

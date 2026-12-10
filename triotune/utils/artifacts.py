@@ -375,6 +375,7 @@ class RunArtifacts:
         agent_config: Any | None = None,
         episode_path: str | Path | None = None,
         create_episodes: bool = True,
+        config_overrides: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> RunPaths | None:
         """Create the run layout and initial manifests exactly once."""
 
@@ -447,6 +448,8 @@ class RunArtifacts:
             self._run_id = run_id
 
             config_payload = _redact(_jsonable(self.config))
+            for section, values in (config_overrides or {}).items():
+                config_payload.setdefault(section, {}).update(_jsonable(values))
             if isinstance(config_payload.get("data"), Mapping):
                 config_payload.pop("train_dataset", None)
                 config_payload.pop("valid_dataset", None)

@@ -148,6 +148,11 @@ PPO、DPO、OPD 和 agent 使用相同的 checkpoint 配置。恢复时重新创
 
 agent 恢复时，使用相同的 agent 配置和 workflow 创建新的 AgentTrainingLoop。使用同步 rollout 和 trainer 默认的 snapshot factory；保持 async_rollouts=False。
 
+数据集驱动的 PPO 在异步模式下也支持完整 checkpoint 和 `stop_after_step`。清单保存
+有效模式，恢复时省略该配置或设为 `null` 会继承清单，显式冲突值会在创建远端客户端前
+报错。暂停前提交已消耗的数据行，再保存状态，恢复时从空预取槽继续。完整恢复时训练集
+须保持相同、固定且可索引。Agent rollout 仍由自己的 `AgentConfig.async_rollouts` 控制。
+
 ## 5. 日常使用要点
 
 - 意外中断后，使用最近一次成功生成的 JSON 清单恢复。

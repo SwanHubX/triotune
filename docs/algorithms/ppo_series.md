@@ -513,7 +513,46 @@ The following parameters are especially likely to affect experiment cost or sema
 
 The current PPO logprob contract requires rollout.temperature: 1.0 and top_p: 1.0. The training side receives only target-token logprobs and cannot reconstruct the full normalized distribution after temperature changes or nucleus truncation, so configuration validation rejects other values.
 
-Prompts are sampled concurrently. Each round fixes the rollout data before updating the actor and optional critic; different rollout steps still proceed sequentially. PyTRIO manages model deployment, distributed execution, and optimizers. Triotune configuration does not include other frameworks' cluster backends or Hydra override semantics.
+Prompts are sampled concurrently. Each round fixes the rollout data before updating the actor and optional critic; rollout steps proceed sequentially by default. PyTRIO manages model deployment, distributed execution, and optimizers. Triotune configuration does not include other frameworks' cluster backends or Hydra override semantics.
+
+## Optional asynchronous rollouts
+
+Dataset-driven `PPOTrainer.train()` can collect one future batch from an
+exported policy while it updates the current batch. Updates remain serialized,
+and each batch uses a single policy version and complete prompt groups.
+Enable it with the [opt-in GSM8K GRPO configuration](../../examples/grpo/gsm8k_grpo_async_args.yaml)
+or add these fields to the existing `rollout` section of your configuration.
+
+```yaml
+rollout:
+  async_rollouts: true
+  rollout_prefetch_capacity: 1
+  max_policy_staleness: 1
+```
+
+The default is synchronous. With prefetch enabled, age is measured in completed
+rollout updates and can be zero or one. Periodic evaluation, actor/critic saves,
+and sampler exports keep their configured cadence and skip prefetch for that
+update. The next batch starts from the freshly updated policy.
+
+Async rollouts support full checkpoints and `stop_after_step`. The effective
+mode is stored in each manifest. Resume inherits it when `async_rollouts` is
+omitted or `null`, and rejects an explicit mode that conflicts with the
+manifest. A pause leaves the rollout slot empty and can be resumed from the
+committed data cursor. Complete resume requires the same fixed, indexed dataset
+as synchronous training. The default actor objective uses rollout-provided
+behavior log probabilities. Async training also supports decoupled loss with a
+rejection bound. Use synchronous rollouts for ordinary logprob recomputation
+or decoupled loss without rejection bounds. Reward functions used by the
+prefetcher should be independent of in-progress training updates.
+
+Compare end-to-end throughput and evaluation reward with the same synchronous
+recipe before enabling prefetch for a run. `pipeline/rollout_wait_seconds`,
+`pipeline/update_overlap_seconds`, `pipeline/prefetch_queue_depth`, and
+`pipeline/snapshot_export_seconds` describe client-side scheduling.
+`pipeline/prefetched_rollout_seconds` reports the collection duration of the
+batch consumed from the prefetch slot. `train/policy_staleness_max` reports its
+policy age. Server-side parallelism depends on the PyTRIO deployment.
 
 ## Custom Trajectories and Manual Lifecycle Management
 

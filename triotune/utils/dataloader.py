@@ -56,6 +56,15 @@ def training_rows(rows, state):
         yield row
 
 
+def training_rows_from_cursor(rows, cursor: int):
+    """Read indexed training rows without advancing the committed cursor."""
+
+    if cursor > len(rows):
+        raise ValueError("Saved data cursor exceeds the dataset length.")
+    for index in range(cursor, len(rows)):
+        yield rows[index]
+
+
 def _validate_batch_size(batch_size: int) -> int:
     """Validate and normalize a positive batch size."""
 
