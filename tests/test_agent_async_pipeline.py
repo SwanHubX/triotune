@@ -22,8 +22,12 @@ class AgentAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.root = Path(root.name)
         self.service = Service(agent=True)
         self.helper = resume_support.ResumeTests()
-        self.enterContext(patch("pytrio.ServiceClient", return_value=self.service))
-        self.enterContext(patch("triotune.agentrl.training.loop.tqdm"))
+        service_patch = patch("pytrio.ServiceClient", return_value=self.service)
+        progress_patch = patch("triotune.agentrl.training.loop.tqdm")
+        service_patch.start()
+        self.addCleanup(service_patch.stop)
+        progress_patch.start()
+        self.addCleanup(progress_patch.stop)
 
     def make(
         self, *, resume=None, save_every=0, eval_steps=0, capacity=1, dynamic=False
