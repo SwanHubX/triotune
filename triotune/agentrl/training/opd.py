@@ -156,6 +156,7 @@ class AgentOPDTrainingLoop:
         *,
         config: AgentConfig | None = None,
         teacher_group: str = "default",
+        workflow_identity: Mapping[str, Any] | None = None,
     ) -> None:
         if not callable(
             getattr(trainer, "create_sampling_snapshot", None)
@@ -222,6 +223,8 @@ class AgentOPDTrainingLoop:
                     ),
                 }
             )
+            if workflow_identity is not None:
+                identity["workflow"] = dict(workflow_identity)
             trainer._checkpoint.bind_loop(
                 "agent_opd",
                 identity=identity,

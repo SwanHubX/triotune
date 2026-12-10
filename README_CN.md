@@ -16,6 +16,7 @@ Triotune 基于 PyTRIO 公共客户端 API，负责数据准备、奖励与优�
   - [安装](#-安装)
   - [快速开始](#-快速开始)
   - [SFT CLI](#-sft-cli)
+  - [推理与评测 CLI](#推理与评测-cli)
 - [数据集来源](docs/datasets_CN.md)
 - [支持能力](#-支持能力)
   - [算法](#-算法)
@@ -124,6 +125,51 @@ triotune sft --base-model Qwen/Qwen3.5-4B \
 
 无前缀远端 ID 默认使用 Hugging Face，ModelScope ID 使用 `ms::` 前缀。
 训练/验证/测试角色及 `dataset_info.json` 注册见[数据集来源](docs/datasets_CN.md)。
+
+### 推理与评测 CLI
+
+`infer` 和 `eval` 使用 PyTRIO 基础模型或 sampler checkpoint。checkpoint
+使用 `trio://` URI，并且仍需提供对应的基础模型 ID。训练恢复 manifest
+只能用于训练命令。
+
+```bash
+triotune infer --base-model Qwen/Qwen3.5-4B --prompt "What is 2 + 2?"
+triotune infer --base-model Qwen/Qwen3.5-4B --dataset prompts.jsonl \
+  --dataset-split test --output-dir output/infer/run
+triotune eval --base-model Qwen/Qwen3.5-4B --benchmark gsm8k \
+  --output-dir output/eval/gsm8k
+```
+
+文本数据使用 `prompt`、`query` 或聊天格式的 `messages`。评测必须显式
+指定 split 和字符串 reference 字段。通用数据可使用
+`--evaluator exact_match --reference-key answer`。GSM8K adapter 固定使用
+Hugging Face 的 `openai/gsm8k`、`main` 子集和官方 `test` split，并从
+`####` 最终答案或 boxed 数字提取答案，同时报告解析失败数。
+
+`infer` 默认把 JSONL 写到 stdout。`--output` 指定 JSONL 文件，
+`--output-dir` 创建 `predictions.jsonl` 和运行 metadata。`eval` 使用
+`--output-dir` 写入逐样本预测、指标、有效配置和 completed/failed 状态。
+已存在的输出不会被覆盖。重复传入 `--omit-field` 可从落盘输入中移除指定字段。
+
+Agent 模式使用 `--task-type agent`、任务数据集和 workflow factory。每行
+包含稳定的 `task_id` 及 workflow 所需任务字段。`infer` 保存 episode，
+不运行 scorer 或 trajectory exporter。`eval` 运行 workflow scorer，并汇总
+task 与 pass@k 指标。这些命令只创建 sampling client，不构造 trainer 或 optimizer。
+`triotune agent probe --base-model MODEL` 在本地检查 tokenizer template；
+添加 `--live --dataset TASKS --workflow module:callable` 可执行有限的在线探测。
+
+WebShop adapter 使用已准备的官方 eval split，并校验 goal_index 属于官方评测范围
+[500, 1500)。仓库示例可导出任务行并运行：
+
+```bash
+python -m examples.gigpo.data_prepare \
+  --config examples/gigpo/configs/gigpo-webshop-configs.yaml \
+  --export-eval-tasks ../../../.cache/webshop-eval-tasks.jsonl
+triotune eval --config examples/gigpo/configs/webshop-eval-cli.yaml
+```
+
+任务行包含稳定 task_id 和整数 goal_index。workflow 会校验固定环境 revision，
+scorer 必须返回官方 task_score 字段。
 
 可以直接通过 CLI 选择并命名 TensorBoard 实验：
 

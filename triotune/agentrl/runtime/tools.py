@@ -66,6 +66,7 @@ class FunctionToolExecutor:
         per-call state local or provide their own synchronization.
         """
         self._tools = {tool.name: tool for tool in tools}
+        self.inline_sync = False
         if len(self._tools) != len(tools):
             raise ValueError("Tool names must be unique.")
 
@@ -123,7 +124,10 @@ class FunctionToolExecutor:
             else:
                 # A synchronous tool must not block other episodes. Cancelling
                 # this await does not forcibly terminate a running worker thread.
-                value = await asyncio.to_thread(tool.function, **arguments)
+                if self.inline_sync:
+                    value = tool.function(**arguments)
+                else:
+                    value = await asyncio.to_thread(tool.function, **arguments)
                 if inspect.isawaitable(value):
                     # Callable wrappers can return an awaitable even when the
                     # callable itself is not declared with async def.

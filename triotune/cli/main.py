@@ -8,12 +8,13 @@ and return integer status codes to ``cli_main``.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import sys
 from collections.abc import Sequence
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
-from . import agent, rl
+from . import agent, eval, infer, rl
 from .sft import add_sft_parser
 
 
@@ -26,8 +27,8 @@ def _version() -> str:
         return "unknown"
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """Create the root parser and register available training commands."""
+def build_parser(algorithm: str = "grpo") -> argparse.ArgumentParser:
+    """Create the root parser and register the CLI commands."""
 
     parser = argparse.ArgumentParser(
         prog="triotune",
@@ -41,32 +42,39 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command")
     add_sft_parser(subparsers)
-    rl.add_train_parser(subparsers, "rl", rl.run)
-    rl.add_train_parser(subparsers, "agent", agent.run, options=agent.OPTIONS)
+    actions = subparsers.add_parser("rl", help="Train RL policies.").add_subparsers(
+        dest="action", required=True
+    )
+    rl.add_train_parser(actions, rl.run, algorithm=algorithm)
+    agent.add_parser(subparsers, algorithm)
+    eval.add_parser(subparsers)
+    infer.add_parser(subparsers)
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse, route, and translate command outcomes into process exit codes."""
 
-    parser = build_parser()
+    argv = list(sys.argv[1:] if argv is None else argv)
     try:
+        parser = build_parser(rl.selected_train_algorithm(argv))
         namespace = parser.parse_args(argv)
+        handler: Any = getattr(namespace, "command_handler", None)
+        if handler is None:
+            parser.print_help()
+            return 2
+        return int(handler(namespace))
     except SystemExit as error:
         return int(error.code or 0)
-    handler: Any = getattr(namespace, "command_handler", None)
-    if handler is None:
-        parser.print_help()
-        return 2
-    try:
-        return int(handler(namespace))
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, asyncio.CancelledError):
         print("Interrupted.", file=sys.stderr)
         return 130
     except Exception as error:
-        if namespace.debug:
+        if "--debug" in argv:
             raise
         print(f"triotune: error: {error}", file=sys.stderr)
+        for note in getattr(error, "__notes__", ()):
+            print(note, file=sys.stderr)
         return 1
 
 

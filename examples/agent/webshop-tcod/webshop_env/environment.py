@@ -48,6 +48,7 @@ class WebShopBackend:
             raise ValueError(
                 f"Expected WebShop source revision {WEBSHOP_REVISION}; got {revision}."
             )
+        self.revision = revision
         if not (source_dir / "search_engine/indexes_1k").is_dir():
             raise FileNotFoundError(
                 "Missing indexes_1k; run the WebShop OPD data preparation command first."

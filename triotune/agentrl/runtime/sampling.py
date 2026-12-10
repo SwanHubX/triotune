@@ -81,12 +81,14 @@ class PyTRIOAgentSampler:
         stop: str | Sequence[str] | Sequence[int] | None = None,
         temperature: float = PPO_TEMPERATURE,
         top_p: float = PPO_TOP_P,
+        inline_decode: bool = False,
     ):
         """Wrap a sampling client and its tokenizer without changing its weights.
 
         ``stop`` is forwarded to PyTRIO as a string, string sequence, or token-ID
         sequence. The caller must use stop conventions compatible with its
         parser and chat template, especially when stop markers are not returned.
+        inline_decode selects synchronous token decoding for standalone CLI use.
         """
         for name, value in (("temperature", temperature), ("top_p", top_p)):
             if (
@@ -98,8 +100,11 @@ class PyTRIOAgentSampler:
             ):
                 bound = "positive" if name == "temperature" else "in (0, 1]"
                 raise ValueError(f"{name} must be finite and {bound}.")
+        if type(inline_decode) is not bool:
+            raise TypeError("inline_decode must be boolean.")
         self.client, self.tokenizer, self.stop = client, tokenizer, stop
         self.temperature, self.top_p = float(temperature), float(top_p)
+        self.inline_decode = inline_decode
         self.sampling_source = "pytrio"
 
     async def generate(
@@ -151,9 +156,12 @@ class PyTRIOAgentSampler:
         if len(tokens) > max_tokens:
             raise AgentContractError("Sampler exceeded the requested output budget.")
         # Decode the original tokens: never trust response text as token identity.
-        text = await asyncio.to_thread(
-            self.tokenizer.decode, list(tokens), skip_special_tokens=True
-        )
+        if self.inline_decode:
+            text = self.tokenizer.decode(list(tokens), skip_special_tokens=True)
+        else:
+            text = await asyncio.to_thread(
+                self.tokenizer.decode, list(tokens), skip_special_tokens=True
+            )
         usage = compute_sample_tokens(result, prompt_tokens=len(prompt_tokens))
         reason = sequence.stop_reason
         # Compatible clients may use backend-specific termination labels. Fall

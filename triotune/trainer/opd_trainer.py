@@ -262,6 +262,76 @@ class _OPDMetricReducer:
         return metrics
 
 
+def resolve_teacher_topology(teacher_model, teacher_model_path, teachers, teacher_groups):
+    """Validate and normalize teacher IDs and group membership before creating clients."""
+    # Keep the original single-teacher constructor fully compatible while
+    # making the multi-teacher form explicit and unambiguous.
+    if teachers is None:
+        if not isinstance(teacher_model, str) or not teacher_model.strip():
+            raise ValueError("teacher_model must be a PyTRIO base-model ID.")
+        teacher_specs = (
+            OPDTeacherSpec(
+                teacher_id="default",
+                model=teacher_model,
+                model_path=teacher_model_path,
+            ),
+        )
+    else:
+        if teacher_model is not None or teacher_model_path is not None:
+            raise ValueError(
+                "Pass either teacher_model/teacher_model_path or teachers, "
+                "not both."
+            )
+        if (
+            isinstance(teachers, (str, bytes))
+            or not isinstance(teachers, Sequence)
+            or not teachers
+            or any(not isinstance(spec, OPDTeacherSpec) for spec in teachers)
+        ):
+            raise ValueError(
+                "teachers must be a non-empty sequence of OPDTeacherSpec."
+            )
+        teacher_specs = tuple(teachers)
+    teacher_ids = [spec.teacher_id for spec in teacher_specs]
+    if len(set(teacher_ids)) != len(teacher_ids):
+        raise ValueError("Teacher IDs must be unique.")
+
+    if teacher_groups is None:
+        group_specs = (
+            OPDTeacherGroup(
+                name="default",
+                teachers={teacher_id: 1.0 for teacher_id in teacher_ids},
+            ),
+        )
+    else:
+        if (
+            isinstance(teacher_groups, (str, bytes))
+            or not isinstance(teacher_groups, Sequence)
+            or not teacher_groups
+            or any(
+                not isinstance(group, OPDTeacherGroup) for group in teacher_groups
+            )
+        ):
+            raise ValueError(
+                "teacher_groups must be a non-empty sequence of OPDTeacherGroup."
+            )
+        group_specs = tuple(teacher_groups)
+    group_names = [group.name for group in group_specs]
+    if len(set(group_names)) != len(group_names):
+        raise ValueError("Teacher group names must be unique.")
+    unknown_ids = {
+        teacher_id
+        for group in group_specs
+        for teacher_id in group.teachers
+        if teacher_id not in teacher_ids
+    }
+    if unknown_ids:
+        names = ", ".join(sorted(unknown_ids))
+        raise ValueError(f"Teacher groups reference unknown IDs: {names}.")
+
+    return teacher_specs, group_specs
+
+
 class OPDTrainer:
     """Distill one or more fixed teachers into a PyTRIO LoRA student.
 
@@ -327,70 +397,9 @@ class OPDTrainer:
             raise ValueError("teacher_group_key must be a non-empty string.")
         self.teacher_group_key = teacher_group_key.strip()
 
-        # Keep the original single-teacher constructor fully compatible while
-        # making the multi-teacher form explicit and unambiguous.
-        if teachers is None:
-            if not isinstance(teacher_model, str) or not teacher_model.strip():
-                raise ValueError("teacher_model must be a PyTRIO base-model ID.")
-            teacher_specs = (
-                OPDTeacherSpec(
-                    teacher_id="default",
-                    model=teacher_model,
-                    model_path=teacher_model_path,
-                ),
-            )
-        else:
-            if teacher_model is not None or teacher_model_path is not None:
-                raise ValueError(
-                    "Pass either teacher_model/teacher_model_path or teachers, "
-                    "not both."
-                )
-            if (
-                isinstance(teachers, (str, bytes))
-                or not isinstance(teachers, Sequence)
-                or not teachers
-                or any(not isinstance(spec, OPDTeacherSpec) for spec in teachers)
-            ):
-                raise ValueError(
-                    "teachers must be a non-empty sequence of OPDTeacherSpec."
-                )
-            teacher_specs = tuple(teachers)
-        teacher_ids = [spec.teacher_id for spec in teacher_specs]
-        if len(set(teacher_ids)) != len(teacher_ids):
-            raise ValueError("Teacher IDs must be unique.")
-
-        if teacher_groups is None:
-            group_specs = (
-                OPDTeacherGroup(
-                    name="default",
-                    teachers={teacher_id: 1.0 for teacher_id in teacher_ids},
-                ),
-            )
-        else:
-            if (
-                isinstance(teacher_groups, (str, bytes))
-                or not isinstance(teacher_groups, Sequence)
-                or not teacher_groups
-                or any(
-                    not isinstance(group, OPDTeacherGroup) for group in teacher_groups
-                )
-            ):
-                raise ValueError(
-                    "teacher_groups must be a non-empty sequence of OPDTeacherGroup."
-                )
-            group_specs = tuple(teacher_groups)
-        group_names = [group.name for group in group_specs]
-        if len(set(group_names)) != len(group_names):
-            raise ValueError("Teacher group names must be unique.")
-        unknown_ids = {
-            teacher_id
-            for group in group_specs
-            for teacher_id in group.teachers
-            if teacher_id not in teacher_ids
-        }
-        if unknown_ids:
-            names = ", ".join(sorted(unknown_ids))
-            raise ValueError(f"Teacher groups reference unknown IDs: {names}.")
+        teacher_specs, group_specs = resolve_teacher_topology(
+            teacher_model, teacher_model_path, teachers, teacher_groups
+        )
 
         self.teacher_specs = teacher_specs
         self.teacher_groups = {

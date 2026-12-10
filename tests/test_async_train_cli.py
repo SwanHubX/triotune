@@ -65,11 +65,11 @@ class AsyncTrainCLITests(unittest.TestCase):
             factory.assert_not_called()
 
     def test_reject_wrong_routes_or_algorithm_before_creating_client(self):
-        for command, options in (
-            ("agent", ["--set", "rollout.async_rollouts=true"]),
-            ("agent", ["--algorithm", "opd", "--async-rollouts"]),
-            ("rl", ["--set", "agent.async_rollouts=true"]),
-            ("rl", ["--algorithm", "dpo", "--async-rollouts"]),
+        for command, options, expected_status in (
+            ("agent", ["--set", "rollout.async_rollouts=true"], 1),
+            ("agent", ["--algorithm", "opd", "--async-rollouts"], 2),
+            ("rl", ["--set", "agent.async_rollouts=true"], 1),
+            ("rl", ["--algorithm", "dpo", "--async-rollouts"], 2),
         ):
             with (
                 self.subTest(command=command, options=options),
@@ -78,7 +78,7 @@ class AsyncTrainCLITests(unittest.TestCase):
                 code, _, error = self.invoke(
                     command, "train", "--base-model", "fake", *options, "--print-config"
                 )
-                self.assertEqual(code, 1)
+                self.assertEqual(code, expected_status)
                 self.assertIn("error", error)
                 service.assert_not_called()
 

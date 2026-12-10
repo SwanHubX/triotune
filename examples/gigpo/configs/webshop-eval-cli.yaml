@@ -1,0 +1,31 @@
+task_type: agent
+benchmark: webshop
+model:
+  name: Qwen/Qwen3.5-4B
+dataset:
+  source: ../../../.cache/webshop-eval-tasks.jsonl
+  split: eval
+  format: native
+workflow:
+  factory: examples.gigpo.cli_adapter:webshop_workflow
+  settings:
+    experiment_config: ./gigpo-webshop-configs.yaml
+agent:
+  parser: strict_json
+  renderer: token_append
+  max_concurrency: 4
+  limits:
+    max_turns: 20
+    max_tokens_per_turn: 256
+    max_generated_tokens: 4096
+    max_context_tokens: 32768
+    sampling_timeout: 120
+    tool_timeout: 60
+    episode_timeout: 1800
+  evaluation:
+    num_generations: 1
+    pass_ks: [1]
+    temperature: 0.4
+    top_p: 1.0
+    seed: 42
+output_dir: ../../../output/webshop-cli-eval

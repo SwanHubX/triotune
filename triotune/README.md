@@ -23,7 +23,7 @@ state remain managed by the PyTRIO service.
 | Package | Responsibility |
 | --- | --- |
 | triotune.api | Typed configuration and PyTRIO client-facing contracts |
-| triotune.cli | Command-line entry points, currently including SFT |
+| triotune.cli | SFT, RL, Agent, eval, inference, and probe command entry points |
 | triotune.dataset | Dataset loading, prompt rendering, tokenization, labels, and masks |
 | triotune.trainer | SFT, DPO, PPO-family, and OPD training orchestration |
 | triotune.agentrl | Multi-turn agent runtimes, rollouts, integrations, and training loops |
@@ -87,6 +87,12 @@ The CLI also accepts a YAML or JSON configuration:
 ```bash
 triotune sft --config config.yaml
 ```
+
+The command also provides `rl train`, `agent train`, `eval`, and `infer`.
+Evaluation and inference load a read-only PyTRIO sampling policy. Text evaluation
+supports exact match and the GSM8K test split. Agent tasks run through a configured
+workflow factory. The WebShop benchmark enforces the task_score and environment
+revision contract. See the [repository CLI guide](../README.md) for examples.
 
 ### Reporting backends
 

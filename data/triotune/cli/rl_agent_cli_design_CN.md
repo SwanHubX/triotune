@@ -9,13 +9,14 @@
 ```text
 triotune rl train
 triotune agent train
-triotune agent eval
 triotune agent probe
+triotune eval --task-type text|agent
+triotune infer --task-type text|agent
 ```
 
 `rl train` 面向普通 prompt/completion 训练，覆盖 PPO 系列、DPO 和 OPD。`agent train` 面向包含多轮模型动作、工具或环境观察的 episode，由 AgentRL workflow 生成训练轨迹，再交给 PPO 系列或 OPD trainer 更新。两者复用模型、训练、checkpoint、报告和数据源配置。
 
-agent 的 `eval` 和 `probe` 用于评估 episode 或检查 tokenizer、工具调用链路。服务进程的启动、停止、状态和日志管理属于 AReaL 的控制面模式，当前 TrioTune 的 trainer 生命周期是单次本地命令，因此不纳入首版命令契约。
+评估和生成由根级 `triotune eval`、`triotune infer` 提供。`--task-type agent` 让这两个入口复用 AgentRL workflow 执行多轮 episode；`triotune agent probe` 检查 tokenizer、工具和环境链路。服务进程的启动、停止、状态和日志管理不属于当前单次命令生命周期。
 
 ## 训推解耦与 checkpoint
 
@@ -78,16 +79,17 @@ triotune agent train \
 
 workflow 工厂负责提供工具、环境、scorer 和可选的 interaction scorer。工厂以 `module:callable` 引用，接收配置、tokenizer 和运行上下文，返回符合 `AgentRolloutWorkflow` 契约的对象。依赖特定环境的数据准备和外部服务仍由 workflow 插件负责。通用 agent CLI 不内置 calculator、WebShop 或 SQL 任务逻辑。
 
-### `triotune agent eval` 与 `probe`
+### 统一 `eval` / `infer` 与 Agent `probe`
 
-`agent eval` 用已指定的 base model 或 sampler checkpoint 执行完整 episode 评估，并输出任务级 metrics 与 episode JSONL。命令不创建 optimizer update。`agent probe` 执行轻量 tokenizer/template 检查，以及可选的一条或少量 workflow episode，适合训练前检查工具和环境是否可用。
+Agent episode 评测和无评分 episode 生成由根级 `eval`/`infer` 命令执行，详见 [eval 与 infer 方案](./eval_infer_cli_design_CN.md)。二者通过配置中的 Agent workflow 构造环境、工具、task loader 和 scorer。eval 使用 workflow 的 evaluation collection 路径并汇总 task metrics，不创建 optimizer update。训练恢复参数 `--resume-from` 不能用于 eval/infer，二者只接受可采样策略来源。
 
 ```bash
-triotune agent eval --config agent.yaml --checkpoint <sampler-checkpoint-reference>
 triotune agent probe --config agent.yaml --limit 2
+triotune eval --config agent-eval.yaml --task-type agent --benchmark webshop
+triotune infer --config agent-eval.yaml --task-type agent --dataset tasks.jsonl
 ```
 
-checkpoint 表达式的具体格式必须遵循 PyTRIO sampler 加载 API。实现阶段需核实从 sampler checkpoint 创建 evaluation snapshot 的受支持方法，然后确定 CLI 的参数语法。
+基础模型和 sampler checkpoint 的加载方式遵循 PyTRIO 公共 sampler API。Agent workflow 配置与 task row schema 由 benchmark adapter 明确声明，通用 CLI 不臆造环境专属字段。
 
 ## 参数和配置覆盖
 
@@ -114,7 +116,7 @@ YAML 是完整实验配置入口，CLI 参数是常用字段的覆盖层，省�
 | `--save-steps` | `checkpoint.save_every` | 训练状态保存间隔 |
 | `--sampler-save-steps` | `checkpoint.sampler.save_every` | 推理 checkpoint 导出间隔 |
 | `--resume-from` | `checkpoint.resume_from` | 恢复训练状态 |
-| `--checkpoint` | evaluation/inference 模型来源 | 加载 sampler checkpoint 评估，不恢复训练状态 |
+| `--checkpoint` | evaluation/inference 模型来源 | 加载可采样策略，不恢复训练状态 |
 | `--output-dir` | `output.output_dir` 或 `output.root_dir` | 运行产物根目录，采用 SFT 当前路径契约 |
 | `--report-to` | `reporting.report_to` | `swanlab`、`tensorboard` 或 `none` |
 | `--run-name` | `reporting.run_name` | 运行名 |
@@ -247,7 +249,7 @@ agent 配置仍映射到 `PPOConfig`/`OPDConfig`、`AgentConfig`，不复制一�
 4. 配置和扩展引用全部校验完成后才初始化 PyTRIO、下载 tokenizer、导入重型环境或建立外部连接。
 5. PPO、DPO、OPD 的 async/sync 入口按各自公开 API 调用。PPO rollout 异步模式必须直通 PPO trainer 自己的单槽管线。AgentRL 使用 AgentTrainingLoop 自己的管线。
 6. 性能报告包含运行硬件/后端标识、配置、实际 optimizer updates、总耗时、采样/训练 token、evaluation 指标、吞吐和异步 overlap。性能结论需要同步基线和正确性对照。
-7. `rl eval` 如作为后续补充，应明确其评估数据和 reward 契约。训练配置里的 validation 不应被默认为独立 benchmark。
+7. 根级 `eval` 显式选择文本 benchmark 或 Agent workflow，并声明评分器、数据 split 和字段契约。训练配置里的 validation 不应被默认为独立 benchmark。
 8. 产物至少包括有效配置副本、训练日志、episode trace（agent）、最终训练状态路径、sampler checkpoint URI、实际 rollout 模式、运行完成状态和机器可读摘要。摘要定义稳定 schema，并验证必要 metrics 存在。
 9. 训练过程不得把 sampler checkpoint 路径误当成训练恢复状态。支持完整恢复的运行必须有完整 checkpoint manifest 和稳定数据身份。resume 时恢复算法所需状态、rollout 调度、数据游标和 agent loop 状态。只加载推理 checkpoint 的能力单独定义。
 
@@ -263,10 +265,9 @@ AReaL 的命令分为训练任务、agent 执行和 inference/service 生命周�
 triotune sft [options]
 triotune rl train --algorithm {ppo,grpo,...,dpo,opd} [options]
 triotune agent train [options]
-triotune agent eval [options]
-triotune agent probe [options]
 triotune eval [options]
 triotune infer [options]
+triotune agent probe [options]
 ```
 
 统一 root 命令、配置解析和结果目录提供连续体验。算法数据契约、在线 agent workflow 和生命周期控制按各自职责保持清晰。
@@ -287,7 +288,7 @@ triotune infer [options]
 - 建立稳定的 workflow factory 契约，暴露 AgentConfig 主要 runtime 覆盖项。
 - 将 AgentTrainingLoop 异步采集参数与 PPOTrainer 普通 prompt 预取参数分别映射。
 - 将 episode trace、episode evaluation 和训练产物连接到统一 output dir。
-- `agent eval` 与 `agent probe` 复用同一 workflow 组装边界，并保护 optimizer update 不发生。
+- 根级 `eval`/`infer --task-type agent` 与 `agent probe` 复用同一 workflow 组装边界，并保护 optimizer update 不发生。
 
 ### 阶段三，完善体验
 
@@ -302,8 +303,8 @@ triotune infer [options]
 - 常用 CLI 覆盖优先于 YAML，未提供的 CLI 选项保留 YAML 值。非法算法和不支持参数给出明确错误。
 - PPO fresh run 默认同步。resume 未明确指定时继承已保存 rollout 模式。异步设置不兼容或超出单槽限制时，在远程 client 创建前报错。
 - PPO CLI 与 Agent CLI 的异步预取配置不会互相覆盖或误用。
-- Agent CLI 能加载用户 workflow 工厂，执行 train/eval/probe 生命周期并保留 episode 身份、轨迹和奖励数据。
-- `agent eval` 和 `probe` 不调用 optimizer update。训练失败、环境失败和用户中断都返回非零状态码并保留可诊断记录。
+- Agent CLI 能加载用户 workflow 工厂，执行 train/eval/infer/probe 生命周期并保留 episode 身份、轨迹和奖励数据。
+- `eval`、`infer` 和 `probe` 不调用 optimizer update。训练失败、环境失败和用户中断都返回非零状态码并保留可诊断记录。
 - resume checkpoint 与 sampler checkpoint 的用途、参数、输出路径在 help、有效配置和运行记录中保持清晰。
 - CLI 将 `state_dir` 和 sampler 导出分别配置，并说明只有完整 checkpoint manifest 可恢复训练状态。
 - 性能用例同时验证同步与异步模式，固定硬件、数据、随机种子和更新数。不使用训练中重复查询的 held-out test split。

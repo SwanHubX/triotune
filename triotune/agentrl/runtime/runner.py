@@ -340,6 +340,7 @@ class EpisodeRunner:
             resource_owner=self.resource_owner,
         )
         self._resource_started = False
+        self.inline_sync = False
 
     async def start(self) -> None:
         """Start scorer/tool resources once for the runner's session."""
@@ -536,8 +537,9 @@ class EpisodeRunner:
         context: ExecutionContext | None = None,
         seed: int | None = None,
         is_eval: bool = False,
+        score_episodes: bool = True,
     ) -> EpisodeResult:
-        """Execute and score one task while preserving an inspectable record.
+        """Execute one task and optionally score its inspectable record.
 
         Args:
             row: Task input plus optional ground truth used only by the scorer.
@@ -550,6 +552,7 @@ class EpisodeRunner:
                 Direct callers can omit it to create a standalone candidate.
             seed: First turn's seed; following turns increment this value.
             is_eval: Provenance flag stored in the returned episode.
+            score_episodes: Skip task and process scoring for inference.
 
         Ordinary model and system errors become explicit terminal statuses.
         System failures do not receive a task score. Cancellation is allowed to
@@ -557,6 +560,8 @@ class EpisodeRunner:
         """
         from .conversation import ChatTemplateRenderer
 
+        if type(score_episodes) is not bool:
+            raise TypeError("score_episodes must be boolean.")
         await self.start()
 
         if context is None:
@@ -620,7 +625,8 @@ class EpisodeRunner:
                 await self._execute(episode, messages, snapshot, renderer, seed)
                 _execution_context.set(context)
                 if (
-                    episode.status not in SYSTEM_STATUSES
+                    score_episodes
+                    and episode.status not in SYSTEM_STATUSES
                     and episode.status != "rejected"
                     and not episode.export_metadata.get("system_failure", False)
                     and (self.score_partial or episode.status == "completed")
@@ -707,13 +713,21 @@ class EpisodeRunner:
         for index in range(limits.max_turns):
             # Tokenization and user renderers can be synchronous CPU work.
             if episode.turns and hasattr(renderer, "render_continuation"):
-                prompt_tokens = await asyncio.to_thread(
-                    renderer.render_continuation, episode, messages, self.tools.schemas
-                )
+                if self.inline_sync:
+                    prompt_tokens = renderer.render_continuation(
+                        episode, messages, self.tools.schemas
+                    )
+                else:
+                    prompt_tokens = await asyncio.to_thread(
+                        renderer.render_continuation, episode, messages, self.tools.schemas
+                    )
             else:
-                prompt_tokens = await asyncio.to_thread(
-                    renderer.render, messages, self.tools.schemas
-                )
+                if self.inline_sync:
+                    prompt_tokens = renderer.render(messages, self.tools.schemas)
+                else:
+                    prompt_tokens = await asyncio.to_thread(
+                        renderer.render, messages, self.tools.schemas
+                    )
             validate_tokens(prompt_tokens, name="rendered prompt")
             remaining = limits.max_generated_tokens - generated_tokens
             if remaining <= 0:
@@ -731,9 +745,14 @@ class EpisodeRunner:
                 plan = await self.context_compactor.compact(messages, episode)
                 if plan.removed_messages:
                     compacted_messages = [copy.deepcopy(item) for item in plan.messages]
-                    compacted_tokens = await asyncio.to_thread(
-                        renderer.render, compacted_messages, self.tools.schemas
-                    )
+                    if self.inline_sync:
+                        compacted_tokens = renderer.render(
+                            compacted_messages, self.tools.schemas
+                        )
+                    else:
+                        compacted_tokens = await asyncio.to_thread(
+                            renderer.render, compacted_messages, self.tools.schemas
+                        )
                     validate_tokens(compacted_tokens, name="compacted prompt")
                     if len(compacted_tokens) >= len(prompt_tokens):
                         raise AgentContractError(

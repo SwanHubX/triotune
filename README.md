@@ -16,6 +16,7 @@ Triotune handles data preparation, rewards, advantages, token alignment, and tra
   - [Installation](#-installation)
   - [Quick Start](#-quick-start)
   - [SFT CLI](#-sft-cli)
+  - [Inference and Evaluation](#-inference-and-evaluation)
 - [Dataset Sources](docs/datasets.md)
 - [Supported Features](#-supported-features)
   - [Algorithms](#-algorithms)
@@ -127,6 +128,58 @@ triotune sft --base-model Qwen/Qwen3.5-4B \
 Unprefixed remote IDs use Hugging Face. Prefix ModelScope IDs with `ms::`.
 Training, validation, test roles and `dataset_info.json` registration are
 documented in [Dataset Sources](docs/datasets.md).
+
+### 🔎 Inference and evaluation
+
+Standalone inference and evaluation use a PyTRIO base model or sampler
+checkpoint. Checkpoints use `trio://` sampler URIs and still require their base
+model ID. Training resume manifests are accepted only by training commands.
+
+```bash
+triotune infer --base-model Qwen/Qwen3.5-4B --prompt "What is 2 + 2?"
+triotune infer --base-model Qwen/Qwen3.5-4B --dataset prompts.jsonl \
+  --dataset-split test --output-dir output/infer/run
+triotune eval --base-model Qwen/Qwen3.5-4B --benchmark gsm8k \
+  --output-dir output/eval/gsm8k
+```
+
+Text datasets contain `prompt`, `query`, or chat `messages`. Evaluation
+requires an explicit split and a string reference field. Use `--evaluator
+exact_match --reference-key answer` for general text data. The GSM8K adapter
+locks the Hugging Face `openai/gsm8k` dataset to subset `main` and split
+`test`. It extracts the final `####` answer or a boxed numeric answer and
+reports parse failures.
+
+Inference writes JSONL to stdout by default. `--output` selects a JSONL file,
+while `--output-dir` creates `predictions.jsonl` and run metadata. Evaluation
+uses `--output-dir` and writes predictions, metrics, the effective config,
+and a completed or failed run record. Existing outputs are never overwritten.
+Repeated `--omit-field` options remove selected fields from persisted input
+records.
+
+Agent runs use `--task-type agent`, a task dataset, and a workflow factory.
+Rows carry a stable `task_id` and fields consumed by that workflow. `infer`
+records episodes without scoring or trajectory export. `eval` uses the
+workflow scorer and reports task and pass@k metrics. These commands open a
+sampling client without constructing a trainer or optimizer.
+`triotune agent probe --base-model MODEL` checks tokenizer templates locally.
+Use `--live --dataset TASKS --workflow module:callable` for a bounded live
+probe.
+
+The WebShop adapter requires rows from the prepared official evaluation split.
+It checks that each goal_index is in the official evaluation range [500, 1500).
+The repository example can export those task rows and run the adapter:
+
+```bash
+python -m examples.gigpo.data_prepare \
+  --config examples/gigpo/configs/gigpo-webshop-configs.yaml \
+  --export-eval-tasks ../../../.cache/webshop-eval-tasks.jsonl
+triotune eval --config examples/gigpo/configs/webshop-eval-cli.yaml
+```
+
+The task rows carry a stable task_id and integer goal_index. The workflow checks
+the pinned environment revision and its scorer must return the official
+task_score component.
 
 TensorBoard reporting can be selected and named directly from the CLI:
 
