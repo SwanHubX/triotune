@@ -13,6 +13,7 @@ from collections.abc import Sequence
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
+from . import agent, rl
 from .sft import add_sft_parser
 
 
@@ -40,6 +41,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     subparsers = parser.add_subparsers(dest="command")
     add_sft_parser(subparsers)
+    rl.add_train_parser(subparsers, "rl", rl.run)
+    rl.add_train_parser(subparsers, "agent", agent.run, options=agent.OPTIONS)
     return parser
 
 

@@ -181,8 +181,8 @@ class PyTRIOAgentSampler:
 class SamplingSnapshot:
     """One fixed policy shared by all episodes in a collected batch.
 
-    snapshot_id is provenance, not a server-side staleness guarantee. The
-    training loop must finish collection before mutating actor weights.
+    snapshot_id records provenance. The training loop checks policy age before
+    consumption, and the exported sampler stays fixed during actor updates.
 
     ``sampler`` encapsulates the actual fixed policy and ``tokenizer`` supplies
     the default conversation renderer. Freezing this wrapper does not freeze

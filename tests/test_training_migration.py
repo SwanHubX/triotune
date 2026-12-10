@@ -202,12 +202,20 @@ class CheckpointMigrationTests(unittest.IsolatedAsyncioTestCase):
                     payload = json.loads(path.read_text())
                     evaluation = payload["loop"]["identity"]["evaluation"]
                     self.assertNotIn("temperature", evaluation)
+                    payload["loop"]["identity"].pop("rollout_schedule")
                     if vendored:
                         evaluation.update(temperature=1.0, top_p=1.0)
                         payload["state"]["sampler_checkpoint_path"] = (
                             "trio://old-sampler"
                         )
-                        path.write_text(json.dumps(payload))
+                    else:
+                        for name in (
+                            "async_rollouts",
+                            "rollout_prefetch_capacity",
+                            "max_policy_staleness",
+                        ):
+                            payload["loop"]["identity"].pop(name)
+                    path.write_text(json.dumps(payload))
                     resumed, loop = await helper.make(
                         "agent", helper.config("agent", root, resume=str(path))
                     )

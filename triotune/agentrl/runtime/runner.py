@@ -55,6 +55,7 @@ from ..types import (
     ToolSystemError,
     TrajectoryExporter,
     _execution_context,
+    _rollout_activity,
     validate_tokens,
 )
 from .sampling import SamplingSnapshot
@@ -186,6 +187,7 @@ class RuntimeBoundary:
     ):
         """Retry transient operations without retrying cancellation or actions."""
         policy = retry_policy or self.retry
+        activity = _rollout_activity.get() if stage == "tool" else None
         for attempt in range(1, policy.max_attempts + 1):
             try:
                 remaining = (
@@ -197,9 +199,15 @@ class RuntimeBoundary:
                     if remaining <= 0:
                         raise TimeoutError("Total execution timeout exceeded.")
                     timeout = remaining if timeout is None else min(timeout, remaining)
-                if timeout is None:
-                    return await factory()
-                return await wait_for(factory(), timeout)
+                if activity is not None:
+                    activity["tool"] += 1
+                try:
+                    if timeout is None:
+                        return await factory()
+                    return await wait_for(factory(), timeout)
+                finally:
+                    if activity is not None:
+                        activity["tool"] -= 1
             except Exception as exc:
                 transient = (
                     exc.retryable

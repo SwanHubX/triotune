@@ -1140,6 +1140,12 @@ class PPOTrainer:
         }
         if timing is not None:
             metrics.update(
+                timing.metrics(
+                    staleness_mean=self.state.metrics["train/policy_staleness_mean"],
+                    staleness_max=self.state.metrics["train/policy_staleness_max"],
+                )
+            )
+            metrics.update(
                 {
                     "pipeline/rollout_wait_seconds": timing.wait_seconds,
                     "pipeline/update_overlap_seconds": timing.overlap_seconds,
@@ -1326,18 +1332,20 @@ class PPOTrainer:
                 "Rollout scheduling or resume_from changed after trainer construction; "
                 "create a new PPOTrainer."
             )
-        if not self._rollout_schedule[0]:
-            return
-        actor = self.args.actor
+        if self._rollout_schedule[0]:
+            self._validate_async_actor(self.args.actor)
+
+    @staticmethod
+    def _validate_async_actor(actor, *, option: str = "rollout.async_rollouts") -> None:
         if actor.use_decoupled_loss:
             if actor.rejection_lower is None and actor.rejection_upper is None:
                 raise ValueError(
-                    "rollout.async_rollouts with use_decoupled_loss requires "
+                    f"{option} with use_decoupled_loss requires "
                     "rejection_lower or rejection_upper."
                 )
         elif actor.recompute_logprob:
             raise ValueError(
-                "rollout.async_rollouts requires recompute_logprob=False "
+                f"{option} requires recompute_logprob=False "
                 "when use_decoupled_loss is disabled."
             )
 

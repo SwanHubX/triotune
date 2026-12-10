@@ -22,10 +22,43 @@ class RolloutTiming:
     overlap_seconds: float
     prefetched_seconds: float
     queue_depth: int
+    update_seconds: float = 0.0
+
+    def metrics(
+        self, *, staleness_mean: float, staleness_max: float
+    ) -> dict[str, float]:
+        return {
+            "rollout/async_enabled": 1.0,
+            "rollout/policy_staleness_mean": staleness_mean,
+            "rollout/policy_staleness_max": staleness_max,
+            "rollout/prefetch_wait_seconds": self.wait_seconds,
+            "rollout/prefetched_seconds": self.prefetched_seconds,
+            "rollout/overlap_seconds": self.overlap_seconds,
+            "rollout/overlap_ratio": (
+                self.overlap_seconds / self.update_seconds
+                if self.update_seconds
+                else 0.0
+            ),
+            "rollout/queue_depth": float(self.queue_depth),
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class RolloutSchedule:
+    """Effective scheduling settings for reporting and loop identity."""
+
+    mode: str
+    prefetch_capacity: int
+    max_policy_staleness: int
+    scheduler_version: int = 1
+
+    @classmethod
+    def resolve(cls, enabled: bool, capacity: int, max_age: int) -> RolloutSchedule:
+        return cls("async", capacity, max_age) if enabled else cls("sync", 0, 0)
 
 
 @dataclass(slots=True)
-class _CollectionInterval:
+class CollectionInterval:
     started: float | None = None
     finished: float | None = None
 
@@ -42,6 +75,15 @@ class _CollectionInterval:
 
         assert self.started is not None and self.finished is not None
         return self.finished - self.started
+
+    async def collect(
+        self, collector: Callable[[Snapshot], Awaitable[Batch]], policy: Snapshot
+    ) -> Batch:
+        self.started = perf_counter()
+        try:
+            return await collector(policy)
+        finally:
+            self.finished = perf_counter()
 
 
 async def run_rollout_pipeline(
@@ -63,14 +105,7 @@ async def run_rollout_pipeline(
     """
 
     pending: asyncio.Task[Batch] | None = None
-    pending_interval = _CollectionInterval()
-
-    async def collect_timed(policy: Snapshot, interval: _CollectionInterval) -> Batch:
-        interval.started = perf_counter()
-        try:
-            return await collect(policy)
-        finally:
-            interval.finished = perf_counter()
+    pending_interval = CollectionInterval()
 
     try:
         while has_next_update():
@@ -94,8 +129,8 @@ async def run_rollout_pipeline(
                 export_started = perf_counter()
                 policy = await snapshot()
                 snapshot_seconds += perf_counter() - export_started
-                pending_interval = _CollectionInterval()
-                pending = asyncio.create_task(collect_timed(policy, pending_interval))
+                pending_interval = CollectionInterval()
+                pending = asyncio.create_task(pending_interval.collect(collect, policy))
 
             update_start, update_end = await consume(batch)
             await finish_step(
@@ -111,6 +146,7 @@ async def run_rollout_pipeline(
                     ),
                     prefetched_seconds=prefetched_seconds,
                     queue_depth=int(pending is not None),
+                    update_seconds=update_end - update_start,
                 ),
             )
             if exhausted:

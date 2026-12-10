@@ -11,7 +11,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, is_dataclass
 from pathlib import Path
 from typing import Any
 
@@ -147,10 +147,12 @@ def _setdefault_nested(settings: dict[str, Any], route: Sequence[str], value: An
     owner.setdefault(route[-1], value)
 
 
-def _resolve_file_paths(settings: dict[str, Any], directory: Path) -> None:
+def _resolve_file_paths(
+    settings: dict[str, Any], directory: Path, *, extra_routes=()
+) -> None:
     """Resolve file-owned paths relative to the configuration directory."""
 
-    for route in _CONFIG_PATH_ROUTES:
+    for route in (*_CONFIG_PATH_ROUTES, *extra_routes):
         value = _nested_value(settings, route)
         if not isinstance(value, str) or not value.strip():
             continue
@@ -220,6 +222,13 @@ def _resolve_file_paths(settings: dict[str, Any], directory: Path) -> None:
         data[role] = resolved
 
 
+def load_settings(path: Path) -> dict[str, Any]:
+    settings = load_yaml_config(path)
+    if not isinstance(settings, dict):
+        raise ValueError(f"Config {path} must contain a mapping.")
+    return deepcopy(settings)
+
+
 def load_sft_settings(path: Path) -> dict[str, Any]:
     """Load a YAML or JSON mapping and resolve its relative path fields.
 
@@ -234,10 +243,7 @@ def load_sft_settings(path: Path) -> dict[str, Any]:
         OSError: The file cannot be read.
     """
 
-    settings = load_yaml_config(path)
-    if not isinstance(settings, dict):
-        raise ValueError(f"Config {path} must contain a mapping.")
-    result = deepcopy(settings)
+    result = load_settings(path)
     _resolve_file_paths(result, path.parent)
     return result
 
@@ -306,7 +312,7 @@ def build_sft_config(namespace: argparse.Namespace) -> SFTConfig:
     return SFTConfig(**resolve_sft_settings(namespace))
 
 
-def render_config(config: SFTConfig) -> str:
+def render_config(config, **sections: Any) -> str:
     """Serialize the effective typed configuration as stable, readable YAML."""
 
     def public(value: Any) -> Any:
@@ -323,4 +329,8 @@ def render_config(config: SFTConfig) -> str:
     payload = public(asdict(config))
     payload.pop("train_dataset", None)
     payload.pop("valid_dataset", None)
+    payload.update(public({
+        key: asdict(value) if is_dataclass(value) else value
+        for key, value in sections.items()
+    }))
     return yaml.safe_dump(payload, sort_keys=False, allow_unicode=True).rstrip()

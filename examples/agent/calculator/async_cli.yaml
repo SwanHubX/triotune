@@ -1,0 +1,23 @@
+algorithm: grpo
+model:
+  name: Qwen/Qwen3.5-4B
+  lora_rank: 8
+data:
+  train_dataset: ./async_tasks.jsonl
+training:
+  batch_size: 1
+  max_steps: 3
+  seed: 42
+rollout:
+  num_generations: 2
+  max_tokens: 1024
+agent:
+  async_rollouts: true
+  max_concurrency: 4
+  limits:
+    max_turns: 6
+workflow:
+  factory: examples.agent.calculator.agent:calculator_workflow
+checkpoint:
+  state_dir: ../../../output/calculator-agent-async/state
+  save_every: 0
