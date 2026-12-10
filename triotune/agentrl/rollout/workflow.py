@@ -13,6 +13,7 @@ import asyncio
 import copy
 import inspect
 from collections.abc import Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
@@ -32,6 +33,7 @@ from ..types import (
     RolloutExport,
     SampleAcceptance,
     _execution_context,
+    _rollout_activity,
 )
 
 
@@ -224,6 +226,21 @@ class AgentRolloutWorkflow:
         self._capacity = asyncio.Semaphore(max_concurrency)
         self._capacity_limit = max_concurrency
         self._lifecycle_lock = asyncio.Lock()
+        self._activity = {"episode": 0, "tool": 0}
+
+    def activity_metrics(self) -> dict[str, float]:
+        """Sample active episode slots and runtime tool operations."""
+        return {f"agent/{name}_in_flight": float(count) for name, count in self._activity.items()}
+
+    @asynccontextmanager
+    async def _episode_activity(self):
+        self._activity["episode"] += 1
+        token = _rollout_activity.set(self._activity)
+        try:
+            yield
+        finally:
+            _rollout_activity.reset(token)
+            self._activity["episode"] -= 1
 
     async def start(self) -> None:
         """Start session-scoped scorer and tool resources."""
@@ -309,7 +326,7 @@ class AgentRolloutWorkflow:
         namespace = uuid4().hex
 
         async def run(row, row_index, sample_index):
-            async with self._capacity:
+            async with self._capacity, self._episode_activity():
                 group_id = f"{namespace}:{row_index}"
                 rollout_id = f"{namespace}:rollout:{row_index}:{sample_index}"
                 context = ExecutionContext(

@@ -560,6 +560,26 @@ Each rollout keeps one snapshot. Batches are consumed in launch order; updates
 on one trainer remain serialized. Future or over-age policies are rejected
 before reference scoring, critic work, or optimization.
 
+Single-slot Agent and text PPO share a scheduler and consume batches at
+policy age 0 or 1. Evaluation, state saves, sampler exports, and the step
+limit constrain prefetch. Explicit multi-slot settings use the Agent FIFO.
+AgentOPD samples each update from the current student policy.
+
+```bash
+triotune agent train --config examples/agent/calculator/async_cli.yaml --print-config
+triotune agent train --config examples/agent/calculator/async_cli.yaml
+```
+
+`agent train --async-rollouts` enables Agent prefetch with one slot and age
+one by default. The same flag on `rl train` configures text PPO. Agent budgets
+can be set under `agent.rollout_prefetch_capacity` and
+`agent.max_policy_staleness`.
+
+With `checkpoint.state_dir` configured, single-slot Agent runs can pause with
+`--stop-after-step N` and resume with `--resume-from PATH`. Resumed collection
+starts at the committed task row and seed offset, using the restored policy.
+Any unconsumed episodes are sampled again, so external tool effects can repeat.
+
 For incremental collection, collect_iter yields completed prompt-group batches.
 max_pending_groups separately bounds scheduled group tasks. For recovery, resume
 only rows that were never started and reuse the original snapshot:

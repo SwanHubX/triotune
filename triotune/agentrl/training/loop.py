@@ -14,23 +14,31 @@ import inspect
 import itertools
 import math
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
 from numbers import Real
+from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
 from tqdm import tqdm
 
 from ...trainer.ppo.rollout import filter_informative_groups
+from ...trainer.rl_trainer import PPOTrainer
+from ...trainer.rollout_pipeline import (
+    CollectionInterval,
+    RolloutSchedule,
+    RolloutTiming,
+    run_rollout_pipeline,
+)
 from ...utils.checkpoint import training_limit
 from ...utils.dataloader import iter_batches, num_batches
+from ...utils.exception_compat import add_exception_note
+from ...utils.lifecycle import RunReporter
 from ...utils.terminal import (
     AGENT_EVAL_FIELDS,
     AGENT_PPO_TRAIN_FIELDS,
     write_progress_metrics,
     write_step_progress,
 )
-from ...utils.exception_compat import add_exception_note
-from ...utils.lifecycle import RunReporter
 from ..config import AgentConfig
 from ..diagnostics.logging import JsonlEpisodeLogger
 from ..rollout.workflow import AgentRolloutBatch, AgentRolloutWorkflow
@@ -45,6 +53,24 @@ from ..types import (
     AgentContractError,
 )
 from .evaluation import evaluation_metrics, paired_task_metrics, paired_task_summary
+
+
+@dataclass(slots=True)
+class _CollectionPosition:
+    cursor: int
+    seed_offset: int
+    exhausted: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class _CollectedAgentBatch:
+    batch: AgentRolloutBatch
+    snapshot: SamplingSnapshot
+    start_cursor: int
+    end_cursor: int
+    seed_start: int
+    seed_end: int
+    exhausted: bool
 
 
 def filter_agent_groups(trajectories):
@@ -71,7 +97,6 @@ def filter_agent_groups(trajectories):
 
 if TYPE_CHECKING:
     from ...trainer.ppo.trajectory import PPOState
-    from ...trainer.rl_trainer import PPOTrainer
 
 
 class AgentTrainingLoop:
@@ -91,6 +116,7 @@ class AgentTrainingLoop:
         snapshot_factory: Callable[[], Awaitable[SamplingSnapshot]] | None = None,
         config: AgentConfig | None = None,
         batch_advantage_provider: AgentBatchAdvantageProvider | None = None,
+        workflow_identity: Mapping[str, Any] | None = None,
     ):
         """Bind the trainer, execution workflow, and optional snapshot provider.
 
@@ -101,6 +127,17 @@ class AgentTrainingLoop:
         """
         self.trainer, self.workflow = trainer, workflow
         self.config = config or AgentConfig()
+        self._schedule = RolloutSchedule.resolve(
+            self.config.async_rollouts,
+            self.config.rollout_prefetch_capacity,
+            self.config.max_policy_staleness,
+        )
+        self._shared_async = self._schedule.prefetch_capacity == 1
+        if self.config.async_rollouts:
+            PPOTrainer._validate_async_actor(
+                trainer.args.actor, option="agent.async_rollouts"
+            )
+        self._update_incomplete = False
         reporting_agent = replace(
             self.config,
             limits=self.workflow.runner.limits,
@@ -139,9 +176,10 @@ class AgentTrainingLoop:
         self.last_train_batch: AgentRolloutBatch | None = None
         self.last_train_snapshot: SamplingSnapshot | None = None
         if trainer._checkpoint.enabled:
-            if self.config.async_rollouts or snapshot_factory is not None:
+            if self._schedule.prefetch_capacity > 1 or snapshot_factory is not None:
                 raise ValueError(
-                    "Complete agent checkpoints require synchronous rollouts and the trainer snapshot factory."
+                    "Complete agent checkpoints require synchronous or single-slot rollouts "
+                    "and the trainer snapshot factory."
                 )
             identity = self.config.to_dict()
             identity.pop("log_path", None)
@@ -166,7 +204,15 @@ class AgentTrainingLoop:
                     f"{type(anchor_observer).__qualname__}"
                 )
             identity["limits"] = asdict(workflow.runner.limits)
+            identity["rollout_schedule"] = asdict(self._schedule)
+            if workflow_identity is not None:
+                identity["workflow"] = dict(workflow_identity)
             trainer._checkpoint.bind_loop("agent", identity=identity, owner=self)
+        elif self.config.async_rollouts:
+            # Agent finalization owns sampler exports at prefetch boundaries
+            # even when the run does not write complete training manifests.
+            trainer._checkpoint.loop_owner = self
+        self._config_identity = self.config.to_dict()
 
     def checkpoint_state(self):
         """Keep sampler/evaluation progress without persisting completed turns."""
@@ -179,6 +225,24 @@ class AgentTrainingLoop:
 
     def restore_checkpoint_state(self, state):
         """Rejoin candidate seed ranges and paired evaluation after optimizer load."""
+        if self._shared_async:
+            saved = self.trainer._checkpoint.loaded["state"]
+            stride = (
+                self.trainer.args.num_generations
+                * self.workflow.runner.limits.max_turns
+            )
+            updates = state.get("updates")
+            if (
+                type(state.get("seed_offset")) is not int
+                or state["seed_offset"] != saved["data_cursor"] * stride
+                or not isinstance(updates, list)
+                or not updates
+                or not isinstance(updates[-1], dict)
+                or updates[-1].get("step") != saved["global_step"]
+            ):
+                raise ValueError(
+                    "Checkpoint Agent cursor, seed offset or update history is inconsistent."
+                )
         self._seed_offset = state["seed_offset"]
         self._last_eval_step = state["last_eval_step"]
         self._baseline_episodes = state["baseline"]
@@ -207,6 +271,7 @@ class AgentTrainingLoop:
             create_episodes=(
                 self.workflow.logger is None or configured_logger_path is not None
             ),
+            config_overrides={"rollout_schedule": asdict(self._schedule)},
         )
         artifact_paths = self.trainer._artifacts.paths
         if (
@@ -342,7 +407,11 @@ class AgentTrainingLoop:
         return None if seed is None else seed + offset
 
     async def _collect(
-        self, rows, snapshot: SamplingSnapshot | None = None
+        self,
+        rows,
+        snapshot: SamplingSnapshot | None = None,
+        *,
+        position: _CollectionPosition | None = None,
     ) -> AgentRolloutBatch:
         """Collect prompt groups and optionally refill uninformative groups.
 
@@ -355,11 +424,16 @@ class AgentTrainingLoop:
         snapshot = snapshot or await self.snapshot_factory()
         validate_training_snapshot(snapshot)
         episodes, accepted, exports, groups, branch_groups = [], [], [], {}, {}
-        self.last_train_snapshot = snapshot
+        if position is None:
+            self.last_train_snapshot = snapshot
         group_count, empty_batches, dropped, refills = 0, 0, 0, 0
         collection_count = 0
         while group_count < config.batch_size:
-            batch_rows = list(itertools.islice(rows, config.batch_size - group_count))
+            requested = config.batch_size - group_count
+            batch_rows = list(itertools.islice(rows, requested))
+            if position is not None:
+                position.cursor += len(batch_rows)
+                position.exhausted = len(batch_rows) < requested
             if not batch_rows:
                 break
             if collection_count:
@@ -369,11 +443,22 @@ class AgentTrainingLoop:
                     )
                 refills += 1
             collection_count += 1
+            if position is None:
+                seed = self._seed(len(batch_rows))
+            else:
+                seed = (
+                    None if config.seed is None else config.seed + position.seed_offset
+                )
+                position.seed_offset += (
+                    len(batch_rows)
+                    * config.num_generations
+                    * self.workflow.runner.limits.max_turns
+                )
             batch = await self.workflow.collect(
                 batch_rows,
                 snapshot,
                 n_samples=config.num_generations,
-                seed=self._seed(len(batch_rows)),
+                seed=seed,
                 strict=self.config.on_system_failure == "raise",
             )
             episodes.extend(batch.episodes)
@@ -406,43 +491,63 @@ class AgentTrainingLoop:
 
     async def _update(self, batch, snapshot, progress, *, max_staleness=0):
         """Consume one completed batch and record its exact sampling provenance."""
-        trainer = self.trainer
         validate_training_snapshot(snapshot)
         self.last_train_snapshot = snapshot
+        metrics, optimizer_steps, _, _ = await self._consume(batch, max_staleness)
+        await self._finish_update(batch, snapshot, metrics, optimizer_steps, progress)
+
+    async def _consume(self, batch, max_staleness):
+        trainer = self.trainer
         if self.batch_advantage_provider is not None:
             await self._add_batch_advantages(batch)
         previous_optimizer_steps = trainer.state.optimizer_steps
+        started = perf_counter()
         metrics = await trainer.step(batch.trajectories, max_staleness=max_staleness)
-        self.last_train_batch = batch
-        self.update_history.append(
-            {
-                "step": trainer.state.global_step,
-                "snapshot_ids": sorted({e.snapshot_id for e in batch.episodes}),
-                "policy_versions": sorted(
-                    {str(e.policy_version) for e in batch.episodes}
-                ),
-                "optimizer_steps": trainer.state.optimizer_steps
-                - previous_optimizer_steps,
-                "action_tokens": sum(
-                    sum(t.effective_action_weights) for t in batch.trajectories
-                ),
-                "context_tokens": sum(
-                    len(t.loss_mask) - sum(t.loss_mask) for t in batch.trajectories
-                ),
-                "metrics": dict(metrics),
-            }
+        return (
+            metrics,
+            trainer.state.optimizer_steps - previous_optimizer_steps,
+            started,
+            perf_counter(),
         )
+
+    async def _finish_update(
+        self,
+        batch,
+        snapshot,
+        metrics,
+        optimizer_steps,
+        progress,
+        *,
+        collected: _CollectedAgentBatch | None = None,
+        timing: RolloutTiming | None = None,
+    ):
+        trainer = self.trainer
+        entry = {
+            "step": trainer.state.global_step,
+            "snapshot_ids": sorted({e.snapshot_id for e in batch.episodes}),
+            "policy_versions": sorted({str(e.policy_version) for e in batch.episodes}),
+            "optimizer_steps": optimizer_steps,
+            "action_tokens": sum(
+                sum(t.effective_action_weights) for t in batch.trajectories
+            ),
+            "context_tokens": sum(
+                len(t.loss_mask) - sum(t.loss_mask) for t in batch.trajectories
+            ),
+            "metrics": dict(metrics),
+        }
         batch_metrics = batch.metrics()
-        trainer._sample_input_tokens += int(batch_metrics["agent/sample_input_tokens"])
-        trainer._sample_output_tokens += int(
+        input_total = trainer._sample_input_tokens + int(
+            batch_metrics["agent/sample_input_tokens"]
+        )
+        output_total = trainer._sample_output_tokens + int(
             batch_metrics["agent/sample_output_tokens"]
         )
-        batch_metrics["usage/sample_input_tokens_total"] = float(
-            trainer._sample_input_tokens
-        )
-        batch_metrics["usage/sample_output_tokens_total"] = float(
-            trainer._sample_output_tokens
-        )
+        batch_metrics["usage/sample_input_tokens_total"] = float(input_total)
+        batch_metrics["usage/sample_output_tokens_total"] = float(output_total)
+        if timing is not None:
+            age = float(entry["step"] - 1 - snapshot.policy_version)
+            batch_metrics.update(timing.metrics(staleness_mean=age, staleness_max=age))
+            batch_metrics.update(self.workflow.activity_metrics())
         await trainer.publish_metrics(batch_metrics)
         progress.update(1)
         write_step_progress(
@@ -451,16 +556,35 @@ class AgentTrainingLoop:
             AGENT_PPO_TRAIN_FIELDS,
             log_callback=self._run_reporter.log_step,
         )
-        if (
-            trainer.eval_dataset is not None
-            and trainer.args.eval_steps > 0
-            and trainer.state.global_step % trainer.args.eval_steps == 0
-        ):
+        if collected is not None:
+            entry.update(
+                start_cursor=collected.start_cursor,
+                end_cursor=collected.end_cursor,
+                seed_start=collected.seed_start,
+                seed_end=collected.seed_end,
+            )
+            trainer.state.data_cursor = collected.end_cursor
+            self._seed_offset = collected.seed_end
+        trainer._sample_input_tokens, trainer._sample_output_tokens = (
+            input_total,
+            output_total,
+        )
+        self.last_train_batch, self.last_train_snapshot = batch, snapshot
+        self.update_history.append(entry)
+        sampler_due = trainer._sampler_checkpoint.due(trainer.state.global_step)
+        if collected is not None and not sampler_due:
+            trainer._checkpoint.defer_publication(False)
+            trainer._checkpoint.publish(trainer)
+        evaluation_due = self._periodic_evaluation_due(trainer.state.global_step)
+        if evaluation_due:
             await self.evaluate()
-        trainer._checkpoint.publish(trainer)
-
-        if trainer._sampler_checkpoint.due(trainer.state.global_step):
+        if collected is None:
+            trainer._checkpoint.publish(trainer)
+        if sampler_due:
             await trainer.save_sampler_checkpoint_async()
+        if collected is not None and (evaluation_due or sampler_due):
+            trainer._checkpoint.defer_publication(False)
+            trainer._checkpoint.publish(trainer)
 
     async def _add_batch_advantages(self, batch: AgentRolloutBatch) -> None:
         """Validate and attach one provider's batch-level advantages.
@@ -548,68 +672,282 @@ class AgentTrainingLoop:
             )
         batch.trajectories = prepared
 
-    async def _train_overlapped(self, rows, progress):
-        """Pipeline fixed-snapshot collection with one serialized PPO update.
-
-        Prefetched tasks own immutable SamplingSnapshot objects created before
-        their corresponding optimizer overlap. Batches are consumed in launch
-        order, which bounds numeric policy age by configured queue capacity and
-        avoids starving an older behavior policy behind a faster newer request.
-        Pending collection is cancelled and drained on every terminal path so
-        tools, scorers, and PyTRIO futures do not outlive the training loop.
-        """
+    def _periodic_evaluation_due(self, step):
         trainer = self.trainer
-        capacity = self.config.rollout_prefetch_capacity
-        pending = []
+        return (
+            trainer.eval_dataset is not None
+            and trainer.args.eval_steps > 0
+            and step % trainer.args.eval_steps == 0
+        )
 
-        async def launch(snapshot):
-            if type(snapshot.policy_version) is not int:
-                raise AgentContractError(
-                    "Asynchronous rollouts require numeric policy_version provenance."
-                )
-            task = asyncio.create_task(self._collect(rows, snapshot))
-            pending.append((snapshot, task))
+    def _prefetch_allowed(self, step, limit):
+        trainer = self.trainer
+        return (
+            (limit is None or step < limit)
+            and not self._periodic_evaluation_due(step)
+            and not (trainer.args.save_every and step % trainer.args.save_every == 0)
+            and not trainer._sampler_checkpoint.due(step)
+        )
 
-        snapshot = await self.snapshot_factory()
-        if type(snapshot.policy_version) is not int:
+    def _validate_collected(self, collected: _CollectedAgentBatch) -> None:
+        batch, snapshot = collected.batch, collected.snapshot
+        trainer = self.trainer
+        age = trainer.state.global_step - snapshot.policy_version
+        if age not in (0, 1):
             raise AgentContractError(
-                "Asynchronous rollouts require numeric policy_version provenance."
+                "Single-slot Agent rollout policy age must be 0 or 1."
             )
-        current = await self._collect(rows, snapshot)
-        try:
-            while current.trajectories and (
-                trainer.args.max_steps is None
-                or trainer.state.global_step < trainer.args.max_steps
+        if (
+            collected.start_cursor != trainer.state.data_cursor
+            or collected.seed_start != self._seed_offset
+            or collected.end_cursor <= collected.start_cursor
+            or collected.seed_end - collected.seed_start
+            != (
+                (collected.end_cursor - collected.start_cursor)
+                * trainer.args.num_generations
+                * self.workflow.runner.limits.max_turns
+            )
+        ):
+            raise AgentContractError(
+                "Agent rollout must start at the committed row and seed positions."
+            )
+
+        def matches(record):
+            return (
+                record.snapshot_id == snapshot.snapshot_id
+                and type(record.policy_version) is int
+                and record.policy_version == snapshot.policy_version
+            )
+
+        candidates = {episode.rollout_id: episode for episode in batch.episodes}
+        if any(
+            not matches(episode)
+            or any(not matches(turn.context) for turn in episode.interactions)
+            for episode in batch.episodes
+        ):
+            raise AgentContractError(
+                "Agent episodes and turns must match the collection snapshot."
+            )
+        if any(
+            export.logical_rollout_id not in candidates
+            or export.group_id != candidates[export.logical_rollout_id].group_id
+            or any(not matches(row) for row in export.trajectories)
+            for export in batch.exports
+        ):
+            raise AgentContractError(
+                "Agent exports must match their episode and collection snapshot."
+            )
+        groups: dict[str, set[int]] = {}
+        for trajectory in batch.trajectories:
+            episode = candidates.get(trajectory.rollout_id)
+            group = trajectory.reward_group_id or trajectory.group_id
+            state = batch.groups.get(group)
+            if (
+                not matches(trajectory)
+                or episode is None
+                or episode.group_id != group
+                or not state
+                or not state["accepted"]
+                or episode.sample_index not in state["usable_candidates"]
             ):
-                while len(pending) < capacity:
-                    await launch(snapshot)
-                await self._update(
-                    current,
-                    snapshot,
-                    progress,
-                    max_staleness=self.config.max_policy_staleness,
+                raise AgentContractError(
+                    "Agent trajectories must match their snapshot and accepted candidate group."
                 )
+            groups.setdefault(group, set()).add(episode.sample_index)
+        if not trainer.args.dynamic_sampling and any(
+            indexes != set(batch.groups[group]["usable_candidates"])
+            for group, indexes in groups.items()
+        ):
+            raise AgentContractError(
+                "Agent rollout must contain every usable candidate in an accepted group."
+            )
+        if len(groups) > trainer.args.batch_size or (
+            not collected.exhausted and len(groups) != trainer.args.batch_size
+        ):
+            raise AgentContractError("Agent rollout batch does not match batch_size.")
+
+    async def _train_prefetched(self, rows, progress, limit):
+        trainer = self.trainer
+        checkpoint = trainer._checkpoint
+        position = _CollectionPosition(trainer.state.data_cursor, self._seed_offset)
+        total = (
+            len(trainer.train_dataset)
+            if hasattr(trainer.train_dataset, "__len__")
+            else None
+        )
+        snapshot = None
+        update = None
+
+        async def current_snapshot():
+            nonlocal snapshot
+            version = trainer.state.global_step
+            if snapshot is None or snapshot.policy_version != version:
+                snapshot = await self.snapshot_factory()
                 if (
-                    trainer.args.max_steps is not None
-                    and trainer.state.global_step >= trainer.args.max_steps
+                    type(snapshot.policy_version) is not int
+                    or snapshot.policy_version != version
                 ):
+                    raise AgentContractError(
+                        "An asynchronous Agent snapshot must identify the current policy version."
+                    )
+            return snapshot
+
+        async def collect(policy):
+            start_cursor, seed_start = position.cursor, position.seed_offset
+            batch = await self._collect(rows, policy, position=position)
+            return _CollectedAgentBatch(
+                batch,
+                policy,
+                start_cursor,
+                position.cursor,
+                seed_start,
+                position.seed_offset,
+                position.exhausted or position.cursor == total,
+            )
+
+        async def consume(collected):
+            nonlocal update
+            checkpoint.defer_publication(True)
+            update = await self._consume(
+                collected.batch, self._schedule.max_policy_staleness
+            )
+            return update[2], update[3]
+
+        async def finish_step(collected, timing):
+            metrics, optimizer_steps, _, _ = update
+            await self._finish_update(
+                collected.batch,
+                collected.snapshot,
+                metrics,
+                optimizer_steps,
+                progress,
+                collected=collected,
+                timing=timing,
+            )
+
+        try:
+            empty = await run_rollout_pipeline(
+                has_next_update=lambda: (
+                    (limit is None or trainer.state.global_step < limit)
+                    and trainer.state.data_cursor != total
+                ),
+                snapshot=current_snapshot,
+                collect=collect,
+                is_empty=lambda result: not result.batch.trajectories,
+                is_exhausted=lambda result: result.exhausted,
+                validate_batch=self._validate_collected,
+                can_prefetch=lambda result: self._prefetch_allowed(
+                    trainer.state.global_step + 1, limit
+                ),
+                consume=consume,
+                finish_step=finish_step,
+            )
+            if empty is not None and empty.batch.episodes:
+                await trainer.publish_metrics(empty.batch.metrics())
+        finally:
+            checkpoint.defer_publication(False)
+
+    async def _train_overlapped(self, rows, progress, limit):
+        """Keep the Agent multi-slot FIFO and cap lookahead at known boundaries."""
+        trainer = self.trainer
+        capacity = self._schedule.prefetch_capacity
+        pending = []
+        snapshot = None
+
+        async def current_snapshot():
+            nonlocal snapshot
+            version = trainer.state.global_step
+            if snapshot is None or snapshot.policy_version != version:
+                snapshot = await self.snapshot_factory()
+                if (
+                    type(snapshot.policy_version) is not int
+                    or snapshot.policy_version != version
+                ):
+                    raise AgentContractError(
+                        "An asynchronous Agent snapshot must identify the current policy version."
+                    )
+            return snapshot
+
+        async def collect(policy):
+            return await self._collect(rows, policy)
+
+        try:
+            while limit is None or trainer.state.global_step < limit:
+                started = perf_counter()
+                wait_seconds = prefetched_seconds = snapshot_seconds = 0.0
+                if pending:
+                    policy, task, interval = pending[0]
+                    batch = await task
+                    pending.pop(0)
+                    wait_seconds = perf_counter() - started
+                    prefetched_seconds = interval.duration()
+                else:
+                    policy = await current_snapshot()
+                    snapshot_seconds = perf_counter() - started
+                    batch = await collect(policy)
+                if not batch.trajectories:
+                    if batch.episodes:
+                        await trainer.publish_metrics(batch.metrics())
                     break
 
-                next_snapshot, task = pending.pop(0)
-                current = await task
-                snapshot = next_snapshot
-                # Export a replacement only after the optimizer finishes. The
-                # new task can overlap the next update, while older queued tasks
-                # retain their original version and are checked when consumed.
-                replacement = await self.snapshot_factory()
-                await launch(replacement)
-                if not current.trajectories and current.episodes:
-                    await trainer.publish_metrics(current.metrics())
+                step = trainer.state.global_step
+                age = step - policy.policy_version
+                if not 0 <= age <= self._schedule.max_policy_staleness:
+                    raise AgentContractError(
+                        "Stale or future Agent policy cannot enter an update."
+                    )
+                while len(pending) < capacity and self._prefetch_allowed(
+                    step + len(pending) + 1, limit
+                ):
+                    export_started = perf_counter()
+                    next_policy = await current_snapshot()
+                    snapshot_seconds += perf_counter() - export_started
+                    interval = CollectionInterval()
+                    task = asyncio.create_task(interval.collect(collect, next_policy))
+                    pending.append((next_policy, task, interval))
+
+                (
+                    metrics,
+                    optimizer_steps,
+                    update_start,
+                    update_end,
+                ) = await self._consume(batch, self._schedule.max_policy_staleness)
+                # Concurrent collection intervals can overlap one another. Count
+                # only their union within the PPO update interval.
+                overlap = 0.0
+                covered_until = update_start
+                active = sorted(
+                    (interval.started, interval.finished or update_end)
+                    for _, _, interval in pending
+                    if interval.started is not None
+                )
+                for left, right in active:
+                    overlap += max(
+                        0.0, min(update_end, right) - max(covered_until, left)
+                    )
+                    covered_until = max(covered_until, min(update_end, right))
+                await self._finish_update(
+                    batch,
+                    policy,
+                    metrics,
+                    optimizer_steps,
+                    progress,
+                    timing=RolloutTiming(
+                        started,
+                        wait_seconds,
+                        snapshot_seconds,
+                        overlap,
+                        prefetched_seconds,
+                        len(pending),
+                        update_end - update_start,
+                    ),
+                )
         finally:
-            for _, task in pending:
-                if not task.done():
-                    task.cancel()
-            await asyncio.gather(*(task for _, task in pending), return_exceptions=True)
+            for _, task, _ in pending:
+                task.cancel()
+            await asyncio.gather(
+                *(task for _, task, _ in pending), return_exceptions=True
+            )
 
     async def train(self, *, stop_after_step: int | None = None) -> PPOState:
         """Run collection, updates, configured evaluations, and final saving.
@@ -633,21 +971,44 @@ class AgentTrainingLoop:
                 raise ValueError(
                     "Periodic agent evaluation requires a replayable dataset."
                 )
-            if stop_after_step is not None and self.config.async_rollouts:
-                raise ValueError("Orderly pauses require synchronous agent rollouts.")
+            if self._update_incomplete:
+                raise RuntimeError(
+                    "An asynchronous Agent run failed. Restore its last complete checkpoint in a new loop."
+                )
+            if self.config.to_dict() != self._config_identity:
+                raise ValueError(
+                    "Agent configuration changed after loop construction. Create a new loop."
+                )
+            if (
+                stop_after_step is not None
+                and self.config.async_rollouts
+                and (not self._shared_async or not trainer._checkpoint.enabled)
+            ):
+                raise ValueError(
+                    "Orderly async Agent pauses require single-slot rollouts and complete checkpoints."
+                )
+            checkpoint = trainer._checkpoint
+            initial_step = (
+                checkpoint.loaded["state"]["global_step"]
+                if checkpoint.loaded and not checkpoint.started
+                else trainer.state.global_step
+            )
+            limit, paused = training_limit(config, initial_step, stop_after_step)
             episodes_path = await self._ensure_artifacts(training=True)
             self._run_reporter.start(
                 metrics_path=trainer._metrics.history_path,
-                artifact_paths=trainer._artifacts.display_paths(
-                    include_result=False
-                ),
+                artifact_paths=trainer._artifacts.display_paths(include_result=False),
             )
-            initial_step = trainer.state.global_step
-            limit, paused = training_limit(config, initial_step, stop_after_step)
-            trainer._checkpoint.begin()
-            if trainer._checkpoint.evaluation_due(trainer, self._last_eval_step):
+            checkpoint.begin()
+            if self._shared_async and checkpoint.loaded is not None:
+                trainer._metrics.log_text(
+                    key="checkpoint/resume_data_cursor",
+                    data=f"Recollect from committed Agent row {trainer.state.data_cursor} (seed offset {self._seed_offset}).",
+                    step=trainer.state.global_step,
+                )
+            if checkpoint.evaluation_due(trainer, self._last_eval_step):
                 await self.evaluate()
-            rows = trainer._checkpoint.rows(trainer)
+            rows = checkpoint.rows(trainer, speculative=self._shared_async)
             with tqdm(
                 total=config.max_steps,
                 initial=initial_step,
@@ -657,8 +1018,11 @@ class AgentTrainingLoop:
                 leave=False,
             ) as progress:
                 while limit is None or trainer.state.global_step < limit:
+                    if self._shared_async:
+                        await self._train_prefetched(rows, progress, limit)
+                        break
                     if self.config.async_rollouts:
-                        await self._train_overlapped(rows, progress)
+                        await self._train_overlapped(rows, progress, limit)
                         break
                     batch = await self._collect(rows)
                     if not batch.trajectories:
@@ -670,11 +1034,27 @@ class AgentTrainingLoop:
                         self.last_train_snapshot,
                         progress,
                     )
-            if trainer.state.global_step == initial_step and (
-                config.max_steps is None or initial_step < config.max_steps
+            if (
+                trainer.state.global_step == initial_step
+                and (not self._shared_async or initial_step == 0)
+                and (config.max_steps is None or initial_step < config.max_steps)
             ):
                 raise ValueError("No trainable agent batch was collected.")
-            if not config.save_every or trainer.state.global_step % config.save_every:
+            if (
+                self._shared_async
+                and paused
+                and trainer.state.global_step < stop_after_step
+            ):
+                # EOF reached before the requested pause. Finish the run at
+                # the last consumed update rather than report a false pause.
+                paused = False
+            saved_boundary = (
+                self._shared_async
+                and checkpoint.saved_step == trainer.state.global_step
+            )
+            if not saved_boundary and (
+                not config.save_every or trainer.state.global_step % config.save_every
+            ):
                 await trainer.save_checkpoint()
             if (
                 trainer.eval_dataset is not None
@@ -687,10 +1067,13 @@ class AgentTrainingLoop:
             if not paused and trainer._sampler_checkpoint.due(
                 trainer.state.global_step, final=True
             ):
-                trainer._checkpoint.publish(trainer)
+                if not self._shared_async:
+                    checkpoint.publish(trainer)
                 await trainer.save_sampler_checkpoint_async()
             trainer._checkpoint.publish(trainer)
         except BaseException as exc:
+            if self.config.async_rollouts:
+                self._update_incomplete = True
             # Preserve cancellation and the original training exception even
             # if reporter cleanup also fails. Error text must be serializable.
             try:

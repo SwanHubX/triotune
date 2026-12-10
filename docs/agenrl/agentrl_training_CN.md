@@ -462,6 +462,19 @@ async def train_with_overlap(trainer, tools, scorer):
 
 每个 rollout 始终使用一个快照。批次按启动顺序消费，同一 trainer 的更新保持串行。来自未来版本或超过年龄限制的策略数据，会在 reference 评分、critic 计算和优化之前被拒绝。
 
+Agent 单槽异步与普通 PPO 共用调度器，消费时的策略年龄为 0 或 1。周期评估、状态保存、sampler 导出和训练步数上限会限制预取。显式多槽配置继续使用 Agent 的有界 FIFO 路径。AgentOPD 每步采集当前学生策略的 episode。
+
+计算器示例可先打印有效配置，再启动训练。
+
+```bash
+triotune agent train --config examples/agent/calculator/async_cli.yaml --print-config
+triotune agent train --config examples/agent/calculator/async_cli.yaml
+```
+
+`agent train --async-rollouts` 启用 Agent 预取，省略预算时使用单槽和最大年龄 1。`rl train` 的同名参数配置普通 PPO 预取。Agent 支持 `--set agent.rollout_prefetch_capacity=...` 和 `--set agent.max_policy_staleness=...`。
+
+单槽异步设置 `checkpoint.state_dir` 后，可以用 `--stop-after-step N` 保存并暂停，再用 `--resume-from PATH` 继续。恢复从已提交的原始任务行和 seed 位置开始，首个批次使用恢复后的策略采集。预取未消费的 episode 会重采，外部工具副作用可能再次发生。
+
 增量采集时，collect_iter 会逐个返回已完成的 prompt 组批次，max_pending_groups 单独限制已调度的分组任务数。恢复时仅处理从未启动的任务行，并继续使用原始快照：
 
 ```python

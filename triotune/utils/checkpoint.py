@@ -81,14 +81,28 @@ def _tuple_tree(value):
     return tuple(_tuple_tree(v) for v in value) if isinstance(value, list) else value
 
 
-def _loop_identity(identity):
-    """Omit only new default evaluation options for legacy agent manifests."""
+def _loop_identity(identity, kind):
+    """Normalize defaults recorded after legacy Agent manifests were written."""
     identity = copy.deepcopy(identity)
     evaluation = identity.get("evaluation")
     if isinstance(evaluation, dict):
         for name in ("temperature", "top_p"):
             if evaluation.get(name) == 1.0:
                 evaluation.pop(name)
+    if (
+        kind == "agent"
+        and identity.get("async_rollouts", False) is False
+        and "rollout_schedule" not in identity
+    ):
+        identity.setdefault("async_rollouts", False)
+        identity.setdefault("rollout_prefetch_capacity", 1)
+        identity.setdefault("max_policy_staleness", 0)
+        identity["rollout_schedule"] = {
+            "mode": "sync",
+            "prefetch_capacity": 0,
+            "max_policy_staleness": 0,
+            "scheduler_version": 1,
+        }
     return identity
 
 
@@ -705,12 +719,12 @@ class TrainingCheckpoint:
             return
         current = {
             "kind": kind,
-            "identity": json.loads(_json_bytes(_loop_identity(identity or {}))),
+            "identity": json.loads(_json_bytes(_loop_identity(identity or {}, kind))),
             "state": {},
         }
         if self.loaded and (
             self.loaded["loop"]["kind"] != current["kind"]
-            or _loop_identity(self.loaded["loop"]["identity"]) != current["identity"]
+            or _loop_identity(self.loaded["loop"]["identity"], kind) != current["identity"]
         ):
             raise ValueError(
                 "Checkpoint execution loop or agent configuration does not match."

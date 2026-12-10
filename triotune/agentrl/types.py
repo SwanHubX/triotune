@@ -105,6 +105,9 @@ class ExecutionContext:
 _execution_context: ContextVar[ExecutionContext | None] = ContextVar(
     "triotune_execution_context", default=None
 )
+_rollout_activity: ContextVar[dict[str, int] | None] = ContextVar(
+    "triotune_rollout_activity", default=None
+)
 
 
 def current_execution_context() -> ExecutionContext | None:
