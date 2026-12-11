@@ -1,0 +1,375 @@
+"""Exercise every public CLI option through its configuration boundary."""
+
+import argparse
+import contextlib
+import io
+import tempfile
+import unittest
+from dataclasses import asdict
+from pathlib import Path
+
+from triotune.api import DPOConfig, OPDConfig, PPOConfig, SFTConfig
+from triotune.agentrl import AgentConfig
+from triotune.cli.agent import OPTIONS as AGENT_OPTIONS
+from triotune.cli.config import build_sft_config
+from triotune.cli.eval import EvalConfig, _OPTIONS as EVAL_OPTIONS
+from triotune.cli.infer import InferConfig, _OPTIONS as INFER_OPTIONS
+from triotune.cli.main import build_parser
+from triotune.cli.probe import ProbeConfig, _resolve as resolve_probe_settings
+from triotune.cli.rl import resolve_settings
+from triotune.utils.cli.policy_config import load_policy_settings, resolve_policy_fields
+
+
+SAMPLER_URI = "trio://run/sampler_weights/sft-sampler-step-00000020"
+WORKFLOW = "tests.test_policy_cli:agent_workflow_factory"
+
+
+def _subparser(parser, path):
+    for name in path:
+        subparsers = next(
+            action
+            for action in parser._actions
+            if isinstance(action, argparse._SubParsersAction)
+        )
+        parser = subparsers.choices[name]
+    return parser
+
+
+def _sample_value(action, *, algorithm=None):
+    destination = action.dest
+    if isinstance(
+        action,
+        (
+            argparse.BooleanOptionalAction,
+            argparse._StoreTrueAction,
+            argparse._StoreFalseAction,
+        ),
+    ):
+        return None
+    if destination == "weights_from":
+        return SAMPLER_URI
+    if destination == "resume_from":
+        kind = "dpo" if algorithm == "dpo" else "opd" if algorithm == "opd" else "ppo"
+        if algorithm is None:
+            kind = "sft"
+        return f"trio://run/weights/{kind}-step-00000002"
+    if destination == "config":
+        return "CONFIG"
+    if destination == "set":
+        return "training.max_steps=2"
+    if destination == "report_to":
+        return "none"
+    if destination == "dataset_columns":
+        return '{"source":"prompt"}'
+    if destination == "dataset_strict" or destination.endswith("_shuffle") or destination in {
+        "completion_only_loss",
+        "assistant_only_loss",
+        "add_eos_token",
+        "eval_before_train",
+        "eval_after_train",
+        "record_histograms",
+    }:
+        return "true"
+    if destination == "max_length":
+        return "16"
+    if destination == "num_generations":
+        return "2"
+    if destination == "max_tokens":
+        return "4096"
+    if destination == "max_examples":
+        return "2"
+    if destination == "checkpoint":
+        return "trio://sampler/example"
+    if destination == "workflow":
+        return WORKFLOW
+    if destination == "dataset_provider":
+        return "huggingface"
+    if destination == "evaluator":
+        return "exact_match"
+    if destination == "evaluator_config":
+        return "{}"
+    if destination == "temperature" or destination in {
+        "top_p",
+        "sampling_timeout",
+        "tool_timeout",
+        "episode_timeout",
+        "learning_rate",
+        "adam_eps",
+        "grad_clip_norm",
+        "weight_decay",
+        "eps_clip",
+        "kl_coef",
+    }:
+        return "0.5"
+    if action.choices:
+        return str(next(iter(action.choices)))
+    if action.type is int:
+        return "2"
+    if action.type is float:
+        return "0.5"
+    converter = getattr(action.type, "__name__", "")
+    if converter == "_boolean":
+        return "true"
+    if converter == "_json_mapping" or converter == "safe_load":
+        return "{}"
+    if converter == "_report_target":
+        return "none"
+    if converter == "Path":
+        return "/tmp/triotune-parameter-matrix"
+    return "value"
+
+
+def _sft_args(option, destination, value):
+    legacy_dests = {
+        "dataset",
+        "dataset_split",
+        "dataset_max_examples",
+        "dataset_shuffle",
+        "eval_dataset",
+        "eval_dataset_split",
+        "eval_max_examples",
+    }
+    args = ["sft", "--base-model", "model"]
+    if destination in {"eval_dataset", "eval_dataset_split", "eval_max_examples"}:
+        args.extend(["--dataset", "train.jsonl", "--eval-dataset", "valid.jsonl"])
+    elif destination in legacy_dests:
+        args.extend(["--dataset", "train.jsonl"])
+    elif option == "--split-dataset-ratio":
+        args.extend(["--train-dataset", "train.jsonl"])
+    elif option != "--config":
+        args.extend(["--train-dataset", "train.jsonl", "--valid-dataset", "valid.jsonl"])
+    args.append(option)
+    if value is not None:
+        args.append(value)
+    return args
+
+
+def _trainer_args(path, algorithm, option, value):
+    args = [
+        *path,
+        "--algorithm",
+        algorithm,
+        "--base-model",
+        "model",
+        "--train-dataset",
+        "train.jsonl",
+    ]
+    if path[0] == "agent":
+        args.extend(["--workflow", WORKFLOW])
+    if algorithm == "opd":
+        args.extend(["--teacher-model", "teacher"])
+    args.append(option)
+    if value is not None:
+        args.append(value)
+    return args
+
+
+class CLIParameterMatrixTests(unittest.TestCase):
+    def test_every_sft_option_builds_a_typed_configuration(self):
+        parser = build_parser()
+        option_parser = _subparser(parser, ("sft",))
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "config.yaml"
+            config_path.write_text("checkpoint: {}\n", encoding="utf-8")
+            for action in option_parser._actions:
+                for option in action.option_strings:
+                    if option in ("-h", "--help"):
+                        continue
+                    with self.subTest(option=option):
+                        value = _sample_value(action)
+                        if action.dest == "config":
+                            value = str(config_path)
+                        args = _sft_args(option, action.dest, value)
+                        if action.dest == "config":
+                            args.extend(["--train-dataset", "train.jsonl"])
+                        with contextlib.redirect_stderr(io.StringIO()):
+                            namespace = parser.parse_args(args)
+                        config = build_sft_config(namespace)
+                        self.assertIsInstance(config, SFTConfig)
+
+    def test_every_rl_and_agent_train_option_builds_typed_configs(self):
+        algorithms = (*PPOConfig.ALGORITHMS, "dpo", "opd")
+        for path, selected in (
+            (("rl", "train"), algorithms),
+            (("agent", "train"), (*PPOConfig.ALGORITHMS, "opd")),
+        ):
+            for algorithm in selected:
+                parser = build_parser(algorithm)
+                option_parser = _subparser(parser, path)
+                for action in option_parser._actions:
+                    for option in action.option_strings:
+                        if option in ("-h", "--help"):
+                            continue
+                        with self.subTest(command=path, algorithm=algorithm, option=option):
+                            value = _sample_value(action, algorithm=algorithm)
+                            if action.dest == "set":
+                                value = "training.max_steps=2"
+                            if action.dest == "config":
+                                value = "tests/configs/checkpoint.yaml"
+                            args = _trainer_args(path, algorithm, option, value)
+                            with contextlib.redirect_stderr(io.StringIO()):
+                                namespace = parser.parse_args(args)
+                                config, *_ = resolve_settings(
+                                    namespace,
+                                    agent=path[0] == "agent",
+                                    options=AGENT_OPTIONS if path[0] == "agent" else None,
+                                )
+                            self.assertIsInstance(
+                                config,
+                                DPOConfig
+                                if namespace.algorithm == "dpo"
+                                else OPDConfig
+                                if namespace.algorithm == "opd"
+                                else PPOConfig,
+                            )
+
+    def test_every_eval_and_infer_option_builds_a_typed_configuration(self):
+        parser = build_parser()
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "policy.yaml"
+            for command, options, config_type in (
+                ("eval", EVAL_OPTIONS, EvalConfig),
+                ("infer", INFER_OPTIONS, InferConfig),
+            ):
+                if command == "eval":
+                    config_path.write_text(
+                        "model: {base_model: model}\ndataset: {source: data.jsonl, split: test}\n",
+                        encoding="utf-8",
+                    )
+                else:
+                    config_path.write_text(
+                        "model: {base_model: model}\nprompt: hello\n",
+                        encoding="utf-8",
+                    )
+                option_parser = _subparser(parser, (command,))
+                for action in option_parser._actions:
+                    for option in action.option_strings:
+                        if option in ("-h", "--help"):
+                            continue
+                        with self.subTest(command=command, option=option):
+                            value = _sample_value(action)
+                            if action.dest == "set":
+                                value = "sampling.seed=7"
+                            if action.dest == "config":
+                                value = str(config_path)
+                            agent_option = action.dest in {
+                                "workflow",
+                                "max_concurrency",
+                                "max_turns",
+                                "max_tokens_per_turn",
+                                "max_generated_tokens",
+                                "max_context_tokens",
+                                "sampling_timeout",
+                                "tool_timeout",
+                                "episode_timeout",
+                                "episodes_per_task",
+                            }
+                            args = [command, "--base-model", "model"]
+                            dataset_option = action.dest in {
+                                "dataset",
+                                "dataset_split",
+                                "dataset_subset",
+                                "dataset_provider",
+                                "dataset_revision",
+                                "dataset_columns",
+                                "max_examples",
+                            }
+                            if command == "infer":
+                                if dataset_option:
+                                    args.extend(
+                                        ["--dataset", "data.jsonl", "--dataset-split", "test"]
+                                    )
+                                elif agent_option:
+                                    args.extend([
+                                        "--task-type", "agent", "--dataset", "data.jsonl",
+                                        "--dataset-split", "test", "--workflow", WORKFLOW,
+                                    ])
+                                else:
+                                    args.extend(["--prompt", "hello"])
+                            else:
+                                args.extend(["--dataset", "data.jsonl", "--dataset-split", "test"])
+                                if agent_option:
+                                    args.extend(["--task-type", "agent", "--workflow", WORKFLOW])
+                                    args[args.index("test")] = "eval"
+                                if action.dest == "benchmark" and value == "webshop":
+                                    args.extend(
+                                        [
+                                            "--task-type",
+                                            "agent",
+                                            "--dataset-split",
+                                            "eval",
+                                            "--workflow",
+                                            WORKFLOW,
+                                        ]
+                                    )
+                            if action.dest == "checkpoint":
+                                args.extend(["--model-source", "checkpoint"])
+                            if action.dest == "model_source" and value == "checkpoint":
+                                args.extend(["--checkpoint", "trio://sampler/example"])
+                            args.append(option)
+                            if value is not None:
+                                args.append(value)
+                            with contextlib.redirect_stderr(io.StringIO()):
+                                namespace = parser.parse_args(args)
+                                settings = load_policy_settings(namespace, options=options)
+                                if command == "eval" and settings.get("benchmark") == "webshop":
+                                    settings["dataset"]["split"] = "eval"
+                                config = config_type(
+                                    **resolve_policy_fields(
+                                        settings, require_split=command == "eval"
+                                    )
+                                )
+                            self.assertIsInstance(config, config_type)
+
+    def test_every_agent_probe_option_builds_a_typed_configuration(self):
+        parser = build_parser()
+        option_parser = _subparser(parser, ("agent", "probe"))
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "probe.yaml"
+            config_path.write_text("model: {base_model: model}\n", encoding="utf-8")
+            for action in option_parser._actions:
+                for option in action.option_strings:
+                    if option in ("-h", "--help"):
+                        continue
+                    with self.subTest(option=option):
+                        value = _sample_value(action)
+                        live = action.dest in {"checkpoint", "dataset", "dataset_split"} or (
+                            action.dest == "live" and option == "--live"
+                        )
+                        args = ["agent", "probe", "--base-model", "model"]
+                        if live:
+                            args.extend([
+                                "--live", "--dataset", "tasks.jsonl",
+                                "--workflow", WORKFLOW,
+                            ])
+                        if action.dest == "config":
+                            value = str(config_path)
+                        if action.dest == "set":
+                            value = "agent.max_concurrency=2"
+                        if action.dest == "checkpoint" and live:
+                            value = "trio://sampler/example"
+                        args.append(option)
+                        if value is not None:
+                            args.append(value)
+                        with contextlib.redirect_stderr(io.StringIO()):
+                            namespace = parser.parse_args(args)
+                            config = resolve_probe_settings(namespace)
+                        self.assertIsInstance(config, ProbeConfig)
+                        self.assertEqual(config.task_type, "agent")
+
+    def test_python_config_objects_round_trip_every_public_field(self):
+        configs = (
+            SFTConfig(),
+            *(PPOConfig.for_algorithm(name) for name in PPOConfig.ALGORITHMS),
+            DPOConfig(),
+            OPDConfig(teacher={"name": "teacher"}),
+        )
+        for config in configs:
+            with self.subTest(
+                config=type(config).__name__,
+                algorithm=getattr(config, "algorithm_name", None),
+            ):
+                serialized = asdict(config)
+                self.assertEqual(type(config)(**serialized), config)
+        agent = AgentConfig()
+        self.assertEqual(AgentConfig.from_dict(agent.to_dict()), agent)
