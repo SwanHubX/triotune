@@ -162,13 +162,14 @@ class SamplerWeightClientTests(unittest.TestCase):
         service = SimpleNamespace(
             create_training_client_from_state_async=AsyncMock(return_value=object())
         )
-        manager = TrainingCheckpoint(
-            config,
-            "sft",
-            [{"input_ids": [1], "labels": [1]}],
-            None,
-            identity={"model": "policy", "lora_rank": 8},
-        )
+        with patch("triotune.api.cli_args.version", return_value="0.2.12"):
+            manager = TrainingCheckpoint(
+                config,
+                "sft",
+                [{"input_ids": [1], "labels": [1]}],
+                None,
+                identity={"model": "policy", "lora_rank": 8},
+            )
 
         asyncio.run(
             manager.create_client_async(
