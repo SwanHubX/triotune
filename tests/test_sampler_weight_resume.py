@@ -12,10 +12,11 @@ from triotune.utils.checkpoint import TrainingCheckpoint, training_checkpoint_ur
 
 class SamplerWeightConfigurationTests(unittest.TestCase):
     def test_sampler_uri_is_validated_and_cannot_mix_with_manifest_resume(self):
-        self.assertEqual(
-            CheckpointConfig(weights_from="trio://sampler/step-1").weights_from,
-            "trio://sampler/step-1",
-        )
+        with patch("triotune.api.cli_args.version", return_value="0.2.12"):
+            self.assertEqual(
+                CheckpointConfig(weights_from="trio://sampler/step-1").weights_from,
+                "trio://sampler/step-1",
+            )
         for value in ("weights/step-1", "trio://"):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 CheckpointConfig(weights_from=value)
@@ -23,6 +24,43 @@ class SamplerWeightConfigurationTests(unittest.TestCase):
             CheckpointConfig(
                 resume_from="state.json",
                 weights_from="trio://sampler/step-1",
+            )
+
+    def test_sampler_uri_requires_pytrio_012_before_client_setup(self):
+        for installed in ("0.2.9", "0.2.10", "0.2.11", "0.2.12rc1"):
+            with (
+                self.subTest(installed=installed),
+                patch("triotune.api.cli_args.version", return_value=installed),
+                self.assertRaisesRegex(ValueError, "requires PyTRIO >=0.2.12"),
+            ):
+                CheckpointConfig(weights_from="trio://sampler/step-1")
+
+    def test_sampler_uri_version_guard_does_not_affect_train_resume_or_defaults(self):
+        with patch("triotune.api.cli_args.version", return_value="0.2.11"):
+            self.assertIsNone(CheckpointConfig().weights_from)
+            self.assertEqual(
+                CheckpointConfig(
+                    resume_from="trio://run/weights/sft-step-00000002"
+                ).resume_from,
+                "trio://run/weights/sft-step-00000002",
+            )
+
+    def test_mutating_weights_from_after_config_creation_is_still_guarded(self):
+        config = SFTConfig(
+            model={"name": "policy", "lora_rank": 8},
+            training={"max_steps": 1, "batch_size": 1},
+        )
+        config.checkpoint.weights_from = "trio://sampler/step-1"
+        with (
+            patch("triotune.api.cli_args.version", return_value="0.2.11"),
+            self.assertRaisesRegex(ValueError, "requires PyTRIO >=0.2.12"),
+        ):
+            TrainingCheckpoint(
+                config,
+                "sft",
+                [{"input_ids": [1], "labels": [1]}],
+                None,
+                identity={"model": "policy", "lora_rank": 8},
             )
 
     def test_train_checkpoint_uri_exposes_algorithm_and_step(self):
@@ -95,7 +133,10 @@ class SamplerWeightClientTests(unittest.TestCase):
         client.get_tokenizer.return_value = object()
         service.create_training_client_from_state.return_value = client
 
-        with patch("triotune.trainer.sft_trainer.trio.ServiceClient", return_value=service):
+        with (
+            patch("triotune.api.cli_args.version", return_value="0.2.12"),
+            patch("triotune.trainer.sft_trainer.trio.ServiceClient", return_value=service),
+        ):
             trainer = SFTTrainer(
                 args=SFTConfig(
                     model={"name": "policy", "lora_rank": 8},
@@ -112,11 +153,12 @@ class SamplerWeightClientTests(unittest.TestCase):
 
     def test_async_factory_uses_weights_only_path(self):
         uri = "trio://sampler/ppo-step-00000020"
-        config = SFTConfig(
-            model={"name": "policy", "lora_rank": 8},
-            training={"max_steps": 1, "batch_size": 1},
-            checkpoint={"weights_from": uri},
-        )
+        with patch("triotune.api.cli_args.version", return_value="0.2.12"):
+            config = SFTConfig(
+                model={"name": "policy", "lora_rank": 8},
+                training={"max_steps": 1, "batch_size": 1},
+                checkpoint={"weights_from": uri},
+            )
         service = SimpleNamespace(
             create_training_client_from_state_async=AsyncMock(return_value=object())
         )

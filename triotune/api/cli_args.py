@@ -27,10 +27,12 @@ algorithm implementations do not need duplicate legacy branches.
 from __future__ import annotations
 
 import math
+import re
 import warnings
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields
+from importlib.metadata import PackageNotFoundError, version
 from typing import Any, ClassVar, Literal
 
 _MISSING = object()
@@ -91,6 +93,25 @@ def _non_empty_string(name: str, value: Any) -> None:
 
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{name} must be a non-empty string.")
+
+
+def _validate_sampler_resume_version() -> None:
+    """Require the first PyTRIO release that supports sampler-weight sources."""
+    try:
+        installed = version("pytrio")
+    except PackageNotFoundError as error:
+        raise ValueError(
+            "checkpoint.weights_from requires PyTRIO >=0.2.12."
+        ) from error
+    match = re.fullmatch(
+        r"(\d+)\.(\d+)\.(\d+)(?:\.post\d+)?(?:\+[A-Za-z0-9.-]+)?",
+        installed,
+    )
+    if match is None or tuple(map(int, match.groups())) < (0, 2, 12):
+        raise ValueError(
+            "checkpoint.weights_from requires PyTRIO >=0.2.12, "
+            f"but {installed} is installed. Upgrade PyTRIO to use sampler weights."
+        )
 
 
 def _chat_template_options(options: Any, reserved: set[str]) -> None:
@@ -718,6 +739,8 @@ class CheckpointConfig:
             or not self.weights_from[7:].strip()
         ):
             raise ValueError("checkpoint.weights_from must be a non-empty trio:// URI.")
+        if self.weights_from is not None:
+            _validate_sampler_resume_version()
 
 
 @dataclass(slots=True)

@@ -18,6 +18,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from ..api.cli_args import _validate_sampler_resume_version
 from ..api.client_api import call, call_async
 from .dataloader import dataset_identity, training_rows, training_rows_from_cursor
 from .scheduler import optimizer_horizons, scheduler_state
@@ -420,6 +421,8 @@ class TrainingCheckpoint:
         self.bootstrap_uri = None
         self.remote_resume_step = None
         self.weights_uri = config.checkpoint.weights_from
+        if self.weights_uri is not None:
+            _validate_sampler_resume_version()
         self.started = False
         self.in_train_loop = False
         self.saved_step = None

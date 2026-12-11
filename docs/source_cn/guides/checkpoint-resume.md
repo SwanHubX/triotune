@@ -47,7 +47,8 @@ checkpoint:
 - save_every: 0 只在成功训练结束时导出。
 - 省略 ttl_seconds 或设为 null 都表示由 PyTRIO 决定保留期限；设置正整数可按秒指定期限。
 
-sampler checkpoint 只包含推理权重：PPO 系列导出 actor，OPD 导出 student，
+sampler 权重续训需要 PyTRIO 0.2.12 或更高版本。sampler checkpoint 只包含推理权重：
+PPO 系列导出 actor，OPD 导出 student，
 不包含 optimizer 或 critic 状态。将训练 checkpoint URI 设置到
 `checkpoint.resume_from` 可直接从 PyTRIO 恢复 optimizer，并根据 URI 中的 step
 和 batch size 推算数据游标；恢复时应使用相同顺序的数据集和 batch size。这种方式

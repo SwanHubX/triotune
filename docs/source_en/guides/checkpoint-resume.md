@@ -48,9 +48,10 @@ nested `checkpoint.sampler` block independently exports inference weights:
 - Omitting ttl_seconds or setting it to null delegates retention to PyTRIO;
   set a positive number of seconds to request an explicit lifetime.
 
-Sampler exports contain only inference weights: PPO-family trainers export the
-actor, and OPD exports the student. They do not contain optimizer or critic
-state. Set `checkpoint.resume_from` to a Train checkpoint URI to restore the
+Sampler-weight initialization requires PyTRIO 0.2.12 or newer. Sampler exports
+contain only inference weights: PPO-family trainers export the actor, and OPD
+exports the student. They do not contain optimizer or critic state. Set
+`checkpoint.resume_from` to a Train checkpoint URI to restore the
 optimizer directly from PyTRIO. This restores the step encoded in the URI and
 estimates the data cursor as `step * batch_size`; use the same ordered dataset
 and batch size. A PPO Train URI restores the actor; its critic starts a fresh

@@ -64,7 +64,7 @@ uv run triotune sft --config sft-demo.yaml --learning-rate 5e-5 --print-config
 | evaluation.after_train | 训练结束后用独立的验证文件运行一次验证。 |
 | checkpoint.sampler | 开启导出且保存间隔为零时，在训练正常结束后保存用于推理的 sampler 权重。 |
 | checkpoint.resume_from | 从本地 manifest 或 PyTRIO Train checkpoint URI 恢复。Train URI 恢复优化器，并根据 URI 和 batch size 推算 step/数据位置。 |
-| checkpoint.weights_from | 使用 `trio://` sampler 权重 URI 初始化新的训练 client。优化器和运行状态从零开始，不能与 checkpoint.resume_from 同时使用。 |
+| checkpoint.weights_from | 需要 PyTRIO >=0.2.12。使用 `trio://` sampler 权重 URI 初始化新的训练 client。优化器和运行状态从零开始，不能与 checkpoint.resume_from 同时使用。 |
 
 要查询某个命令的完整参数和默认值，结合命令帮助与配方的生效配置一起看。[CLI 参考](./cli.md) · [权重导出与续训状态](../guides/checkpoint-resume.md)
 
