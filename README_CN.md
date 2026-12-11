@@ -46,6 +46,7 @@ Triotune 提供 Python 训练器和命令行配方，支持监督微调、强化
 
 ## 📰 项目动态
 
+- **0.1.5 · 2026-12-11** 新增 RL 和 AgentRL 训练、推理与评测命令，支持 PPO 和 AgentRL 的异步 rollout 调度、TensorBoard 报告，以及从采样权重启动训练。 [发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.5)
 - **0.1.4 · 2026-12-07** 新增 SFT CLI 和 Python 3.10 支持，并加入 ReViSQL、WebShop OPD、采样 checkpoint 和 GiGPO 示例。
 - **0.1.3 · 2026-10-27** 新增多轮 AgentRL、工具执行、轨迹对齐和 OpenAI 集成。
 
@@ -55,7 +56,7 @@ Triotune 提供 Python 训练器和命令行配方，支持监督微调、强化
 
 ### 从 PyPI 安装
 
-已发布的 Triotune 0.1.4 包含 SFT CLI。你需要 Python 3.10 或更高版本，以及能够访问目标模型的 PyTRIO 账号。
+PyPI 包提供 SFT、RL 和 AgentRL 训练、推理与评测命令。你需要 Python 3.10 或更高版本，以及能够访问目标模型的 PyTRIO 账号。
 
 ```bash
 python -m pip install triotune
@@ -64,7 +65,7 @@ trio login
 
 ### 从源码安装
 
-要运行仓库中的配方，或使用下文的 RL、AgentRL、推理和评测命令，请通过 uv 安装源码环境。 [安装 uv](https://docs.astral.sh/uv/getting-started/installation/)
+要运行仓库自带的配方和示例，请通过 uv 安装源码环境。 [安装 uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```bash
 git clone https://github.com/SwanHubX/triotune.git
