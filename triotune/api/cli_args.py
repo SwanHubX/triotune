@@ -685,6 +685,10 @@ class CheckpointConfig:
             state and local data/RNG/accounting progress; bare weight URIs are
             insufficient. Model, optimizer, evaluation and ordered data identity
             must match. max_steps is the total target, not extra update count.
+        weights_from (`str` or `None`, default `None`):
+            PyTRIO sampler-weight URI used to initialize a new training client.
+            This restores model weights only; optimizer, data and runtime state
+            start from zero.
     """
 
     save_every: int = 0
@@ -693,16 +697,26 @@ class CheckpointConfig:
     # cursor, evaluation, random streams, and accounting as one transaction.
     state_dir: str | None = None
     resume_from: str | None = None
+    weights_from: str | None = None
     sampler: SamplerCheckpointConfig = field(default_factory=SamplerCheckpointConfig)
 
     def __post_init__(self) -> None:
         self.sampler = _coerce_module(self.sampler, SamplerCheckpointConfig)
         self.sampler.__post_init__()
         _integer("save_every", self.save_every, minimum=0)
-        for name in ("state_dir", "resume_from"):
+        for name in ("state_dir", "resume_from", "weights_from"):
             value = getattr(self, name)
             if value is not None:
                 _non_empty_string(f"checkpoint.{name}", value)
+        if self.resume_from is not None and self.weights_from is not None:
+            raise ValueError(
+                "checkpoint.resume_from and checkpoint.weights_from are mutually exclusive."
+            )
+        if self.weights_from is not None and (
+            not self.weights_from.startswith("trio://")
+            or not self.weights_from[7:].strip()
+        ):
+            raise ValueError("checkpoint.weights_from must be a non-empty trio:// URI.")
 
 
 @dataclass(slots=True)

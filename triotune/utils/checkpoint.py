@@ -406,6 +406,7 @@ class TrainingCheckpoint:
         self.config, self.algorithm = config, algorithm
         self.loaded = None
         self.bootstrap_uri = None
+        self.weights_uri = config.checkpoint.weights_from
         self.started = False
         self.in_train_loop = False
         self.saved_step = None
@@ -688,6 +689,10 @@ class TrainingCheckpoint:
 
     def bootstrap_remote_optimizer(self, uri: str) -> None:
         """Use one legacy remote optimizer snapshot before local manifests exist."""
+        if self.weights_uri:
+            raise ValueError(
+                "Remote optimizer bootstrap cannot be combined with sampler weights."
+            )
         if not self.enabled or self.loaded is not None or self.started:
             raise ValueError(
                 "Remote optimizer bootstrap requires a new enabled checkpoint manager."
@@ -746,6 +751,12 @@ class TrainingCheckpoint:
                 "create_training_client_from_state_with_optimizer",
                 path=self.bootstrap_uri,
             )
+        if self.weights_uri:
+            return call(
+                service,
+                "create_training_client_from_state",
+                path=self.weights_uri,
+            )
         return service.create_lora_training_client(**kwargs)
 
     async def create_client_async(self, service, *, component="actor", **kwargs):
@@ -763,6 +774,16 @@ class TrainingCheckpoint:
                 "create_training_client_from_state_with_optimizer",
                 path=self.bootstrap_uri,
             )
+        if self.weights_uri:
+            if component == "actor":
+                return await call_async(
+                    service,
+                    "create_training_client_from_state",
+                    path=self.weights_uri,
+                )
+            # Sampler exports contain actor weights only. PPO critics start a
+            # fresh LoRA run while the actor is initialized from the export.
+            return await call_async(service, "create_lora_training_client", **kwargs)
         return await call_async(service, "create_lora_training_client", **kwargs)
 
     def restore(self, trainer):

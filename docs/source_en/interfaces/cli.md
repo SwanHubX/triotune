@@ -106,7 +106,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --max-length, --completion-only-loss, --assistant-only-loss, --add-eos-token | Sequence truncation, supervision masks, and EOS behavior. Truncation must leave at least one supervised token. |
 | --max-in-flight | Maximum number of queued batches; this does not mean concurrent optimizer updates. |
 | --eval-steps, --eval-before-train, --eval-after-train, --eval-batch-size, --eval-max-batches | Evaluation frequency, evaluation before/after training, rows per evaluation request, and maximum batches per evaluation pass. Periodic evaluation requires validation data. |
-| --save-steps, --state-dir, --resume-from | Full training-state checkpoint frequency, state directory, and training resume manifest. A resume input must be a compatible training state. |
+| --save-steps, --state-dir, --resume-from, --weights-from | Full training-state checkpoint frequency, state directory, exact resume manifest, and sampler-weight initialization URI. `--weights-from` starts optimizer and runtime state from zero. |
 | --report-to, --run-name, --log-dir, --logging-steps, --record-histograms | SwanLab/TensorBoard/disabled reporting, run name, log directory, logging frequency, and TensorBoard input-length histograms. Boolean options use true/false. |
 | --stop-after-step | End the current training call after the specified global step. Resuming later requires a compatible full training-state checkpoint. |
 | --print-config | Print the effective SFT configuration without constructing a trainer. |
@@ -167,7 +167,7 @@ See how to prepare prompt-only rows, choose the token budget, and read validatio
 | --base-model, --lora-rank | Student/policy base model and LoRA rank. |
 | --batch-size, --max-steps, --seed, --learning-rate | Training batch, update limit, seed, and learning rate. |
 | --eval-steps, --save-steps, --sampler-save-steps | Evaluation, full training-state checkpoint, and sampleable sampler checkpoint intervals. |
-| --state-dir, --resume-from | Full training-state directory and resume manifest. Resume is validated by algorithm; a sampler URI is not a training resume. |
+| --state-dir, --resume-from, --weights-from | Full training-state directory, exact resume manifest, and sampler-weight initialization URI. `--resume-from` restores a manifest; `--weights-from` starts a new run from model weights. |
 | --output-dir, --run-name, --report-to | Run artifact directory, run name, and reporting target. |
 | --stop-after-step | End the current run after the specified update count. Resuming requires a compatible full training-state checkpoint; an asynchronous PPO pause requires one. |
 | --async-rollouts, --no-async-rollouts | Enable/disable rollout prefetch for PPO-family algorithms. DPO and OPD do not support it. Configure capacity and staleness as rollout.rollout_prefetch_capacity and rollout.max_policy_staleness. |

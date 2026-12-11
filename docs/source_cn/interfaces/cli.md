@@ -106,7 +106,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --max-length、--completion-only-loss、--assistant-only-loss、--add-eos-token | 序列截断、监督 mask 和 EOS 行为。截断后至少要留下一个监督 token。 |
 | --max-in-flight | 限制排队中的 batch 数，不代表 optimizer 并发更新。 |
 | --eval-steps、--eval-before-train、--eval-after-train、--eval-batch-size、--eval-max-batches | 验证频率、训练前/后验证、每个验证请求的行数和每次验证最多 batch 数。周期验证需要验证数据。 |
-| --save-steps、--state-dir、--resume-from | 完整训练状态的保存频率、状态目录和训练恢复 manifest。resume 输入必须是兼容的训练状态。 |
+| --save-steps、--state-dir、--resume-from、--weights-from | 完整训练状态保存频率、状态目录、精确续训 manifest 和 sampler 权重初始化 URI。`--weights-from` 会让优化器和运行状态从零开始。 |
 | --report-to、--run-name、--log-dir、--logging-steps、--record-histograms | SwanLab/TensorBoard/关闭 reporting、运行名、日志目录、写入周期和 TensorBoard 输入长度 histogram。布尔参数使用 true/false。 |
 | --stop-after-step | 在指定 global step 后结束本次训练调用。要从该状态继续训练，需配置并使用兼容的完整训练状态 checkpoint。 |
 | --print-config | 打印有效 SFT 配置，不创建 trainer。 |
@@ -167,7 +167,7 @@ OPD 数据行需要 prompt，且需要有效 teacher 配置。除公共参数外
 | --base-model、--lora-rank | 学生/策略基础模型和 LoRA rank。 |
 | --batch-size、--max-steps、--seed、--learning-rate | 训练 batch、更新步数、seed 和学习率。 |
 | --eval-steps、--save-steps、--sampler-save-steps | 验证、训练状态 checkpoint 和可采样 sampler checkpoint 的保存频率。 |
-| --state-dir、--resume-from | 完整训练状态保存目录和训练恢复 manifest。训练恢复按算法校验，不能将 sampler URI 当作训练 resume。 |
+| --state-dir、--resume-from、--weights-from | 完整训练状态保存目录、精确续训 manifest 和 sampler 权重初始化 URI。`--resume-from` 恢复 manifest，`--weights-from` 从模型权重开启新运行。 |
 | --output-dir、--run-name、--report-to | 运行产物目录、运行名和 reporting 目标。 |
 | --stop-after-step | 在指定更新数后暂停；异步训练暂停须配置完整 checkpoint。 |
 | --async-rollouts、--no-async-rollouts | PPO-family 开启/关闭 rollout prefetch；DPO、OPD 不支持。capacity 和 staleness 在配置中设为 rollout.rollout_prefetch_capacity、rollout.max_policy_staleness。 |

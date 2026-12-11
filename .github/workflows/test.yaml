@@ -49,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pytrio-version: ['0.2.9', '0.2.10', '0.2.11', 'latest']
+        pytrio-version: ['0.2.9', '0.2.10', '0.2.11', '0.2.12', 'latest']
     env:
       UV_DEFAULT_INDEX: https://pypi.org/simple
 
@@ -75,7 +75,7 @@ jobs:
           PYTRIO_VERSION: ${{ matrix.pytrio-version }}
         run: |
           if [ "$PYTRIO_VERSION" = latest ]; then
-            uv pip install --upgrade 'pytrio>=0.2.9,<0.3'
+            uv pip install --upgrade 'pytrio>=0.2.9'
           else
             uv pip install "pytrio==$PYTRIO_VERSION"
           fi
@@ -115,6 +115,6 @@ jobs:
           "$RUNNER_TEMP/triotune-wheel-test/bin/python" -m pip check
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/triotune-wheel-test/bin/python" -c \
-            "from importlib.metadata import metadata, version; import triotune, triotune.cli, pytrio; requirements = metadata('triotune').get_all('Requires-Dist'); assert 'pytrio<0.3,>=0.2.9' in requirements; print(triotune.__name__, version('pytrio'))"
+            "from importlib.metadata import metadata, version; import triotune, triotune.cli, pytrio; requirements = metadata('triotune').get_all('Requires-Dist'); assert 'pytrio>=0.2.9' in requirements; print(triotune.__name__, version('pytrio'))"
           "$RUNNER_TEMP/triotune-wheel-test/bin/triotune" --help
           "$RUNNER_TEMP/triotune-wheel-test/bin/triotune" sft --help

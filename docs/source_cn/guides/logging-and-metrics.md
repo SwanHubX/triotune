@@ -39,7 +39,7 @@
 
 ## Checkpoint
 
-推理和评测使用 `sampler_checkpoint_path` 中的 sampler URI，同时提供原基础模型 ID。要继续训练，将完整训练状态清单传给 `checkpoint.resume_from`。该清单指向云端状态，并记录续训所需的进度。[保存与断点续训](./checkpoint-resume.md)
+推理和评测使用 `sampler_checkpoint_path` 中的 sampler URI，同时提供原基础模型 ID。要精确继续训练进度，将完整训练状态清单传给 `checkpoint.resume_from`。要从这些 sampler 权重开启新的训练，将 URI 设置到 `checkpoint.weights_from`。该清单指向云端状态，并记录续训所需的进度。[保存与断点续训](./checkpoint-resume.md)
 
 ## 落盘输入
 

@@ -3,7 +3,7 @@
 [English](../../source_en/guides/checkpoint-resume.md)
 [文档目录](../index.md)
 
-PyTRIO 将模型和优化器状态保存在云端。启用进度保存后，Triotune 会生成本地 JSON 清单，记录对应的云端 checkpoint 和训练进度。恢复训练时，将 checkpoint.resume_from 设置为这份清单的路径。
+PyTRIO 将模型和优化器状态保存在云端。启用进度保存后，Triotune 会生成本地 JSON 清单，记录对应的云端 checkpoint 和训练进度。要精确恢复训练进度，将 checkpoint.resume_from 设置为这份清单的路径。要从已导出的 sampler 权重开启新的训练，将 checkpoint.weights_from 设置为 sampler URI。
 
 ## 1. 准备环境和数据
 
@@ -29,6 +29,7 @@ checkpoint:
   save_every: 2
   state_dir: output/checkpoints/sft-demo
   resume_from: null
+  weights_from: null
   sampler:
     enabled: true
     save_every: 2
@@ -47,8 +48,22 @@ checkpoint:
 - 省略 ttl_seconds 或设为 null 都表示由 PyTRIO 决定保留期限；设置正整数可按秒指定期限。
 
 sampler checkpoint 只包含推理权重：PPO 系列导出 actor，OPD 导出 student，
-不包含 optimizer 或 critic 状态，也不能替代 `resume_from` 使用的 JSON 清单。
-接受 `--config` 的启动命令会从对应 YAML 读取这些字段，应编辑 YAML，而不是给命令追加单独的 sampler flag。
+不包含 optimizer 或 critic 状态。将 sampler URI 设置到
+`checkpoint.weights_from` 可以用这些权重初始化新的训练 client；新运行的
+step、数据游标、RNG 和 optimizer 状态都从零开始。PPO 启用 critic 时，actor
+加载 sampler 权重，critic 创建新的 client。`weights_from` 与 `resume_from`
+不能同时使用。接受 `--config` 的启动命令会从对应 YAML 读取这些字段，应编辑 YAML，
+而不是给命令追加单独的 sampler flag。
+
+例如，从已导出的 sampler checkpoint 开启新的 SFT 训练：
+
+```yaml
+checkpoint:
+  weights_from: trio://run_17sazsvt3aqy/sampler_weights/sft-sampler-step-00000020
+```
+
+这是权重初始化，不是精确续训。需要恢复 optimizer、数据位置和运行计数时，使用
+`resume_from`。CLI 可使用 `--weights-from` 传入 URI，也可在 YAML 中配置该字段。
 
 ## 3. 运行一个完整的 SFT 示例
 

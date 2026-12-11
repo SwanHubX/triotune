@@ -43,6 +43,7 @@ TRAIN_OPTIONS = {
     "sampler_save_steps": (int, ("checkpoint", "sampler", "save_every")),
     "state_dir": (str, ("checkpoint", "state_dir")),
     "resume_from": (str, ("checkpoint", "resume_from")),
+    "weights_from": (str, ("checkpoint", "weights_from")),
     "output_dir": (str, ("output", "output_dir")),
     "run_name": (str, ("reporting", "run_name")),
     "report_to": (str, ("reporting", "report_to")),

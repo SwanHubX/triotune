@@ -82,7 +82,7 @@ uv run trio login
 | Component | Supported range | Recommended or locked | Notes |
 | --- | --- | --- | --- |
 | Python | ≥ 3.10 | 3.12 | CI covers Python 3.10 through 3.14. |
-| PyTRIO | ≥ 0.2.9, < 0.3 | 0.2.11 | CI explicitly tests 0.2.9, 0.2.10, and 0.2.11. |
+| PyTRIO | ≥ 0.2.9 | 0.2.12 | CI explicitly tests 0.2.9, 0.2.10, 0.2.11, 0.2.12, and newer releases. |
 | datasets | 5.0.1 | 5.0.1 | Loads Hugging Face datasets. |
 | modelscope-hub | ≥ 0.4.2, < 0.5 | 0.4.5 | Loads ModelScope datasets. |
 | NumPy | 2.2.6 on Python 3.10<br>2.4.2 on Python 3.11<br>2.5.3 on Python 3.12+ | Selected by Python version | Installed automatically. |

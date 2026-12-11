@@ -34,7 +34,7 @@ class DistributionMetadataTests(unittest.TestCase):
                 "numpy==2.5.3; python_version >= '3.12'",
             }.issubset(project["dependencies"])
         )
-        self.assertIn("pytrio>=0.2.9,<0.3", project["dependencies"])
+        self.assertIn("pytrio>=0.2.9", project["dependencies"])
         self.assertEqual(
             project["scripts"]["triotune"],
             "triotune.cli.main:cli_main",

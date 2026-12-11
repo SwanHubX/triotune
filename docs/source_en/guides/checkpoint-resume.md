@@ -3,7 +3,7 @@
 [中文](../../source_cn/guides/checkpoint-resume.md)
 [Documentation index](../index.md)
 
-PyTRIO saves model and optimizer states in the cloud. When progress saving is enabled, Triotune creates a local JSON manifest that records the corresponding cloud checkpoint and training progress. To resume training, set checkpoint.resume_from to the path of this manifest.
+PyTRIO saves model and optimizer states in the cloud. When progress saving is enabled, Triotune creates a local JSON manifest that records the corresponding cloud checkpoint and training progress. To resume exact training progress, set checkpoint.resume_from to the path of this manifest. To start a new training run from exported sampler weights, set checkpoint.weights_from to the sampler URI.
 
 ## 1. Prepare the environment and data
 
@@ -29,6 +29,7 @@ checkpoint:
   save_every: 2
   state_dir: output/checkpoints/sft-demo
   resume_from: null
+  weights_from: null
   sampler:
     enabled: true
     save_every: 2
@@ -49,9 +50,22 @@ nested `checkpoint.sampler` block independently exports inference weights:
 
 Sampler exports contain only inference weights: PPO-family trainers export the
 actor, and OPD exports the student. They do not contain optimizer or critic
-state and cannot replace the JSON manifest used by `resume_from`. Launchers
-that accept `--config` read these fields from the referenced YAML; edit that
-file rather than adding a separate sampler flag to the command.
+state. Set `checkpoint.weights_from` to a sampler URI to initialize a new
+training client from those weights. The new run starts with step, data cursor,
+RNG, and optimizer state at zero. With PPO critic training, the actor loads the
+sampler weights and the critic starts a fresh client. `weights_from` and
+`resume_from` cannot be used together. Use `--weights-from` on the SFT, RL, or
+Agent training command, or set the field in the YAML configuration.
+
+For example, start a new SFT run from an exported sampler checkpoint:
+
+```yaml
+checkpoint:
+  weights_from: trio://run_17sazsvt3aqy/sampler_weights/sft-sampler-step-00000020
+```
+
+This is weight initialization, not an exact continuation. Use `resume_from`
+when optimizer state, data position, and runtime counters must continue.
 
 ## 3. Run a complete SFT example
 

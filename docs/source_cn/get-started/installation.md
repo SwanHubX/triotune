@@ -2,7 +2,7 @@
 
 [English](../../source_en/get-started/installation.md) · [文档目录](../index.md)
 
-Triotune 支持 Python 3.10 或更高版本，以及 PyTRIO `>=0.2.9,<0.3`。模型执行和优化由 PyTRIO 完成，本地无需安装 CUDA。运行配方需要可访问兼容服务，并拥有对应模型的使用权限。
+Triotune 支持 Python 3.10 或更高版本，以及 PyTRIO `>=0.2.9`。模型执行和优化由 PyTRIO 完成，本地无需安装 CUDA。运行配方需要可访问兼容服务，并拥有对应模型的使用权限。
 
 ## 安装发行包
 
@@ -51,7 +51,7 @@ uv run trio status
 | 组件 | 支持版本 | 说明 |
 | --- | --- | --- |
 | Python | 3.10 或更高版本 | CI 覆盖 Python 3.10 至 3.14。 |
-| PyTRIO | >=0.2.9,<0.3 | CI 覆盖 0.2.9、0.2.10、0.2.11 和最新兼容版本。 |
+| PyTRIO | >=0.2.9 | CI 覆盖 0.2.9、0.2.10、0.2.11、0.2.12 和更高版本。 |
 | datasets | 5.0.1 | 用于 Hugging Face 数据源。 |
 | modelscope-hub | >=0.4.2,<0.5 | 用于 ModelScope 数据源。 |
 | NumPy | 按 Python 版本锁定 | Python 3.10 使用 2.2.6，3.11 使用 2.4.2，3.12 及以上使用 2.5.3。 |
