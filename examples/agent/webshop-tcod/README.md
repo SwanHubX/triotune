@@ -2,6 +2,8 @@
 
 [![Zhihu Tutorial](https://img.shields.io/badge/Zhihu-WebShop_Tutorial-0084FF?style=flat-square&logo=zhihu&logoColor=white)](https://zhuanlan.zhihu.com/p/2105967931184116262)
 
+[Documentation index](../../../docs/source_en/index.md) · [AgentRL guide](../../../docs/source_en/services/agentrl/index.md) · [Examples catalog](../../README.md)
+
 This example trains Qwen3.5-4B in the WebShop environment. It includes **GRPO teacher training, vanilla OPD, TCOD-F2B, and TCOD-B2F**. PyTRIO provides model training and inference, while this directory contains the environment adapter, data preparation code, and training entry points.
 
 ## Environment Setup
@@ -180,4 +182,4 @@ The offline test suite does not access model services, Java, or WebShop data:
 bash examples/agent/webshop-tcod/train/scripts/test-agent-opd.sh
 ```
 
-Training outputs are written under output/webshop-opd/, including episode records, metrics, reports, and checkpoint manifests. See the [evaluation guide](eval/README.md) for detailed evaluation definitions.
+Training outputs are written under output/webshop-opd/, including episode records, metrics, reports, and checkpoint manifests. See the [evaluation guide](./eval/README.md) for detailed evaluation definitions.

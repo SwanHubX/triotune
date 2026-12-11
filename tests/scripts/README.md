@@ -1,16 +1,30 @@
 # 训练脚本
 
+[Documentation index](../../docs/source_en/index.md) · [Examples catalog](../../examples/README.md)
+
+## 目录
+
+- [脚本、配置与算法入口](#脚本配置与算法入口)
+- [输入数据集格式](#输入数据集格式)
+- [HH-RLHF DPO 案例](#hh-rlhf-dpo-案例)
+- [GSM8K GRPO 案例](#gsm8k-grpo-案例)
+- [GSM8K PPO 20 步观测案例](#gsm8k-ppo-20-步观测案例)
+- [嬛嬛 SFT 案例](#嬛嬛-sft-案例)
+- [TensorBoard SFT 指标对照](#tensorboard-sft-指标对照)
+- [ms-swift SFT 终端对照](#ms-swift-sft-终端对照)
+- [DeepMath OPD 异步案例](#deepmath-opd-异步案例)
+
 ## 脚本、配置与算法入口
 
 脚本调用 recipe，recipe 读取 YAML 并使用对应算法包的公开入口：
 
 | 启动脚本 | Recipe | 配置 | Python 入口 |
 | --- | --- | --- | --- |
-| [train_grpo_gms8k.sh](./train_grpo_gms8k.sh) | [train_grpo.py](../recipes/train_grpo.py) | [grpo_gms8k.yaml](../configs/grpo_gms8k.yaml) | `PPOConfig.from_modules` (`grpo`) |
-| [train_ppo_gms8k.sh](./train_ppo_gms8k.sh) | [train_ppo.py](../recipes/train_ppo.py) | [ppo_gsm8k.yaml](../configs/ppo_gsm8k.yaml) | `PPOConfig.from_modules` (`ppo`) |
-| [train_dpo_rlhf.sh](./train_dpo_rlhf.sh) | [train_dpo.py](../recipes/train_dpo.py) | [dpo_rlhf.yaml](../configs/dpo_rlhf.yaml) | `triotune.trainer.dpo` |
-| [train_sft_huanhuan.sh](./train_sft_huanhuan.sh) | [train_sft.py](../recipes/train_sft.py) | [sft_huanhuan.yaml](../configs/sft_huanhuan.yaml) | `triotune.trainer.sft` |
-| [train_opd_deepmath.sh](./train_opd_deepmath.sh) | [train_opd.py](../recipes/train_opd.py) | [opd_deepmath.yaml](../configs/opd_deepmath.yaml) | `triotune.trainer.opd` |
+| [train_grpo_gms8k.sh](./train_grpo_gms8k.sh) | [train_grpo.py](../recipes/train_grpo.py) | [grpo_gms8k.yaml](../configs/grpo_gms8k.yaml) | PPOConfig.from_modules (grpo) |
+| [train_ppo_gms8k.sh](./train_ppo_gms8k.sh) | [train_ppo.py](../recipes/train_ppo.py) | [ppo_gsm8k.yaml](../configs/ppo_gsm8k.yaml) | PPOConfig.from_modules (ppo) |
+| [train_dpo_rlhf.sh](./train_dpo_rlhf.sh) | [train_dpo.py](../recipes/train_dpo.py) | [dpo_rlhf.yaml](../configs/dpo_rlhf.yaml) | triotune.trainer.dpo |
+| [train_sft_huanhuan.sh](./train_sft_huanhuan.sh) | [train_sft.py](../recipes/train_sft.py) | [sft_huanhuan.yaml](../configs/sft_huanhuan.yaml) | triotune.trainer.sft |
+| [train_opd_deepmath.sh](./train_opd_deepmath.sh) | [train_opd.py](../recipes/train_opd.py) | [opd_deepmath.yaml](../configs/opd_deepmath.yaml) | triotune.trainer.opd |
 
 各配置的算法段（`grpo`、`dpo`、`sft`、`opd`）与 `swanlab`
 合并为对应的 Config；`[model]` 与 `[data]` 由 recipe 读取。
@@ -43,12 +57,12 @@ OPD 另有 `[teacher]` 配置教师模型，
 {"messages":[{"role":"user","content":"What is 6 times 7? Answer with \\boxed{}."}],"answer":"42","question":"What is 6 times 7?"}
 ```
 
-- `messages`（必填）：字符串、非空的整数 token ID 列表，或非空的对话消息列表；
+- messages（必填）：字符串、非空的整数 token ID 列表，或非空的对话消息列表；
   对话消息的 `role` 和 `content` 应为字符串。
-- `answer`（必填）：字符串形式的参考数值答案，例如 `"42"`。奖励函数提取生成文本
+- answer（必填）：字符串形式的参考数值答案，例如 "42"。奖励函数提取生成文本
   中最后一个 `\boxed{}` 的内容，去掉千位逗号、首尾空白和末尾句点后比较；提示词
   应要求模型用 `\boxed{}` 作答。
-- `question`（可选）：原始问题文本，用作 SwanLab 最终推理样例的标题；省略时使用
+- question（可选）：原始问题文本，用作 SwanLab 最终推理样例的标题；省略时使用
   渲染后的提示词。其他字段可保留在数据行中。
 
 ### DPO
@@ -67,11 +81,11 @@ OPD 另有 `[teacher]` 配置教师模型，
 
 `SFTTrainer` 的每条样本可使用以下一种格式，例如 `{"text":"你好，世界！"}`：
 
-- `text`（或 `dataset_text_field` 指定的字段）：字符串。
-- `messages`：非空聊天消息列表，每条包含非空字符串 `role` 和字符串 `content`。
-- `prompt` 与 `completion`：两者同为字符串或聊天消息列表；默认只对 completion
+- text（或 dataset_text_field 指定的字段）：字符串。
+- messages：非空聊天消息列表，每条包含非空字符串 role 和字符串 content。
+- prompt 与 completion：两者同为字符串或聊天消息列表；默认只对 completion
   计算损失。
-- `input_ids`：非空的非负整数 token 列表；可附等长 `labels`，其中 `-100`
+- input_ids：非空的非负整数 token 列表；可附等长 labels，其中 -100
   表示不参与损失。
 
 
@@ -123,10 +137,10 @@ bash tests/scripts/train_grpo_gms8k.sh --help
 actor-only sampler checkpoint，方便后续验证训推解耦。SwanLab 使用账号默认
 workspace，并记录以下核心指标：
 
-- 耗时：`time/step`、`time/rollout`、`time/eval`、`time/train_runtime`
-- token：`usage/train_tokens_total`、`usage/sample_*_tokens_total`、
+- 耗时：time/step、time/rollout、time/eval、time/train_runtime
+- token：usage/train_tokens_total、usage/sample_*_tokens_total、
   `usage/eval_sample_*_tokens_total`
-- 准确度：`eval/success_rate`（GSM8K boxed answer exact match）
+- 准确度：eval/success_rate（GSM8K boxed answer exact match）
 
 只下载并检查数据，不创建远程训练客户端：
 

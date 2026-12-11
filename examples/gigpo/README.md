@@ -2,9 +2,11 @@
 
 [![Zhihu Tutorial](https://img.shields.io/badge/Zhihu-GiGPO_Tutorial-0084FF?style=flat-square&logo=zhihu&logoColor=white)](https://zhuanlan.zhihu.com/p/2099569957122196987)
 
+[Documentation index](../../docs/source_en/index.md) · [AgentRL guide](../../docs/source_en/services/agentrl/index.md) · [Examples catalog](../README.md)
+
 ## Install the environment
 
-TrioTune requires Python 3.10 or newer. The WebShop simulator also requires Git and
+Triotune requires Python 3.10 or newer. The WebShop simulator also requires Git and
 Java 11. Install the project and the WebShop dependencies from the repository
 root:
 

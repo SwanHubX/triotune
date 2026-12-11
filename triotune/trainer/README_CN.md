@@ -1,13 +1,27 @@
 # Trainer 模块
 
-PPO 算法的组件位于 [ppo/](./ppo/)：上一级的 rl_trainer.py 负责同一异步训练循环，配置可切换
+[文档目录](../../docs/source_cn/index.md) · [English trainer notes](./README.md)
+
+PPO 算法的组件位于 [ppo/](./ppo)：上一级的 rl_trainer.py 负责同一异步训练循环，配置可切换
 PPO、GRPO、RLOO、Dr.GRPO、LitePPO、GSPO、SAPO、CISPO 和 DAPO。
 其算法配置及模块实现保存在该目录；标准 PPO 默认创建独立的 PyTRIO actor/critic 训练客户端，详见接口能力说明。
 
 多轮工具智能体使用 triotune.agentrl 中的 AgentTrainingLoop，通过公开的
 PPOTrainer.create_sampling_snapshot、step 和 publish_metrics 接入相同训练核心。
 执行、动作解析、工具、评分与轨迹导出接口均由 triotune.agentrl 子包公开。
-训练步骤和接口说明见 [AgentRL 文档](../../docs/agenrl/README.md)。
+训练步骤和接口说明见 [AgentRL 文档](../../docs/source_en/services/agentrl/index.md)。
+
+## 目录
+
+- [目录与职责](#目录与职责)
+- [自动运行产物](#自动运行产物)
+- [Trainer 输入数据格式](#trainer-输入数据格式)
+- [Dataset 向 Trainer 传输的标准格式](#dataset-向-trainer-传输的标准格式)
+- [数据集 JSONL 示例](#数据集-jsonl-传输示例)
+- [SFT 训练](#sft-训练)
+- [GRPO 训练](#grpo-训练)
+- [DPO 训练](#dpo-训练)
+- [OPD 训练](#opd-训练)
 
 ## 目录与职责
 
@@ -72,7 +86,7 @@ triotune/
 | [DPO 编排](./dpo_trainer.py)、[Datum](./dpo/datum.py)、[损失](./dpo/loss.py) | trainer 调用通用偏好数据处理并负责固定参考评分与远端更新；算法模块分别实现偏好 completion 的因果对齐、成对目标和训练／评估指标。 |
 | [SFT 编排](./sft_trainer.py) | 调用通用 SFT 数据处理，然后构造交叉熵 Datum、提交流水线并按批次顺序发布结果。 |
 | [OPD 编排](./opd_trainer.py)、[执行计划](./opd/execution.py) | Trainer 负责数据集、client、指标归约、update、checkpoint 和日志生命周期；不可变执行计划组合可替换的 rollout、teacher、target 与 loss 阶段。 |
-| [PPO-family 编排](./rl_trainer.py)、[算法组件](./ppo/) | 组织 rollout、reference/value、冻结目标、actor/critic 并发更新、checkpoint 和日志生命周期；包括 GRPO 预设。 |
+| [PPO-family 编排](./rl_trainer.py)、[算法组件](./ppo) | 组织 rollout、reference/value、冻结目标、actor/critic 并发更新、checkpoint 和日志生命周期；包括 GRPO 预设。 |
 | [OPD rollout](./opd/rollout.py)、[teacher phase](./opd/teacher_phase.py) | 学生按当前 behavior policy 采样；路由组内的固定 teacher 给同一 token 序列评分，并聚合为加权几何 ensemble。当前可跨 prompt 重叠调用，但接口不依赖训练／推理 colocate。 |
 | [OPD loss](./opd/loss.py)、[target](./opd/targets.py)、[Datum](./opd/datum.py) | 计算 log p_teacher - log p_behavior token 信号，可选 discounted credit，保留 behavior logprob，并构造 PyTRIO policy loss 所需的 next-token 对齐字段；默认通过 CISPO 将 IS ratio 单侧截断到 5.0。 |
 | [OPD contracts](./opd/contracts.py) | 隔离 SDK response 并校验阶段间数据；OPD trainer 以 completion token 为分母归约蒸馏指标，验证阶段使用流式 totals，不保留完整远端 Datum 列表。 |

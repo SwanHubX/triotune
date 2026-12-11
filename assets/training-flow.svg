@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="580" viewBox="0 0 960 580" role="img" aria-labelledby="title description">
+  <title id="title">Triotune PPO and AgentRL training flow</title>
+  <desc id="description">Triotune turns prompts or agent tasks into training batches. PyTRIO uses a policy snapshot for sampling and a training client for updates. The synchronous timeline alternates collection and updates. The asynchronous timeline overlaps collection of the next batch with the current update while updates stay ordered.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" markerWidth="7" markerHeight="7" refX="9" refY="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#53667c"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="958" height="578" rx="19" fill="#f6f8fb" stroke="#d4dfec"/>
+  <g font-family="system-ui, -apple-system, 'Segoe UI', sans-serif" fill="#12283f">
+    <text x="32" y="42" font-size="26" font-weight="700">PPO and AgentRL training flow</text>
+
+    <rect x="32" y="65" width="896" height="101" rx="12" fill="#e9f0fd" stroke="#c8d8f2"/>
+    <text x="48" y="98" font-size="18" font-weight="700">Triotune</text>
+    <text x="48" y="121" font-size="14" fill="#334e71">Python or CLI</text>
+    <rect x="178" y="80" width="178" height="68" rx="9" fill="#fff" stroke="#a6bfe3"/>
+    <rect x="410" y="80" width="202" height="68" rx="9" fill="#fff" stroke="#a6bfe3"/>
+    <rect x="666" y="80" width="240" height="68" rx="9" fill="#fff" stroke="#a6bfe3"/>
+    <g text-anchor="middle">
+      <text x="267" y="108" font-size="17" font-weight="700">Prompts or tasks</text>
+      <text x="267" y="132" font-size="14" fill="#334e71">Load a batch</text>
+      <text x="511" y="108" font-size="17" font-weight="700">Collect rollouts</text>
+      <text x="511" y="132" font-size="14" fill="#334e71">Sampling and tool calls</text>
+      <text x="786" y="108" font-size="17" font-weight="700">Prepare the update</text>
+      <text x="786" y="132" font-size="14" fill="#334e71">Score and compute advantages</text>
+    </g>
+
+    <rect x="32" y="208" width="896" height="97" rx="12" fill="#e8f5f0" stroke="#b8dccd"/>
+    <text x="48" y="244" font-size="18" font-weight="700">PyTRIO</text>
+    <text x="48" y="267" font-size="14" fill="#2d5a4d">Remote service</text>
+    <rect x="410" y="224" width="202" height="64" rx="9" fill="#fff" stroke="#8dc1ad"/>
+    <rect x="666" y="224" width="240" height="64" rx="9" fill="#fff" stroke="#8dc1ad"/>
+    <g text-anchor="middle">
+      <text x="511" y="251" font-size="17" font-weight="700">Sampling client</text>
+      <text x="511" y="274" font-size="14" fill="#2d5a4d">Generate from a snapshot</text>
+      <text x="786" y="251" font-size="17" font-weight="700">Training client</text>
+      <text x="786" y="274" font-size="14" fill="#2d5a4d">Update policy weights</text>
+      <text x="639" y="249" font-size="12" fill="#2d5a4d">export</text>
+    </g>
+
+    <g fill="none" stroke="#53667c" stroke-width="1.6" marker-end="url(#arrow)">
+      <path d="M356 114H405"/>
+      <path d="M612 114H661"/>
+      <path d="M487 148V219"/>
+      <path d="M535 224V153"/>
+      <path d="M786 148V219"/>
+      <path d="M666 262H617"/>
+    </g>
+    <g font-size="12" fill="#475a72">
+      <text x="479" y="189" text-anchor="end">Requests</text>
+      <text x="544" y="189">Tokens</text>
+      <text x="795" y="189">Training batch</text>
+    </g>
+
+    <rect x="32" y="327" width="896" height="223" rx="12" fill="#fff" stroke="#d4dfec"/>
+    <text x="48" y="357" font-size="18" font-weight="700">Rollout scheduling</text>
+    <path d="M778 351H904" fill="none" stroke="#53667c" stroke-width="1.4" marker-end="url(#arrow)"/>
+    <text x="769" y="356" text-anchor="end" font-size="13" fill="#475a72">Time</text>
+    <text x="48" y="399" font-size="15" font-weight="700">Synchronous</text>
+    <text x="48" y="472" font-size="15" font-weight="700">Asynchronous</text>
+    <path d="M48 423H911" stroke="#d4dfec"/>
+
+    <g fill="#cfece1" stroke="#a7d0c0">
+      <rect x="178" y="376" width="174" height="34" rx="6"/>
+      <rect x="548" y="376" width="174" height="34" rx="6"/>
+      <rect x="178" y="444" width="174" height="34" rx="6"/>
+      <rect x="363" y="444" width="174" height="34" rx="6"/>
+    </g>
+    <g fill="#dce4fc" stroke="#b4c4ed">
+      <rect x="363" y="376" width="174" height="34" rx="6"/>
+      <rect x="733" y="376" width="174" height="34" rx="6"/>
+      <rect x="363" y="491" width="174" height="34" rx="6"/>
+      <rect x="548" y="491" width="174" height="34" rx="6"/>
+    </g>
+    <path d="M539 451V519" stroke="#526994" stroke-width="1.5" stroke-dasharray="3 4"/>
+    <g text-anchor="middle" font-size="14" font-weight="600">
+      <text x="265" y="398">Collect batch A</text>
+      <text x="450" y="398">Update on A</text>
+      <text x="635" y="398">Collect batch B</text>
+      <text x="820" y="398">Update on B</text>
+      <text x="265" y="466">Collect batch A</text>
+      <text x="450" y="466">Prefetch batch B</text>
+      <text x="450" y="513">Update on A</text>
+      <text x="635" y="513">Update on B</text>
+    </g>
+    <text x="551" y="466" font-size="13" fill="#475a72">Collection overlaps the update</text>
+  </g>
+</svg>

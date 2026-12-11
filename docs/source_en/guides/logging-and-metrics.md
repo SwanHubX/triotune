@@ -1,0 +1,46 @@
+# Run artifacts and metrics
+
+[中文](../../source_cn/guides/logging-and-metrics.md) · [Documentation index](../index.md)
+
+Start with the run directory to see which settings took effect, where the run stopped, and which checkpoint it produced.
+
+## Training runs
+
+With automatic output enabled, Triotune creates a directory under `output/<algorithm>/<run-id>/`, relative to the working directory. Use `output.root_dir` or `TRIOTUNE_OUTPUT_DIR` to change the root. An explicit `output.output_dir` selects the exact run directory and requires it to be empty. [CLI reference](../interfaces/cli.md)
+
+| File | What to look for |
+| --- | --- |
+| run.json | Run status, model, package versions, and progress. Look here first after a pause or failure. |
+| config.json | Effective settings saved by the trainer. Compare it between runs to check which overrides took effect. |
+| result.json | Trainer state at the end of the run, with metrics and checkpoint fields under state when available. An explicit result path can place it outside the run directory. |
+| artifacts.json | Index of recorded local files and exact PyTRIO checkpoint URIs. Check the step and final flag before reusing a checkpoint from a failed run. |
+| logs/train.log | Lifecycle events and per-step summaries when the training log is enabled. |
+| logs/metrics-*.jsonl | Metric history. |
+| episodes.jsonl | Agent episode records when file logging is active. The workflow can specify a separate trace path. |
+
+File availability depends on the run stage and output settings. If you set `reporting.log_dir`, look there for the training log and metric history. Training runs can record `success`, `paused`, or `failed` in `run.json`. After a failure, check the last recorded step and use the artifact index to find any saved checkpoint.
+
+## Read training metrics
+
+| Workflow | Reading the validation metrics |
+| --- | --- |
+| SFT | eval/loss and eval/perplexity measure prediction of supervised tokens. |
+| DPO | eval/reward_accuracy measures how often the chosen response has the higher implicit reward. eval/reward_margin measures the average reward difference. |
+| PPO and GRPO | eval/reward_mean averages the recipe's reward over sampled responses. The reward function defines what it measures. |
+| Prompt OPD | eval/reverse_kl_sampled estimates student–teacher divergence on sampled completions. Use standalone evaluation to measure task accuracy. |
+
+SwanLab and TensorBoard can display the trainer's metrics when configured. Use the same validation split and settings when comparing runs. Use PyTRIO's server records for service token usage. [Standalone evaluation](./training-and-evaluation.md)
+
+## Evaluation runs
+
+With `--output-dir`, predictions go to `predictions.jsonl`, effective settings to `config.json`, and run counters and status to `run.json`. Evaluation also writes `metrics.json` when aggregation finishes. Inference defaults to JSONL on stdout. With `--output FILE`, inference saves predictions to FILE and writes FILE.config.json and FILE.run.json beside it.
+
+Open `run.json` before interpreting partial predictions. A run can finish with `completed_with_errors` when some recorded Agent episodes have system failures. A failed or interrupted run may leave predictions already written without aggregate metrics. Use a fresh output path for a retry.
+
+## Checkpoints
+
+Use the sampler URI from `sampler_checkpoint_path` in `triotune infer` or `triotune eval` with the original base model ID. To continue training, set `checkpoint.resume_from` to the full training-state manifest. The manifest references cloud state and records the progress needed to resume. [Checkpoint and resume](./checkpoint-resume.md)
+
+## Persisted inputs
+
+Prediction and Agent episode records may include original input rows and tool payloads. Use repeatable omit-field options where supported if those records contain credentials or sensitive data. Existing evaluation output directories are not overwritten.

@@ -1,0 +1,46 @@
+# 运行产物与指标
+
+[English](../../source_en/guides/logging-and-metrics.md) · [文档目录](../index.md)
+
+从运行目录可以确认配置是否生效、训练停在哪一步，以及本次运行生成了哪个 checkpoint。
+
+## 训练运行
+
+启用自动产物时，Triotune 默认在当前工作目录下创建 `output/<algorithm>/<run-id>/`。可通过 `output.root_dir` 或环境变量 `TRIOTUNE_OUTPUT_DIR` 修改根目录。若显式设置 `output.output_dir`，该路径就是本次运行目录，目录必须为空。各训练入口支持的参数见 [CLI 参考](../interfaces/cli.md)。
+
+| 文件 | 查看什么 |
+| --- | --- |
+| run.json | 运行状态、模型、依赖版本和进度。暂停或失败后先看此文件。 |
+| config.json | 训练器保存的生效配置。对比不同运行时可以确认哪些覆盖已生效。 |
+| result.json | 运行结束时的训练器状态。可用的指标和 checkpoint 字段记录在 state 下。显式指定的结果路径可以在运行目录外。 |
+| artifacts.json | 已记录的本地文件和实际返回的 PyTRIO checkpoint URI。复用失败运行的 checkpoint 前，核对保存步数和 final 标记。 |
+| logs/train.log | 启用训练日志后记录生命周期事件和每步摘要。 |
+| logs/metrics-*.jsonl | 指标历史。 |
+| episodes.jsonl | 启用文件日志时记录 Agent episode。workflow 可以另行指定轨迹路径。 |
+
+文件是否存在取决于运行阶段和输出配置。若设置了 `reporting.log_dir`，到该目录查看训练日志和指标历史。训练的 `run.json` 可以记录 `success`、`paused` 或 `failed`。遇到失败时，先查看最后记录的步数，再从产物索引中找已经成功保存的 checkpoint。
+
+## 解读训练指标
+
+| 训练流程 | 如何读验证指标 |
+| --- | --- |
+| SFT | eval/loss 和 eval/perplexity 衡量模型对监督 token 的预测。 |
+| DPO | eval/reward_accuracy 衡量 chosen 回答获得更高隐式奖励的比例。eval/reward_margin 衡量两种回答的平均奖励差。 |
+| PPO 与 GRPO | eval/reward_mean 是采样回答在当前配方下的平均奖励，具体含义由奖励函数决定。 |
+| Prompt OPD | eval/reverse_kl_sampled 估计采样回答上的学生与教师分布差异。任务正确率可通过独立评测获取。 |
+
+配置后可在 SwanLab 或 TensorBoard 查看训练指标。对比不同运行时，使用相同的验证 split 和设置。服务 token 用量以 PyTRIO 服务端记录为准。[独立评测](./training-and-evaluation.md)
+
+## 评测运行
+
+使用 `--output-dir` 时，`predictions.jsonl` 存放逐条结果，`config.json` 记录生效配置，`run.json` 记录状态和计数。评测完成聚合时还会写入 `metrics.json`。推理默认将 JSONL 写到 stdout。使用 `--output FILE` 时，预测写入 FILE，同目录另有 FILE.config.json 和 FILE.run.json。
+
+解读部分预测前先看 `run.json`。如果部分 Agent episode 出现系统故障，本次运行可能显示 `completed_with_errors`。整体失败或中断时，已经写入的预测可能保留，汇总指标可能缺失。重试时指定新的输出路径。
+
+## Checkpoint
+
+推理和评测使用 `sampler_checkpoint_path` 中的 sampler URI，同时提供原基础模型 ID。要继续训练，将完整训练状态清单传给 `checkpoint.resume_from`。该清单指向云端状态，并记录续训所需的进度。[保存与断点续训](./checkpoint-resume.md)
+
+## 落盘输入
+
+预测和 Agent episode 记录可能包含原始输入行和工具参数。若数据中包含凭据或敏感信息，可在支持的命令中使用可重复的 omit-field 参数。已有评测输出目录不会被覆盖。

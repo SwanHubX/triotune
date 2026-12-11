@@ -1,5 +1,7 @@
 # Triotune Package Overview
 
+[Documentation index](../docs/source_en/index.md) · [Repository README](../README.md)
+
 Triotune provides client-side training utilities and recipes built on the
 public PyTRIO API. It prepares datasets, constructs algorithm-specific losses,
 coordinates asynchronous training, evaluates model updates, and records
@@ -29,8 +31,8 @@ state remain managed by the PyTRIO service.
 | triotune.agentrl | Multi-turn agent runtimes, rollouts, integrations, and training loops |
 | triotune.utils | Batching, metrics, checkpointing, scheduling, and compatibility helpers |
 
-See [trainer/README.md](trainer/README.md) for the trainer architecture and
-[agentrl/README.md](agentrl/README.md) for the AgentRL package.
+See [trainer/README.md](./trainer/README.md) for the trainer architecture and
+[agentrl/README.md](./agentrl/README.md) for the AgentRL package.
 
 ## Installation
 
@@ -209,8 +211,8 @@ generation prompts plus task-specific reward or teacher inputs.
 ## Further Reading
 
 - [Repository overview](../README.md)
-- [SFT guide](../docs/algorithms/sft.md)
-- [DPO guide](../docs/algorithms/dpo.md)
-- [PPO-family guide](../docs/algorithms/ppo_series.md)
-- [OPD guide](../docs/algorithms/opd.md)
+- [SFT guide](../docs/source_en/algorithms/sft.md)
+- [DPO guide](../docs/source_en/algorithms/dpo.md)
+- [PPO-family guide](../docs/source_en/algorithms/ppo-family.md)
+- [OPD guide](../docs/source_en/algorithms/opd.md)
 - [Examples](../examples)

@@ -1,5 +1,7 @@
 # SFT Example
 
+[Documentation index](../../docs/source_en/index.md) · [Quickstart](../../docs/source_en/get-started/quickstart.md) · [Examples catalog](../README.md)
+
 This example performs supervised fine-tuning on the reference GSM8K solutions.
 Questions are used as prompts and excluded from the loss, while the reasoning
 and final answers are used as completions and included in the loss.
@@ -10,7 +12,7 @@ and final answers are used as completions and included in the loss.
 | --- | --- |
 | gsm8k_sft_args.yaml | Complete training configuration |
 | gsm8k_sft.py | Python API entry point |
-| run_cli.sh | `triotune sft` CLI entry point |
+| run_cli.sh | triotune sft CLI entry point |
 | baseline.yaml | Minimal baseline configuration without a dataset source |
 | samples/tiny_prompt_completion.jsonl | Three prompt/completion sample rows |
 
@@ -24,26 +26,8 @@ The repository includes three ready-to-load prompt/completion examples:
 {"prompt":"Translate 'hello' into Chinese: ","completion":"你好"}
 ```
 
-First, inspect the minimal configuration and dataset path. `--print-config`
-does not create a PyTRIO client or submit any training requests:
-
-```bash
-triotune sft \
-  --config examples/sft/baseline.yaml \
-  --dataset examples/sft/samples/tiny_prompt_completion.jsonl \
-  --print-config
-```
-
-With access to a PyTRIO training service, use the same sample dataset for a
-single training step:
-
-```bash
-triotune sft \
-  --config examples/sft/baseline.yaml \
-  --dataset examples/sft/samples/tiny_prompt_completion.jsonl \
-  --stop-after-step 1 \
-  --output-format json
-```
+Use these rows to preview the configuration, train for one step, and generate
+with the exported sampler weights. [SFT quickstart](../../docs/source_en/get-started/quickstart.md)
 
 Prompt/completion rows include only the completion in the loss by default. To
 try the `text`, `messages`, or pre-tokenized `input_ids` formats, create a
@@ -57,7 +41,7 @@ Install the locked environment from the repository root:
 uv sync --locked
 ```
 
-Follow [Prepare GSM8K Data](../../docs/algorithms/sft.md#prepare-gsm8k-data)
+Follow [Prepare GSM8K Data](../../docs/source_en/algorithms/sft.md#prepare-gsm8k-data)
 to generate:
 
 ```text
@@ -146,5 +130,5 @@ uv run python examples/sft/gsm8k_sft.py \
   --config examples/sft/gsm8k_sft_args.yaml
 ```
 
-See the [SFT documentation](../../docs/algorithms/sft.md) for configuration
+See the [SFT documentation](../../docs/source_en/algorithms/sft.md) for configuration
 fields, dataset formats, and supervision masks.
