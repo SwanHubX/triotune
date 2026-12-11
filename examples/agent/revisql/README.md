@@ -1,5 +1,7 @@
 # ReViSQL AgentRL
 
+[Documentation index](../../../docs/source_en/index.md) · [AgentRL guide](../../../docs/source_en/services/agentrl/index.md) · [Examples catalog](../../README.md)
+
 This example reproduces the ReViSQL training method with Qwen3.8-27B through
 PyTRIO. It keeps the Text-to-SQL environment, rewards, checkpoint selection,
 and evaluation outside the Triotune package.

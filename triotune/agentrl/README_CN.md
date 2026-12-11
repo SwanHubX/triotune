@@ -1,6 +1,6 @@
 # AgentRL
 
-[English](README.md) | [完整训练文档](../../docs/agenrl/README_CN.md)
+[English](./README.md) | [完整训练文档](../../docs/source_cn/services/agentrl/index.md) | [文档目录](../../docs/source_cn/index.md)
 
 triotune.agentrl 将使用工具的智能体接入现有 PPO 系列训练器。PyTRIO 负责模型采样、优化、指标和 checkpoint；本包负责 episode 协议、工具、评分以及精确 token 轨迹导出。
 
@@ -27,7 +27,7 @@ uv run python examples/agent/calculator/train.py --mode probe
 uv run python examples/agent/calculator/train.py --mode train
 ```
 
-可运行的计算器 workflow 位于 [examples/agent/calculator](../../examples/agent/calculator)。完整训练步骤、配置选择和诊断方式见 [docs/agenrl/README_CN.md](../../docs/agenrl/README_CN.md)。
+可运行的计算器 workflow 位于 [examples/agent/calculator](../../examples/agent/calculator)。完整训练步骤、配置选择和诊断方式见 [AgentRL 指南](../../docs/source_cn/services/agentrl/index.md)。
 
 ## 包边界
 
@@ -40,7 +40,7 @@ uv run python examples/agent/calculator/train.py --mode train
 | diagnostics/ | episode 日志和 tokenizer 训练前检查 |
 | integrations/openai/ | OpenAI 兼容执行和 PyTRIO 轨迹桥接 |
 
-奖励提交、分支、上下文压缩、策略年龄和分组过滤见 [agentrl_training_CN.md](../../docs/agenrl/agentrl_training_CN.md)。OpenAI session 所有权、回放、恢复和第三方转发见 [agentrl_openai_CN.md](../../docs/agenrl/agentrl_openai_CN.md)。
+奖励提交、分支、上下文压缩、策略年龄和分组过滤见 [agentrl_training_CN.md](../../docs/source_cn/services/agentrl/rewards-and-trajectories.md)。OpenAI session 所有权、回放、恢复和第三方转发见 [agentrl_openai_CN.md](../../docs/source_cn/services/agentrl/openai-integration.md)。
 
 训练采样 temperature 和 top-p 固定为 1，以满足 PPO 的 log probability 契约。
 评估可通过 `AgentConfig(evaluation={"temperature": 0.4, "top_p": 1.0})`

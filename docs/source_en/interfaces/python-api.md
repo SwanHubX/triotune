@@ -1,0 +1,105 @@
+# Python API guide
+
+[中文](../../source_cn/interfaces/python-api.md) · [Documentation index](../index.md)
+
+Use the Python API when you need to compose data loading, reward functions, trainers, or Agent workflows in application code. For command-line recipes, start with the [CLI guide](./cli.md). The package exports the main trainer and config classes from `triotune` and `triotune.trainer`.
+
+## Train from application data
+
+Use the trainer directly when your app already holds the rows in memory. Install Triotune and sign in to PyTRIO first. Save this script as train_sft.py and run it from the checkout with uv. [Installation and login](../get-started/installation.md)
+
+```python
+import asyncio
+
+from triotune.trainer import SFTConfig, SFTTrainer
+
+
+async def main():
+    config = SFTConfig(
+        model={"name": "Qwen/Qwen3.5-4B", "lora_rank": 8},
+        training={"batch_size": 2, "max_steps": 1, "seed": 42},
+        data={"max_length": 256, "completion_only_loss": True},
+        evaluation={"after_train": True},
+        checkpoint={"sampler": {"enabled": True, "save_every": 0}},
+    )
+    trainer = SFTTrainer(
+        args=config,
+        train_dataset=[
+            {"prompt": "What is 2 + 2?\nAnswer: ", "completion": "4"},
+            {"prompt": "What is 3 + 5?\nAnswer: ", "completion": "8"},
+        ],
+        eval_dataset=[
+            {"prompt": "What is 7 + 5?\nAnswer: ", "completion": "12"},
+        ],
+    )
+    state = await trainer.train()
+    print("steps:", state.global_step)
+    print("validation loss:", state.metrics.get("eval/loss"))
+    print("sampler:", state.sampler_checkpoint_path)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
+```
+
+```bash
+uv run python train_sft.py
+```
+
+The two training rows are one batch. The separate evaluation row supplies a validation loss after the update. The returned state also contains the sampler URI on successful export. Use this URI with the original base model to generate from the trained weights. For local files or Hub data, define the source lists under the data config and construct the trainer with SFTTrainer.from_config. [Generate from a checkpoint](../get-started/quickstart.md#generate-with-the-exported-checkpoint) · [Load datasets from Python](../guides/datasets.md#python-api-usage)
+
+## Choose how to connect
+
+Python trainer classes use the PyTRIO service and the active PyTRIO credentials. Use the AgentRL OpenAI integration when your goal is to call Chat Completions or Responses through an external provider and run local tools. The integration also documents how to use a PyTRIO sampling snapshot for training and how to pass an existing SDK client. [Connect an OpenAI-compatible client](../services/agentrl/openai-integration.md#supply-your-own-provider-client)
+
+## Minimal PPO-family example
+
+The following example runs one GRPO update with an inline prompt. A real run requires PyTRIO credentials and access to the configured model.
+
+```python
+import asyncio
+
+from triotune import PPOConfig, PPOTrainer
+
+
+def reward_fn(*, row, completion, completion_ids):
+    del completion_ids
+    return float(completion.strip() == row["answer"])
+
+
+async def main():
+    config = PPOConfig.for_algorithm(
+        "grpo",
+        model={"name": "Qwen/Qwen3.5-4B", "lora_rank": 8},
+        training={"batch_size": 1, "max_steps": 1},
+        rollout={"num_generations": 2, "max_tokens": 128},
+    )
+    trainer = PPOTrainer(
+        args=config,
+        train_dataset=[{
+            "messages": "What is 2 + 2? Reply with just the number.",
+            "answer": "4",
+        }],
+        reward_fn=reward_fn,
+    )
+    state = await trainer.train()
+    print("steps:", state.global_step)
+
+
+asyncio.run(main())
+```
+
+`PPOTrainer.train()` manages initialization, sampling, scoring, updates, and reporter cleanup. For custom trajectory collection, call `initialize()`, use `step()` with validated trajectories, and close the trainer when the custom lifecycle is complete. See the [AgentRL training-data guide](../services/agentrl/rewards-and-trajectories.md) for this pattern in multi-turn workflows.
+
+Install the PPO extra before running this script. Each of the two responses receives one point for the exact answer and zero otherwise. If both responses receive the same reward, this prompt provides no group-relative preference. Use varied prompts and inspect rewards before scaling up. [PPO-family setup](../get-started/installation.md) · [GRPO walkthrough](../tutorials/grpo-gsm8k.md)
+
+## Other trainers
+
+| Goal | Public entry | Guide |
+| --- | --- | --- |
+| Supervised fine-tuning | SFTConfig, SFTTrainer | [SFT algorithm and recipe](../algorithms/sft.md) |
+| Preference optimization | DPOConfig, DPOTrainer | [DPO algorithm and recipe](../algorithms/dpo.md) |
+| On-policy distillation | OPDConfig, OPDTrainer | [OPD algorithm and recipe](../algorithms/opd.md) |
+| Tool-using agents | AgentConfig, AgentTrainingLoop | [AgentRL guide](../services/agentrl/index.md) |
+
+Use the [dataset guide](../guides/datasets.md) for row formats and normalization, and the [configuration guide](./configuration.md) to choose between preset and explicit configs. Implementation details belong in the [trainer reference](../../../triotune/trainer/README.md).

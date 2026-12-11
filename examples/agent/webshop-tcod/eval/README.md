@@ -1,5 +1,7 @@
 # WebShop before-training evaluation
 
+[Documentation index](../../../../docs/source_en/index.md) · [Examples catalog](../../../README.md)
+
 Install this example's environment and prepare its data as described in
 [the WebShop OPD setup](../README.md). Configure PyTRIO credentials through
 the usual environment settings before starting a real evaluation.
@@ -17,8 +19,8 @@ WebShop or a model service. No optimizer or training client is created.
 Both configurations select the same first 200 official validation goals
 (goal indexes 500 through 699). `evaluation.pass_k` selects a separate evaluation:
 
-- `pass_k: 1` (default): one attempt per task, 200 episodes, report Pass@1.
-- `pass_k: 4`: four independent attempts per task, 800 episodes, report Pass@4.
+- pass_k: 1 (default): one attempt per task, 200 episodes, report Pass@1.
+- pass_k: 4: four independent attempts per task, 800 episodes, report Pass@4.
 
 Override the YAML for one run with `--pass-k 1` or `--pass-k 4`:
 
@@ -64,8 +66,8 @@ a turn and receive error feedback; malformed responses end the attempt.
 
 Each run creates a unique subdirectory under its configured output directory:
 
-- `episodes.jsonl`: all attempts, responses, actions, observations, and errors.
-- `report.json`: effective settings, pinned asset hashes, selected goals, and metrics.
+- episodes.jsonl: all attempts, responses, actions, observations, and errors.
+- report.json: effective settings, pinned asset hashes, selected goals, and metrics.
 
 Rates are in [0, 1]. `score` is the mean environment score multiplied by 100.
 Only the selected `pass@k` is reported: the fraction of tasks with at least one

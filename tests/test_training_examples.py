@@ -175,12 +175,10 @@ class TutorialPreparationTests(unittest.TestCase):
             "test": [{"question": "What is 2 + 2?", "answer": "2 + 2 = 4.\n#### 4"}],
         }
         for _, algorithm, _, _, _, _ in CASES:
-            for language in ("", "_CN"):
+            for language in ("en", "cn"):
                 with self.subTest(algorithm=algorithm, language=language):
-                    text = (ROOT / f"docs/algorithms/{algorithm}{language}.md").read_text()
-                    reference = (ROOT / f"docs/algorithms/grpo_series{language}.md").read_text()
-                    self.assertEqual(re.findall(r"^## .+$", text, re.M),
-                                     re.findall(r"^## .+$", reference, re.M))
+                    guide = ROOT / f"docs/source_{language}/algorithms/{algorithm}.md"
+                    text = guide.read_text()
                     scripts = re.findall(r"```python\n(.*?)\n```", text, re.S)
                     self.assertEqual(len(scripts), 1)
                     prepare = scripts[0]

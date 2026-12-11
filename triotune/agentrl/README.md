@@ -1,6 +1,6 @@
 # AgentRL
 
-[中文说明](README_CN.md) | [完整训练文档](../../docs/agenrl/README.md)
+[中文说明](./README_CN.md) | [完整训练文档](../../docs/source_en/services/agentrl/index.md) | [Documentation index](../../docs/source_en/index.md)
 
 The triotune.agentrl package connects a tool-using agent to the existing
 PPO-family trainer and synchronous multi-turn OPD. PyTRIO owns model sampling, optimization, metrics, and
@@ -38,8 +38,8 @@ uv run python examples/agent/calculator/train.py --mode train
 
 The runnable calculator workflow is in
 [examples/agent/calculator](../../examples/agent/calculator). For the complete
-training recipe, configuration choices, and diagnostics, read
-[docs/agenrl/README.md](../../docs/agenrl/README.md).
+training recipe, configuration choices, and diagnostics, read the
+[AgentRL guide](../../docs/source_en/services/agentrl/index.md).
 
 ## Package boundaries
 
@@ -54,9 +54,9 @@ training recipe, configuration choices, and diagnostics, read
 
 Use the detailed contracts for reward assignment, branches, context
 compaction, policy age, and group filtering in
-[agentrl_training.md](../../docs/agenrl/agentrl_training.md). OpenAI session
+[agentrl_training.md](../../docs/source_en/services/agentrl/rewards-and-trajectories.md). OpenAI session
 ownership, replay, recovery, and third-party forwarding are documented in
-[agentrl_openai.md](../../docs/agenrl/agentrl_openai.md).
+[agentrl_openai.md](../../docs/source_en/services/agentrl/openai-integration.md).
 
 Training sampling uses temperature 1 and top-p 1 to preserve the PPO log-probability
 contract. Evaluation can set `AgentConfig(evaluation={"temperature": 0.4})`;

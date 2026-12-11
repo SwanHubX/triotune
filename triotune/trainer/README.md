@@ -1,13 +1,27 @@
 # Trainer module
 
-PPO algorithm components are located in [ppo/](./ppo/): rl_trainer.py in the parent directory manages the shared asynchronous training loop, with configuration selecting
+[Documentation index](../../docs/source_en/index.md) · [中文训练器说明](./README_CN.md)
+
+PPO algorithm components are located in [ppo/](./ppo): rl_trainer.py in the parent directory manages the shared asynchronous training loop, with configuration selecting
 PPO, GRPO, RLOO, Dr.GRPO, LitePPO, GSPO, SAPO, CISPO, or DAPO.
 Algorithm configuration and implementations reside in this directory; standard PPO creates independent PyTRIO actor/critic training clients by default. See the interface capability description for details.
 
 Multi-turn tool-using agents use AgentTrainingLoop from triotune.agentrl to access the same training core through the public
 PPOTrainer.create_sampling_snapshot, step, and publish_metrics methods.
 Execution, action parsing, tools, scoring, and trajectory export interfaces are all exposed by triotune.agentrl.
-For training steps and interface documentation, see the [AgentRL documentation](../../docs/agenrl/README.md).
+For training steps and interface documentation, see the [AgentRL documentation](../../docs/source_en/services/agentrl/index.md).
+
+## Contents
+
+- [Directory structure and responsibilities](#directory-structure-and-responsibilities)
+- [Automatic run artifacts](#automatic-run-artifacts)
+- [Trainer input data formats](#trainer-input-data-formats)
+- [Standard dataset-to-trainer format](#standard-format-passed-from-dataset-to-trainer)
+- [Dataset JSONL example](#dataset-jsonl-transfer-example)
+- [SFT training](#sft-training)
+- [GRPO training](#grpo-training)
+- [DPO training](#dpo-training)
+- [OPD training](#opd-training)
 
 ## Directory structure and responsibilities
 
@@ -72,7 +86,7 @@ triotune/
 | [DPO orchestration](./dpo_trainer.py), [Datum](./dpo/datum.py), [loss](./dpo/loss.py) | The trainer invokes shared preference data preparation and manages fixed-reference scoring and remote updates; algorithm modules implement causal alignment of preference completions, the pairwise objective, and training/evaluation metrics. |
 | [SFT orchestration](./sft_trainer.py) | Invokes shared SFT data preparation, constructs cross-entropy Datum objects, submits the pipeline, and publishes results in batch order. |
 | [OPD orchestration](./opd_trainer.py), [execution plans](./opd/execution.py) | The trainer manages datasets, clients, metric reduction, updates, checkpoints, and the logging lifecycle; immutable execution plans compose replaceable rollout, teacher, target, and loss stages. |
-| [PPO-family orchestration](./rl_trainer.py), [algorithm components](./ppo/) | Coordinates rollout, reference/value scoring, frozen targets, concurrent actor/critic updates, checkpoints, and the logging lifecycle; includes the GRPO preset. |
+| [PPO-family orchestration](./rl_trainer.py), [algorithm components](./ppo) | Coordinates rollout, reference/value scoring, frozen targets, concurrent actor/critic updates, checkpoints, and the logging lifecycle; includes the GRPO preset. |
 | [OPD rollout](./opd/rollout.py), [teacher phase](./opd/teacher_phase.py) | The student samples under the current behavior policy; fixed teachers within the routed group score the same token sequence, and their scores are aggregated into a weighted geometric ensemble. Calls can currently overlap across prompts, but the interface does not depend on colocated training and inference. |
 | [OPD loss](./opd/loss.py), [targets](./opd/targets.py), [Datum](./opd/datum.py) | Computes the log p_teacher - log p_behavior token signal, supports optional discounted credit, preserves behavior logprobs, and constructs the next-token alignment fields required by PyTRIO policy loss; CISPO caps the IS ratio at 5.0 on one side by default. |
 | [OPD contracts](./opd/contracts.py) | Isolates SDK responses and validates data between stages; the OPD trainer reduces distillation metrics using completion tokens as the denominator, and validation uses streaming totals without retaining the full list of remote Datum objects. |
