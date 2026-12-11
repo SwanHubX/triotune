@@ -12,7 +12,7 @@ If the preview and local data checks pass, run the PyTRIO status and model-list 
 | A local dataset or output path is not found | Run from the documented working directory. CLI config paths are resolved relative to the config file; check the path and selected split in the [dataset guide](../guides/datasets.md). |
 | A dataset loads zero usable rows | Inspect a sample row, confirm the declared format and column mapping, and check filtering and sample limits. See [supported dataset formats](../guides/datasets.md#supported-dataset-formats). |
 | A training or sampling request is rejected | Confirm PyTRIO login, service availability, model permissions, and the model ID. Inspect the error returned by PyTRIO before changing trainer settings. |
-| A checkpoint cannot resume training | Confirm that resume_from points to a full training-state manifest. A trio:// sampler checkpoint contains inference weights and is not resumable training state. See [checkpoint compatibility](../guides/checkpoint-resume.md). |
+| A checkpoint cannot resume training | `resume_from` accepts a local training-state manifest or a PyTRIO Train URI under `weights/`. Sampler URIs contain inference weights only and belong in `weights_from`. See [checkpoint compatibility](../guides/checkpoint-resume.md). |
 | Evaluation refuses an existing output directory | Choose a new output path. Evaluation does not overwrite existing run directories. See the [evaluation guide](../guides/training-and-evaluation.md). |
 | An Agent probe fails before training | Check the tokenizer template first, then validate task rows, tool schemas, workflow factory, and scorer. Use triotune agent probe --help and the [AgentRL guide](../services/agentrl/index.md). |
 

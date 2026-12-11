@@ -17,6 +17,7 @@ from ..trainer.rollout_pipeline import RolloutSchedule
 from ..utils.checkpoint import (
     TrainingCheckpoint,
     load_training_checkpoint,
+    training_checkpoint_uri,
     training_limit,
 )
 from .config import (
@@ -311,10 +312,24 @@ def import_factory(spec, **context):
 
 
 def resolve_resume(config, kind, *, algorithm="ppo"):
-    """Read a complete local manifest and verify its algorithm and loop."""
+    """Read a local manifest or validate a remote Train checkpoint URI."""
     path = config.checkpoint.resume_from
     if not path:
         return None
+    if path.startswith("trio://"):
+        saved_algorithm, step = training_checkpoint_uri(path)
+        if saved_algorithm != algorithm:
+            raise ValueError(
+                f"Train checkpoint algorithm {saved_algorithm!r} does not "
+                f"match {algorithm!r}."
+            )
+        if kind != "trainer":
+            raise ValueError(
+                "Agent resume requires a local manifest containing Agent loop state."
+            )
+        if config.max_steps is not None and config.max_steps < step:
+            raise ValueError("max_steps cannot precede the restored global_step.")
+        return {"remote": True, "state": {"global_step": step}}
     loaded = load_training_checkpoint(path)
     if loaded["algorithm"] != algorithm or loaded["loop"]["kind"] != kind:
         raise ValueError(f"Checkpoint requires a different training command: {path}.")
@@ -331,7 +346,11 @@ def run(namespace):
     if not isinstance(config, PPOConfig):
         return _run_preference_or_distillation(namespace, config, opd_options)
     loaded = resolve_resume(config, "trainer")
-    saved = loaded["identity"]["config"].get("rollout", {}) if loaded else None
+    saved = (
+        loaded.get("identity", {}).get("config", {}).get("rollout")
+        if loaded and not loaded.get("remote")
+        else None
+    )
     enabled, capacity, age = TrainingCheckpoint._resolve_rollout_schedule(
         config, saved, config.checkpoint.resume_from
     )

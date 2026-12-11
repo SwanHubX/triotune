@@ -157,6 +157,8 @@ def _resolve_file_paths(
         value = _nested_value(settings, route)
         if not isinstance(value, str) or not value.strip():
             continue
+        if route[0] == "checkpoint" and value.startswith("trio://"):
+            continue
         path = Path(value).expanduser()
         if path.is_absolute():
             continue

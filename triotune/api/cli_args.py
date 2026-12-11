@@ -681,10 +681,11 @@ class CheckpointConfig:
             sized random-access training and evaluation datasets. SFT drains
             each submitted update; agent rollout prefetch is unsupported.
         resume_from (`str` or `None`, default `None`):
-            Path to a complete JSON manifest. Restore both remote optimizer
-            state and local data/RNG/accounting progress; bare weight URIs are
-            insufficient. Model, optimizer, evaluation and ordered data identity
-            must match. max_steps is the total target, not extra update count.
+            Path to a complete JSON manifest or a PyTRIO Train checkpoint URI.
+            A manifest restores optimizer and local runtime state. A Train URI
+            restores optimizer state and the step encoded in its URI, while the
+            data cursor is estimated from step and batch_size. max_steps is the
+            total target, not extra update count.
         weights_from (`str` or `None`, default `None`):
             PyTRIO sampler-weight URI used to initialize a new training client.
             This restores model weights only; optimizer, data and runtime state

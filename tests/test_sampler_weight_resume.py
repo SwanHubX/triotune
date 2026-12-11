@@ -5,9 +5,9 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
-from triotune.api import CheckpointConfig, SFTConfig
+from triotune.api import CheckpointConfig, PPOConfig, SFTConfig
 from triotune.trainer import SFTTrainer
-from triotune.utils.checkpoint import TrainingCheckpoint
+from triotune.utils.checkpoint import TrainingCheckpoint, training_checkpoint_uri
 
 
 class SamplerWeightConfigurationTests(unittest.TestCase):
@@ -23,6 +23,67 @@ class SamplerWeightConfigurationTests(unittest.TestCase):
             CheckpointConfig(
                 resume_from="state.json",
                 weights_from="trio://sampler/step-1",
+            )
+
+    def test_train_checkpoint_uri_exposes_algorithm_and_step(self):
+        self.assertEqual(
+            training_checkpoint_uri(
+                "trio://run/weights/ppo-step-00000020"
+            ),
+            ("ppo", 20),
+        )
+        with self.assertRaisesRegex(ValueError, "Train checkpoint"):
+            training_checkpoint_uri(
+                "trio://run/sampler_weights/ppo-sampler-step-00000020"
+            )
+
+
+class TrainCheckpointResumeTests(unittest.TestCase):
+    def test_sft_restores_remote_optimizer_step_and_dataset_cursor(self):
+        uri = "trio://run/weights/sft-step-00000002"
+        service = Mock()
+        client = Mock()
+        client.get_tokenizer.return_value = object()
+        service.create_training_client_from_state_with_optimizer.return_value = client
+        rows = [
+            {"input_ids": [index], "labels": [index]}
+            for index in range(4)
+        ]
+
+        with patch("triotune.trainer.sft_trainer.trio.ServiceClient", return_value=service):
+            trainer = SFTTrainer(
+                args=SFTConfig(
+                    model={"name": "policy", "lora_rank": 8},
+                    training={"max_steps": 4, "batch_size": 1},
+                    checkpoint={"resume_from": uri},
+                ),
+                train_dataset=rows,
+            )
+
+        service.create_training_client_from_state_with_optimizer.assert_called_once_with(
+            path=uri
+        )
+        self.assertEqual(trainer.state.global_step, 2)
+        self.assertEqual(trainer.state.optimizer_steps, 2)
+        self.assertEqual(trainer.state.data_cursor, 2)
+        self.assertEqual(trainer.state.checkpoint_path, uri)
+
+    def test_remote_ppo_resume_rejects_dynamic_sampling_before_client_creation(self):
+        uri = "trio://run/weights/ppo-step-00000002"
+        config = PPOConfig.for_algorithm(
+            "grpo",
+            model={"name": "policy", "lora_rank": 8},
+            training={"max_steps": 4, "batch_size": 1},
+            actor={"dynamic_sampling": True},
+            checkpoint={"resume_from": uri},
+        )
+        with self.assertRaisesRegex(ValueError, "dynamic sampling"):
+            TrainingCheckpoint(
+                config,
+                "ppo",
+                [{"messages": "prompt"}],
+                None,
+                identity={"model": "policy", "lora_rank": 8},
             )
 
 

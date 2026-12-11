@@ -106,7 +106,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --max-length, --completion-only-loss, --assistant-only-loss, --add-eos-token | Sequence truncation, supervision masks, and EOS behavior. Truncation must leave at least one supervised token. |
 | --max-in-flight | Maximum number of queued batches; this does not mean concurrent optimizer updates. |
 | --eval-steps, --eval-before-train, --eval-after-train, --eval-batch-size, --eval-max-batches | Evaluation frequency, evaluation before/after training, rows per evaluation request, and maximum batches per evaluation pass. Periodic evaluation requires validation data. |
-| --save-steps, --state-dir, --resume-from, --weights-from | Full training-state checkpoint frequency, state directory, exact resume manifest, and sampler-weight initialization URI. `--weights-from` starts optimizer and runtime state from zero. |
+| --save-steps, --state-dir, --resume-from, --weights-from | Training checkpoint frequency and directory, resume manifest or PyTRIO Train URI, and sampler-weight initialization URI. A Train URI restores optimizer state and estimates data position from step and batch size. |
 | --report-to, --run-name, --log-dir, --logging-steps, --record-histograms | SwanLab/TensorBoard/disabled reporting, run name, log directory, logging frequency, and TensorBoard input-length histograms. Boolean options use true/false. |
 | --stop-after-step | End the current training call after the specified global step. Resuming later requires a compatible full training-state checkpoint. |
 | --print-config | Print the effective SFT configuration without constructing a trainer. |
@@ -167,7 +167,7 @@ See how to prepare prompt-only rows, choose the token budget, and read validatio
 | --base-model, --lora-rank | Student/policy base model and LoRA rank. |
 | --batch-size, --max-steps, --seed, --learning-rate | Training batch, update limit, seed, and learning rate. |
 | --eval-steps, --save-steps, --sampler-save-steps | Evaluation, full training-state checkpoint, and sampleable sampler checkpoint intervals. |
-| --state-dir, --resume-from, --weights-from | Full training-state directory, exact resume manifest, and sampler-weight initialization URI. `--resume-from` restores a manifest; `--weights-from` starts a new run from model weights. |
+| --state-dir, --resume-from, --weights-from | Training checkpoint directory, resume manifest or PyTRIO Train URI, and sampler-weight initialization URI. Agent loop resume requires a local manifest. |
 | --output-dir, --run-name, --report-to | Run artifact directory, run name, and reporting target. |
 | --stop-after-step | End the current run after the specified update count. Resuming requires a compatible full training-state checkpoint; an asynchronous PPO pause requires one. |
 | --async-rollouts, --no-async-rollouts | Enable/disable rollout prefetch for PPO-family algorithms. DPO and OPD do not support it. Configure capacity and staleness as rollout.rollout_prefetch_capacity and rollout.max_policy_staleness. |
@@ -329,7 +329,7 @@ Agent evaluation requires a workflow scorer/verifier and reports task/episode su
 ## Data, checkpoints, and output notes
 
 - Dataset sources support local files, Hugging Face, ModelScope, and registered aliases. See the [dataset guide](../guides/datasets.md) for SFT/RL data options. Column mappings always mean source_column to target_column.
-- For sft, --resume-from refers to a full training state. RL/Agent training also validates algorithm and loop identity. For eval, infer, and live probe, --checkpoint refers to a trio:// sampler checkpoint. These checkpoint types serve different purposes.
+- For SFT and RL trainer runs, --resume-from accepts a local full-state manifest or a PyTRIO Train URI. Agent resume requires a manifest with loop state. For eval, infer, and live probe, --checkpoint refers to a trio:// sampler checkpoint. These checkpoint types serve different purposes.
 - Agent rows must follow the workflow's task schema. Text prompt rows and DPO preference rows cannot substitute for Agent task payloads. RL/Agent commands validate basic data contracts before creating a training client.
 - In training commands, --dataset-split overrides the split of training sources. Standalone eval/infer requires an explicit split; a registry default does not imply an official test split.
 - --batch-size is the amount of training data used per optimization step; Agent --max-concurrency is the number of simultaneously executed episodes; PPO/OPD sampling concurrency controls backend requests. They govern different stages.
