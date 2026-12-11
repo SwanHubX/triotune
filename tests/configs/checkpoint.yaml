@@ -5,6 +5,7 @@ checkpoint:
   save_every: 0
   state_dir: null
   resume_from: null
+  weights_from: null
   # Playground exports: actor/student weights, independently scheduled.
   sampler:
     enabled: false

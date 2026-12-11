@@ -39,7 +39,7 @@ Open `run.json` before interpreting partial predictions. A run can finish with `
 
 ## Checkpoints
 
-Use the sampler URI from `sampler_checkpoint_path` in `triotune infer` or `triotune eval` with the original base model ID. To continue training, set `checkpoint.resume_from` to the full training-state manifest. The manifest references cloud state and records the progress needed to resume. [Checkpoint and resume](./checkpoint-resume.md)
+Use the sampler URI from `sampler_checkpoint_path` in `triotune infer` or `triotune eval` with the original base model ID. To continue exact training progress, set `checkpoint.resume_from` to the full training-state manifest. A PyTRIO Train URI also works with `resume_from` when only the remote model/optimizer state is available. To initialize a new run from sampler weights, set `checkpoint.weights_from`. [Checkpoint and resume](./checkpoint-resume.md)
 
 ## Persisted inputs
 

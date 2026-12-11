@@ -63,6 +63,8 @@ Check that optimizer.learning_rate is 0.00005 and training.max_steps is 1. Remov
 | optimizer.learning_rate | Controls the size of parameter updates. Keep data and the validation settings fixed when comparing two values. |
 | evaluation.after_train | Runs a validation pass on the separate validation file once training finishes. |
 | checkpoint.sampler | With export enabled and an interval of zero, export sampler weights at normal completion. |
+| checkpoint.resume_from | Restore from a local manifest or PyTRIO Train checkpoint URI. Train URIs restore optimizer state and infer step/data position from URI and batch size. |
+| checkpoint.weights_from | Requires PyTRIO >=0.2.12. Initialize a new training client from a `trio://` sampler-weight URI. Optimizer and runtime state start from zero; it cannot be combined with checkpoint.resume_from. |
 
 To find the complete set of flags and defaults for a command, use its help and check the effective configuration for your recipe. [CLI reference](./cli.md) · [Weight exports and training state](../guides/checkpoint-resume.md)
 

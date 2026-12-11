@@ -12,7 +12,7 @@ dependencies = [
     "numpy==2.2.6; python_version < '3.11'",
     "numpy==2.4.2; python_version == '3.11'",
     "numpy==2.5.3; python_version >= '3.12'",
-    "pytrio>=0.2.9,<0.3",
+    "pytrio>=0.2.9",
     "pyyaml==6.0.3",
     "swanlab==0.10.1",
     "tomli==2.3.0; python_version < '3.11'",

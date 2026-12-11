@@ -64,6 +64,7 @@ SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "save_steps": ("checkpoint", "save_every"),
     "state_dir": ("checkpoint", "state_dir"),
     "resume_from": ("checkpoint", "resume_from"),
+    "weights_from": ("checkpoint", "weights_from"),
     "report_to": ("reporting", "report_to"),
     "run_name": ("reporting", "run_name"),
     "log_dir": ("reporting", "log_dir"),
@@ -155,6 +156,8 @@ def _resolve_file_paths(
     for route in (*_CONFIG_PATH_ROUTES, *extra_routes):
         value = _nested_value(settings, route)
         if not isinstance(value, str) or not value.strip():
+            continue
+        if route[0] == "checkpoint" and value.startswith("trio://"):
             continue
         path = Path(value).expanduser()
         if path.is_absolute():

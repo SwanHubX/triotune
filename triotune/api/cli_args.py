@@ -27,10 +27,12 @@ algorithm implementations do not need duplicate legacy branches.
 from __future__ import annotations
 
 import math
+import re
 import warnings
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields
+from importlib.metadata import PackageNotFoundError, version
 from typing import Any, ClassVar, Literal
 
 _MISSING = object()
@@ -91,6 +93,25 @@ def _non_empty_string(name: str, value: Any) -> None:
 
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{name} must be a non-empty string.")
+
+
+def _validate_sampler_resume_version() -> None:
+    """Require the first PyTRIO release that supports sampler-weight sources."""
+    try:
+        installed = version("pytrio")
+    except PackageNotFoundError as error:
+        raise ValueError(
+            "checkpoint.weights_from requires PyTRIO >=0.2.12."
+        ) from error
+    match = re.fullmatch(
+        r"(\d+)\.(\d+)\.(\d+)(?:\.post\d+)?(?:\+[A-Za-z0-9.-]+)?",
+        installed,
+    )
+    if match is None or tuple(map(int, match.groups())) < (0, 2, 12):
+        raise ValueError(
+            "checkpoint.weights_from requires PyTRIO >=0.2.12, "
+            f"but {installed} is installed. Upgrade PyTRIO to use sampler weights."
+        )
 
 
 def _chat_template_options(options: Any, reserved: set[str]) -> None:
@@ -681,10 +702,15 @@ class CheckpointConfig:
             sized random-access training and evaluation datasets. SFT drains
             each submitted update; agent rollout prefetch is unsupported.
         resume_from (`str` or `None`, default `None`):
-            Path to a complete JSON manifest. Restore both remote optimizer
-            state and local data/RNG/accounting progress; bare weight URIs are
-            insufficient. Model, optimizer, evaluation and ordered data identity
-            must match. max_steps is the total target, not extra update count.
+            Path to a complete JSON manifest or a PyTRIO Train checkpoint URI.
+            A manifest restores optimizer and local runtime state. A Train URI
+            restores optimizer state and the step encoded in its URI, while the
+            data cursor is estimated from step and batch_size. max_steps is the
+            total target, not extra update count.
+        weights_from (`str` or `None`, default `None`):
+            PyTRIO sampler-weight URI used to initialize a new training client.
+            This restores model weights only; optimizer, data and runtime state
+            start from zero.
     """
 
     save_every: int = 0
@@ -693,16 +719,28 @@ class CheckpointConfig:
     # cursor, evaluation, random streams, and accounting as one transaction.
     state_dir: str | None = None
     resume_from: str | None = None
+    weights_from: str | None = None
     sampler: SamplerCheckpointConfig = field(default_factory=SamplerCheckpointConfig)
 
     def __post_init__(self) -> None:
         self.sampler = _coerce_module(self.sampler, SamplerCheckpointConfig)
         self.sampler.__post_init__()
         _integer("save_every", self.save_every, minimum=0)
-        for name in ("state_dir", "resume_from"):
+        for name in ("state_dir", "resume_from", "weights_from"):
             value = getattr(self, name)
             if value is not None:
                 _non_empty_string(f"checkpoint.{name}", value)
+        if self.resume_from is not None and self.weights_from is not None:
+            raise ValueError(
+                "checkpoint.resume_from and checkpoint.weights_from are mutually exclusive."
+            )
+        if self.weights_from is not None and (
+            not self.weights_from.startswith("trio://")
+            or not self.weights_from[7:].strip()
+        ):
+            raise ValueError("checkpoint.weights_from must be a non-empty trio:// URI.")
+        if self.weights_from is not None:
+            _validate_sampler_resume_version()
 
 
 @dataclass(slots=True)

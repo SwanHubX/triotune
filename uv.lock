@@ -3326,7 +3326,7 @@ wheels = [
 
 [[package]]
 name = "pytrio"
-version = "0.2.11"
+version = "0.2.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -3342,9 +3342,9 @@ dependencies = [
     { name = "tomli", version = "2.4.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "transformers" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1e/a6/e2296c0722b4f5a68ed36698c58099f6df178a698ace7cf45d6eee0f1499/pytrio-0.2.11.tar.gz", hash = "sha256:ac26dd9a64fb2ae3a8784cad71c10ebacdf6f8b0523dc2771f978dcdb12bd7bb", size = 161308, upload-time = "2026-12-01T08:50:56.34Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/35/22/2fd7b827db42748ea1a2af8ce33902e140ca87320d13815160ac31063eac/pytrio-0.2.12.tar.gz", hash = "sha256:8a4b751d3095636b88bb740487bb97995a4e0d0100545b421b9cc3d1c97de490", size = 146338, upload-time = "2026-12-09T11:18:44.306Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ef/1f/caabacc5375fa9097e0a726ef234692fdb65b657e3ed8ae66222b93c2bbb/pytrio-0.2.11-py3-none-any.whl", hash = "sha256:22c7d7c554e5ceff56589c794a7cd635f6ef5c72205fc176772f190408543787", size = 234978, upload-time = "2026-12-01T08:50:54.826Z" },
+    { url = "https://files.pythonhosted.org/packages/27/ca/201ffcbffeb04cc58182923e5fb4902aab072bfc02974830442940db8ab6/pytrio-0.2.12-py3-none-any.whl", hash = "sha256:2bcfb380697bf7520c23b17a282302dc03d832a067d876c57dc20b2fe53bac88", size = 214399, upload-time = "2026-12-09T11:18:42.98Z" },
 ]
 
 [[package]]
@@ -4152,7 +4152,7 @@ requires-dist = [
     { name = "openai", marker = "extra == 'openai-proxy'", specifier = ">=1.66,<3" },
     { name = "ordered-set", marker = "extra == 'revisql'" },
     { name = "prettytable", marker = "extra == 'revisql'" },
-    { name = "pytrio", specifier = ">=0.2.9,<0.3" },
+    { name = "pytrio", specifier = ">=0.2.9" },
     { name = "pyyaml", specifier = "==6.0.3" },
     { name = "setuptools", marker = "extra == 'revisql'", specifier = ">=68,<81" },
     { name = "swanlab", specifier = "==0.10.1" },

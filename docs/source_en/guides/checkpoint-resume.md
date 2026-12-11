@@ -3,7 +3,7 @@
 [中文](../../source_cn/guides/checkpoint-resume.md)
 [Documentation index](../index.md)
 
-PyTRIO saves model and optimizer states in the cloud. When progress saving is enabled, Triotune creates a local JSON manifest that records the corresponding cloud checkpoint and training progress. To resume training, set checkpoint.resume_from to the path of this manifest.
+PyTRIO saves training checkpoints and sampler weights in the cloud. `checkpoint.resume_from` accepts either a local JSON manifest or a PyTRIO Train checkpoint URI such as `trio://run-id/weights/ppo-step-00000020`. A manifest restores the complete local runtime state. A Train URI restores model and optimizer state and derives the step and data cursor from the URI and batch size. Use `checkpoint.weights_from` to initialize from sampler weights without restoring optimizer state.
 
 ## 1. Prepare the environment and data
 
@@ -28,7 +28,8 @@ training:
 checkpoint:
   save_every: 2
   state_dir: output/checkpoints/sft-demo
-  resume_from: null
+  resume_from: null # A manifest path or trio:// Train checkpoint URI
+  weights_from: null
   sampler:
     enabled: true
     save_every: 2
@@ -47,11 +48,38 @@ nested `checkpoint.sampler` block independently exports inference weights:
 - Omitting ttl_seconds or setting it to null delegates retention to PyTRIO;
   set a positive number of seconds to request an explicit lifetime.
 
-Sampler exports contain only inference weights: PPO-family trainers export the
-actor, and OPD exports the student. They do not contain optimizer or critic
-state and cannot replace the JSON manifest used by `resume_from`. Launchers
-that accept `--config` read these fields from the referenced YAML; edit that
-file rather than adding a separate sampler flag to the command.
+Sampler-weight initialization requires PyTRIO 0.2.12 or newer. Sampler exports
+contain only inference weights: PPO-family trainers export the actor, and OPD
+exports the student. They do not contain optimizer or critic state. Set
+`checkpoint.resume_from` to a Train checkpoint URI to restore the
+optimizer directly from PyTRIO. This restores the step encoded in the URI and
+estimates the data cursor as `step * batch_size`; use the same ordered dataset
+and batch size. A PPO Train URI restores the actor; its critic starts a fresh
+client. URI resume does not restore local RNG or reporting history. Dynamic
+sampling and Agent loop state require a local manifest. Set
+`checkpoint.weights_from` to a sampler URI to initialize a new training client
+from model weights only. The step, cursor, RNG, and optimizer start at zero.
+With PPO critic training, the sampler initializes the actor while the critic
+starts a fresh client. `weights_from` and `resume_from` cannot be used together.
+Use `--resume-from` or `--weights-from` on SFT, RL, or Agent training commands,
+or set the corresponding field in YAML.
+
+For an SFT Train checkpoint URI, pass the URI directly:
+
+```bash
+uv run triotune sft --config sft-demo.yaml \
+  --resume-from 'trio://run-id/weights/sft-step-00000020'
+```
+
+For example, start a new SFT run from an exported sampler checkpoint:
+
+```yaml
+checkpoint:
+  weights_from: trio://run_17sazsvt3aqy/sampler_weights/sft-sampler-step-00000020
+```
+
+This is weight initialization, not optimizer continuation. Use a local manifest
+when all runtime state, including exact data position and RNG, must be restored.
 
 ## 3. Run a complete SFT example
 
@@ -162,9 +190,9 @@ indexed dataset for complete resume. Agent rollouts continue to use their own
 
 ## 5. Everyday usage
 
-- After an unexpected interruption, resume from the most recently generated complete JSON manifest.
+- After an unexpected interruption, use the latest complete JSON manifest for full local-state recovery, or a PyTRIO Train URI to restore remote model/optimizer state and infer the data cursor.
 - Keep the model, LoRA rank, batch size, seed, learning rate and scheduler configuration, sampling and evaluation settings, and data content and order the same when resuming.
 - Set stop_after_step above the current completed step count and no higher than max_steps. Keep the original total target when planning a pause.
-- Give each training task its own state_dir. A resumed run can continue writing to the original directory or use a new directory; when only resume_from is set, manifests continue to be written beside the original manifest.
+- Give each training task its own state_dir. A manifest resume continues writing beside the manifest unless state_dir is set. A Train URI resume writes new manifests under output/checkpoints unless state_dir is set.
 - When moving to another machine, bring the JSON manifest, prepare the same data and configuration, and log in with a PyTRIO account that can access the corresponding cloud checkpoint.
-- Pass the JSON manifest path to resume_from; the cloud model and optimizer URIs are already recorded in that manifest.
+- Pass a JSON manifest path or a PyTRIO Train checkpoint URI to `resume_from`. Sampler URIs belong in `weights_from`.

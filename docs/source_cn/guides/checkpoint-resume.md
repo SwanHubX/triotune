@@ -3,7 +3,7 @@
 [English](../../source_en/guides/checkpoint-resume.md)
 [文档目录](../index.md)
 
-PyTRIO 将模型和优化器状态保存在云端。启用进度保存后，Triotune 会生成本地 JSON 清单，记录对应的云端 checkpoint 和训练进度。恢复训练时，将 checkpoint.resume_from 设置为这份清单的路径。
+PyTRIO 将训练 checkpoint 和 sampler 权重保存在云端。`checkpoint.resume_from` 可以接收本地 JSON manifest，也可以接收 PyTRIO Train checkpoint URI，例如 `trio://run-id/weights/ppo-step-00000020`。manifest 会恢复完整本地运行状态；Train URI 会恢复模型和优化器状态，并根据 URI 中的 step 和 batch size 推算步数与数据游标。使用 `checkpoint.weights_from` 可从 sampler 权重初始化，但不恢复优化器状态。
 
 ## 1. 准备环境和数据
 
@@ -28,7 +28,8 @@ training:
 checkpoint:
   save_every: 2
   state_dir: output/checkpoints/sft-demo
-  resume_from: null
+  resume_from: null # manifest 路径或 trio:// Train checkpoint URI
+  weights_from: null
   sampler:
     enabled: true
     save_every: 2
@@ -46,9 +47,34 @@ checkpoint:
 - save_every: 0 只在成功训练结束时导出。
 - 省略 ttl_seconds 或设为 null 都表示由 PyTRIO 决定保留期限；设置正整数可按秒指定期限。
 
-sampler checkpoint 只包含推理权重：PPO 系列导出 actor，OPD 导出 student，
-不包含 optimizer 或 critic 状态，也不能替代 `resume_from` 使用的 JSON 清单。
-接受 `--config` 的启动命令会从对应 YAML 读取这些字段，应编辑 YAML，而不是给命令追加单独的 sampler flag。
+sampler 权重续训需要 PyTRIO 0.2.12 或更高版本。sampler checkpoint 只包含推理权重：
+PPO 系列导出 actor，OPD 导出 student，
+不包含 optimizer 或 critic 状态。将训练 checkpoint URI 设置到
+`checkpoint.resume_from` 可直接从 PyTRIO 恢复 optimizer，并根据 URI 中的 step
+和 batch size 推算数据游标；恢复时应使用相同顺序的数据集和 batch size。这种方式
+仅恢复 PPO actor，critic 会创建新 client，也不会恢复本地 RNG 或 reporting 历史。
+动态采样和 Agent loop 状态需要本地 manifest。
+将 sampler URI 设置到 `checkpoint.weights_from` 则只加载模型权重，新运行的 step、
+数据游标、RNG 和 optimizer 状态从零开始。PPO 启用 critic 时，sampler 权重初始化
+actor，critic 创建新的 client。`weights_from` 与 `resume_from` 不能同时使用。
+SFT、RL 和 Agent CLI 均可使用 `--resume-from` 或 `--weights-from`，也可在 YAML 中配置。
+
+SFT 使用 Train checkpoint URI 时，可直接传入：
+
+```bash
+uv run triotune sft --config sft-demo.yaml \
+  --resume-from 'trio://run-id/weights/sft-step-00000020'
+```
+
+例如，从已导出的 sampler checkpoint 开启新的 SFT 训练：
+
+```yaml
+checkpoint:
+  weights_from: trio://run_17sazsvt3aqy/sampler_weights/sft-sampler-step-00000020
+```
+
+这是权重初始化，不会恢复 optimizer。需要恢复全部运行状态，包括精确数据位置和 RNG
+时，使用本地 manifest。
 
 ## 3. 运行一个完整的 SFT 示例
 
@@ -156,9 +182,9 @@ agent 恢复时，使用相同的 agent 配置和 workflow 创建新的 AgentTra
 
 ## 5. 日常使用要点
 
-- 意外中断后，使用最近一次成功生成的 JSON 清单恢复。
+- 意外中断后，可用最近生成的 JSON 清单完整恢复本地状态，也可用 PyTRIO Train URI 恢复远端模型/优化器并推算数据游标。
 - 恢复时保持模型、LoRA rank、batch size、seed、学习率与调度配置、采样与评估设置以及数据内容和顺序一致。
 - stop_after_step 应大于当前已完成的步数，并且不超过 max_steps。预先安排暂停时，保持原来的总目标步数。
-- 每个训练任务使用独立的 state_dir。恢复后可以继续写入原目录，也可以设置新的保存目录；只设置 resume_from 时，清单继续写入原清单所在目录。
+- 每个训练任务使用独立的 state_dir。manifest 恢复默认继续写入 manifest 所在目录；Train URI 恢复未设置 state_dir 时会将新 manifest 写入 output/checkpoints。
 - 换机器时，携带 JSON 清单并准备相同的数据和配置，使用能访问对应云端 checkpoint 的 PyTRIO 账号登录。
-- 将 JSON 清单路径传给 resume_from；云端模型和优化器的 URI 已记录在清单中。
+- 将 JSON manifest 路径或 PyTRIO Train checkpoint URI 传给 `resume_from`；sampler URI 应传给 `weights_from`。

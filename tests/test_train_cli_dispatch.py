@@ -40,13 +40,25 @@ class TrainDispatchTests(unittest.TestCase):
             cases = (
                 ("dpo", ("--train-dataset", self.write_row(prompt="hi", chosen="a")), "rejected"),
                 ("opd", (), "teacher_model"),
-                ("dpo", ("--resume-from", "trio://sampler/example"), "local JSON manifest"),
+                ("dpo", ("--resume-from", "trio://sampler/example"), "Train checkpoint"),
             )
             for name, args, expected in cases:
                 status, _, error = invoke("rl", "train", "--algorithm", name, "--base-model", "base", *args)
                 self.assertEqual(status, 1)
                 self.assertIn(expected, error)
             service.assert_not_called()
+
+    def test_train_uri_can_be_passed_to_resume_from(self):
+        with patch("pytrio.ServiceClient") as service:
+            status, output, error = invoke(
+                "rl", "train", "--algorithm", "grpo", "--base-model", "base",
+                "--resume-from", "trio://run/weights/ppo-step-00000002",
+                "--max-steps", "4", "--reward", "tests.test_train_cli_dispatch:fake_reward",
+                "--print-config",
+            )
+        self.assertEqual(status, 0, error)
+        self.assertIn("resume_from: trio://run/weights/ppo-step-00000002", output)
+        service.assert_not_called()
 
     def test_agent_opd_is_synchronous_and_has_distinct_dispatch(self):
         options = (

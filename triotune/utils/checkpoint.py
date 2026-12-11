@@ -11,12 +11,14 @@ import json
 import math
 import os
 import random
+import re
 import sys
 import tempfile
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
+from ..api.cli_args import _validate_sampler_resume_version
 from ..api.client_api import call, call_async
 from .dataloader import dataset_identity, training_rows, training_rows_from_cursor
 from .scheduler import optimizer_horizons, scheduler_state
@@ -24,6 +26,17 @@ from .scheduler import optimizer_horizons, scheduler_state
 
 def checkpoint_name(algorithm: str, step: int) -> str:
     return f"{algorithm}-step-{step:08d}"
+
+
+def training_checkpoint_uri(uri: str) -> tuple[str, int]:
+    """Read the algorithm and step encoded in a PyTRIO Train checkpoint URI."""
+    match = re.search(r"(?:^|/)weights/(sft|dpo|opd|ppo)-step-(\d{8})$", uri)
+    if not uri.startswith("trio://") or match is None:
+        raise ValueError(
+            "checkpoint.resume_from URI must identify a PyTRIO Train checkpoint. "
+            "Use checkpoint.weights_from for sampler weights."
+        )
+    return match.group(1), int(match.group(2))
 
 
 def checkpoint_path(saved: Any, *, method: str = "save_state") -> str:
@@ -406,6 +419,10 @@ class TrainingCheckpoint:
         self.config, self.algorithm = config, algorithm
         self.loaded = None
         self.bootstrap_uri = None
+        self.remote_resume_step = None
+        self.weights_uri = config.checkpoint.weights_from
+        if self.weights_uri is not None:
+            _validate_sampler_resume_version()
         self.started = False
         self.in_train_loop = False
         self.saved_step = None
@@ -417,7 +434,18 @@ class TrainingCheckpoint:
             config, None, config.checkpoint.resume_from
         )
         if config.checkpoint.resume_from:
-            self.loaded = load_training_checkpoint(config.checkpoint.resume_from)
+            if config.checkpoint.resume_from.startswith("trio://"):
+                saved_algorithm, self.remote_resume_step = training_checkpoint_uri(
+                    config.checkpoint.resume_from
+                )
+                if saved_algorithm != algorithm:
+                    raise ValueError(
+                        f"Train checkpoint algorithm {saved_algorithm!r} does not "
+                        f"match {algorithm!r}."
+                    )
+                self.bootstrap_uri = config.checkpoint.resume_from
+            else:
+                self.loaded = load_training_checkpoint(config.checkpoint.resume_from)
         if not self.enabled:
             return
         if train_dataset is None:
@@ -472,7 +500,7 @@ class TrainingCheckpoint:
             "eval_data": dataset_identity(eval_dataset),
         }
         _json_bytes(self.identity)
-        if config.checkpoint.resume_from:
+        if self.loaded:
             previous_identity = copy.deepcopy(self.loaded["identity"])
             previous_config = previous_identity["config"]
             if algorithm == "ppo" and self.loaded["loop"]["kind"] == "agent":
@@ -587,10 +615,22 @@ class TrainingCheckpoint:
                 and config.max_steps < self.loaded["state"]["global_step"]
             ):
                 raise ValueError("max_steps cannot precede the restored global_step.")
+        elif self.remote_resume_step is not None:
+            if config.max_steps is not None and config.max_steps < self.remote_resume_step:
+                raise ValueError("max_steps cannot precede the restored global_step.")
+            if algorithm == "ppo" and config.dynamic_sampling:
+                raise ValueError(
+                    "A PyTRIO Train URI cannot restore the data cursor for dynamic sampling. "
+                    "Use a local resume manifest instead."
+                )
         self.directory = (
             Path(config.checkpoint.state_dir).expanduser()
             if config.checkpoint.state_dir
-            else Path(config.checkpoint.resume_from).expanduser().parent
+            else (
+                Path(config.checkpoint.resume_from).expanduser().parent
+                if self.loaded
+                else Path("output/checkpoints")
+            )
         )
 
     _ROLLOUT_SCHEDULE_FIELDS = (
@@ -688,6 +728,10 @@ class TrainingCheckpoint:
 
     def bootstrap_remote_optimizer(self, uri: str) -> None:
         """Use one legacy remote optimizer snapshot before local manifests exist."""
+        if self.weights_uri:
+            raise ValueError(
+                "Remote optimizer bootstrap cannot be combined with sampler weights."
+            )
         if not self.enabled or self.loaded is not None or self.started:
             raise ValueError(
                 "Remote optimizer bootstrap requires a new enabled checkpoint manager."
@@ -717,6 +761,11 @@ class TrainingCheckpoint:
         """Validate the application loop as well as the underlying PPO config."""
         if not self.enabled:
             return
+        if self.remote_resume_step is not None and kind != "trainer":
+            raise ValueError(
+                "PyTRIO Train checkpoint URIs cannot restore Agent loop state. "
+                "Use a local resume manifest."
+            )
         current = {
             "kind": kind,
             "identity": json.loads(_json_bytes(_loop_identity(identity or {}, kind))),
@@ -746,6 +795,12 @@ class TrainingCheckpoint:
                 "create_training_client_from_state_with_optimizer",
                 path=self.bootstrap_uri,
             )
+        if self.weights_uri:
+            return call(
+                service,
+                "create_training_client_from_state",
+                path=self.weights_uri,
+            )
         return service.create_lora_training_client(**kwargs)
 
     async def create_client_async(self, service, *, component="actor", **kwargs):
@@ -757,17 +812,51 @@ class TrainingCheckpoint:
             )
         if self.bootstrap_uri:
             if component != "actor":
-                raise ValueError("Remote optimizer bootstrap supports actor-only runs.")
+                return await call_async(
+                    service, "create_lora_training_client", **kwargs
+                )
             return await call_async(
                 service,
                 "create_training_client_from_state_with_optimizer",
                 path=self.bootstrap_uri,
             )
+        if self.weights_uri:
+            if component == "actor":
+                return await call_async(
+                    service,
+                    "create_training_client_from_state",
+                    path=self.weights_uri,
+                )
+            # Sampler exports contain actor weights only. PPO critics start a
+            # fresh LoRA run while the actor is initialized from the export.
+            return await call_async(service, "create_lora_training_client", **kwargs)
         return await call_async(service, "create_lora_training_client", **kwargs)
 
     def restore(self, trainer):
         """Rehydrate local counters after algorithm/client construction completes."""
-        if not self.loaded:
+        if not self.loaded and self.remote_resume_step is None:
+            return
+        if self.remote_resume_step is not None:
+            step = self.remote_resume_step
+            optimizer_steps = step
+            if self.algorithm == "ppo":
+                optimizer_steps *= (
+                    trainer.args.actor.update_epochs
+                    * trainer.args.actor.ppo_n_minibatches
+                )
+            trainer.state.global_step = step
+            trainer.state.optimizer_steps = optimizer_steps
+            trainer.state.data_cursor = min(
+                len(trainer.train_dataset), step * trainer.args.batch_size
+            )
+            trainer.state.checkpoint_path = self.bootstrap_uri
+            self.saved_step = step
+            actor = getattr(trainer, "_actor", None)
+            if actor is not None:
+                actor.optimizer_steps = optimizer_steps
+            critic = getattr(trainer, "critic", None)
+            if critic is not None:
+                critic.global_step = step
             return
         self.saved_step = self.loaded["state"]["global_step"]
         for key, value in self.loaded["state"].items():

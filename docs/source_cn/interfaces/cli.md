@@ -106,7 +106,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --max-length、--completion-only-loss、--assistant-only-loss、--add-eos-token | 序列截断、监督 mask 和 EOS 行为。截断后至少要留下一个监督 token。 |
 | --max-in-flight | 限制排队中的 batch 数，不代表 optimizer 并发更新。 |
 | --eval-steps、--eval-before-train、--eval-after-train、--eval-batch-size、--eval-max-batches | 验证频率、训练前/后验证、每个验证请求的行数和每次验证最多 batch 数。周期验证需要验证数据。 |
-| --save-steps、--state-dir、--resume-from | 完整训练状态的保存频率、状态目录和训练恢复 manifest。resume 输入必须是兼容的训练状态。 |
+| --save-steps、--state-dir、--resume-from、--weights-from | 训练 checkpoint 保存频率与目录、续训 manifest 或 PyTRIO Train URI，以及 sampler 权重初始化 URI。Train URI 会恢复优化器，并根据 step 和 batch size 推算数据位置。 |
 | --report-to、--run-name、--log-dir、--logging-steps、--record-histograms | SwanLab/TensorBoard/关闭 reporting、运行名、日志目录、写入周期和 TensorBoard 输入长度 histogram。布尔参数使用 true/false。 |
 | --stop-after-step | 在指定 global step 后结束本次训练调用。要从该状态继续训练，需配置并使用兼容的完整训练状态 checkpoint。 |
 | --print-config | 打印有效 SFT 配置，不创建 trainer。 |
@@ -167,7 +167,7 @@ OPD 数据行需要 prompt，且需要有效 teacher 配置。除公共参数外
 | --base-model、--lora-rank | 学生/策略基础模型和 LoRA rank。 |
 | --batch-size、--max-steps、--seed、--learning-rate | 训练 batch、更新步数、seed 和学习率。 |
 | --eval-steps、--save-steps、--sampler-save-steps | 验证、训练状态 checkpoint 和可采样 sampler checkpoint 的保存频率。 |
-| --state-dir、--resume-from | 完整训练状态保存目录和训练恢复 manifest。训练恢复按算法校验，不能将 sampler URI 当作训练 resume。 |
+| --state-dir、--resume-from、--weights-from | 训练 checkpoint 目录、续训 manifest 或 PyTRIO Train URI，以及 sampler 权重初始化 URI。Agent loop 恢复需要本地 manifest。 |
 | --output-dir、--run-name、--report-to | 运行产物目录、运行名和 reporting 目标。 |
 | --stop-after-step | 在指定更新数后暂停；异步训练暂停须配置完整 checkpoint。 |
 | --async-rollouts、--no-async-rollouts | PPO-family 开启/关闭 rollout prefetch；DPO、OPD 不支持。capacity 和 staleness 在配置中设为 rollout.rollout_prefetch_capacity、rollout.max_policy_staleness。 |
@@ -329,7 +329,7 @@ Agent eval 要求 workflow 提供 scorer/verifier，按 task/episode 统计 succ
 ## 数据、checkpoint 与输出注意事项
 
 - 数据源支持本地文件、Hugging Face、ModelScope 和 registry alias；SFT/RL 的数据参数说明见[数据集文档](../guides/datasets.md)。列映射始终是 source_column -> target_column。
-- sft 的训练恢复 --resume-from 指完整训练状态；RL/Agent 训练同样要求算法和 loop identity 匹配。eval、infer、live probe 的 --checkpoint 指 trio:// sampler checkpoint。两类 checkpoint 用途不同。
+- SFT 和 RL trainer 的 --resume-from 可接收完整状态 manifest 或 PyTRIO Train URI；Agent 恢复需要包含 loop 状态的 manifest。eval、infer、live probe 的 --checkpoint 指 trio:// sampler checkpoint。这些 checkpoint 用途不同。
 - Agent task rows 必须符合 workflow 输入 schema；文本 prompt rows 和 DPO preference rows 不能直接替代 Agent task payload。RL/Agent CLI 会在创建训练 client 前检查基本数据契约。
 - --dataset-split 在训练 CLI 中覆盖训练来源 split；独立 eval/infer 需显式指定 split，registry 默认 split 不代表官方 test split。
 - --batch-size 是训练每次优化使用的数据规模；Agent --max-concurrency 是 workflow 同时执行 episode 的数量；PPO/OPD 的 sampling concurrency 是后端请求并发。三者控制不同阶段。

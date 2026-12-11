@@ -2,7 +2,7 @@
 
 [中文](../../source_cn/get-started/installation.md) · [Documentation index](../index.md)
 
-Triotune supports Python 3.10 or newer and PyTRIO versions `>=0.2.9,<0.3`. The project sends model execution and optimization through PyTRIO, so a local CUDA installation is not required. You need access to a compatible service and permission to use the models in your recipes.
+Triotune supports Python 3.10 or newer and PyTRIO versions `>=0.2.9`. The project sends model execution and optimization through PyTRIO, so a local CUDA installation is not required. You need access to a compatible service and permission to use the models in your recipes.
 
 ## Install the published package
 
@@ -51,7 +51,7 @@ For Chat Completions or Responses from an external OpenAI-compatible provider, c
 | Component | Supported version | Notes |
 | --- | --- | --- |
 | Python | 3.10 or newer | CI covers Python 3.10 through 3.14. |
-| PyTRIO | >=0.2.9,<0.3 | CI covers 0.2.9, 0.2.10, 0.2.11, and the latest compatible release. |
+| PyTRIO | >=0.2.9 | CI covers 0.2.9, 0.2.10, 0.2.11, 0.2.12, and newer releases. |
 | datasets | 5.0.1 | Used for Hugging Face sources. |
 | modelscope-hub | >=0.4.2,<0.5 | Used for ModelScope dataset sources. |
 | NumPy | Python-specific locked versions | 2.2.6 on Python 3.10, 2.4.2 on 3.11, and 2.5.3 on 3.12+. |
