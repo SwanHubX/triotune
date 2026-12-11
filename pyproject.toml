@@ -1,6 +1,6 @@
 [project]
 name = "triotune"
-version = "0.1.4"
+version = "0.1.5"
 description = "PyTRIO-native training utilities and recipes"
 readme = "README.md"
 requires-python = ">=3.10"
