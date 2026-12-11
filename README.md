@@ -48,6 +48,7 @@ and stores the checkpoints. You can run the examples without a local GPU.
 
 ## 📰 News
 
+- **0.1.5 · 2026-12-11** added CLI commands for RL and AgentRL training, inference, and evaluation, plus asynchronous rollout scheduling for PPO and AgentRL, TensorBoard reporting, and support for starting training from sampler weights. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.5)
 - **0.1.4 · 2026-12-07** added the SFT CLI and Python 3.10 support, as well as ReViSQL, WebShop OPD, sampler checkpoints, and GiGPO examples.
 - **0.1.3 · 2026-10-27** introduced multi-turn AgentRL, tool execution, trajectory alignment, and OpenAI integration.
 
@@ -57,8 +58,9 @@ and stores the checkpoints. You can run the examples without a local GPU.
 
 ### Install from PyPI
 
-The published Triotune 0.1.4 package includes the SFT CLI. You need Python
-3.10+ and a PyTRIO account with access to the model you plan to train.
+The PyPI package includes CLI commands for SFT, RL and AgentRL training,
+inference, and evaluation. You need Python 3.10+ and a PyTRIO account with
+access to the model you plan to train.
 
 ```bash
 python -m pip install triotune
@@ -67,8 +69,8 @@ trio login
 
 ### Install from source
 
-Use a source checkout for repository recipes and the RL, AgentRL, inference,
-and evaluation CLI commands shown below. This path uses uv. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+Use a source checkout to run the bundled recipes and examples with uv.
+[Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```bash
 git clone https://github.com/SwanHubX/triotune.git
