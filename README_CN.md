@@ -18,6 +18,7 @@ Triotune 基于 PyTRIO 公共客户端 API，负责数据准备、奖励与优�
   - [SFT CLI](#-sft-cli)
   - [推理与评测 CLI](#推理与评测-cli)
 - [数据集来源](docs/datasets_CN.md)
+- [完整 CLI 用法与参数](docs/cli_CN.md)
 - [支持能力](#-支持能力)
   - [算法](#-算法)
   - [案例](#-案例)

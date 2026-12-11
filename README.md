@@ -18,6 +18,7 @@ Triotune handles data preparation, rewards, advantages, token alignment, and tra
   - [SFT CLI](#-sft-cli)
   - [Inference and Evaluation](#-inference-and-evaluation)
 - [Dataset Sources](docs/datasets.md)
+- [Complete CLI guide](docs/cli.md)
 - [Supported Features](#-supported-features)
   - [Algorithms](#-algorithms)
   - [Examples](#-examples)
