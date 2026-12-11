@@ -291,6 +291,8 @@ class AgentRolloutWorkflow:
         is_eval: bool = False,
         strict: bool = True,
         log_episodes: bool = True,
+        export_trajectories: bool = True,
+        score_episodes: bool = True,
     ) -> AgentRolloutBatch:
         """Run n_samples attempts per input row under the supplied policy.
 
@@ -298,7 +300,10 @@ class AgentRolloutWorkflow:
         attempts. ``strict=False`` returns their records for evaluation, while
         still excluding their full prompt groups from the trajectory list.
         A malformed trajectory export is classified as a contract error, not
-        downgraded to a zero-reward example.
+        downgraded to a zero-reward example. Setting score_episodes to false is
+        an explicit inference mode. Executors must honor its matching run
+        option. Setting export_trajectories to false suppresses training exports
+        while leaving episode evidence available to the caller.
         """
         if type(n_samples) is not int or n_samples < 1:
             raise ValueError("n_samples must be a positive integer.")
@@ -306,6 +311,18 @@ class AgentRolloutWorkflow:
             raise TypeError("log_episodes must be boolean.")
         if type(is_eval) is not bool:
             raise TypeError("is_eval must be boolean.")
+        if type(export_trajectories) is not bool or type(score_episodes) is not bool:
+            raise TypeError("export_trajectories and score_episodes must be boolean.")
+        if not score_episodes:
+            try:
+                inspect.signature(self.runner.run).bind(
+                    {}, None, group_id="group", score_episodes=False
+                )
+            except (TypeError, ValueError) as error:
+                raise TypeError(
+                    "Unscored inference requires a workflow runner whose run() "
+                    "accepts score_episodes."
+                ) from error
         if not is_eval:
             validate_training_snapshot(snapshot)
         if self._capacity_limit != self.max_concurrency:
@@ -342,9 +359,7 @@ class AgentRolloutWorkflow:
                 )
                 # Reserve max_turns consecutive seeds for each attempt, leaving
                 # room for the runner's per-turn increments without overlap.
-                episode = await self.runner.run(
-                    copy.deepcopy(row),
-                    snapshot,
+                run_options = dict(
                     group_id=group_id,
                     # Assign identity before execution so tools and scorers
                     # can use candidate-specific data while the episode runs.
@@ -357,6 +372,13 @@ class AgentRolloutWorkflow:
                     + (row_index * n_samples + sample_index)
                     * self.runner.limits.max_turns,
                     is_eval=is_eval,
+                )
+                if not score_episodes:
+                    run_options["score_episodes"] = False
+                episode = await self.runner.run(
+                    copy.deepcopy(row),
+                    snapshot,
+                    **run_options,
                 )
                 try:
                     self._validate_context(episode, context)
@@ -381,7 +403,7 @@ class AgentRolloutWorkflow:
                         setattr(episode, name, getattr(context, name))
                     episode.context = context
                 exported = None
-                if episode.trainable:
+                if episode.trainable and export_trajectories:
                     try:
                         exporter = self.runner.trajectory_builder
                         if hasattr(exporter, "export"):

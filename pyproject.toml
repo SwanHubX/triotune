@@ -65,6 +65,7 @@ packages = [
     "triotune.trainer.opd",
     "triotune.trainer.ppo",
     "triotune.utils",
+    "triotune.utils.cli",
 ]
 
 [tool.setuptools.package-data]

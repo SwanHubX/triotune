@@ -1847,44 +1847,32 @@ class PPOConfig(BaseTrainerConfig):
     def native_compatible(self) -> bool:
         return self.actor.native_compatible
 
+    ALGORITHMS: ClassVar = {
+        "ppo": dict,
+        "grpo": dict,
+        "drgrpo": lambda: {"reward_norm": NormConfig("group", None)},
+        "liteppo": lambda: {"reward_norm": NormConfig("group", "batch")},
+        "rloo": lambda: {"reward_norm": NormConfig("group", None, mean_leave1out=True)},
+        "reinforce": lambda: {"reward_norm": None},
+        "reinforce_baseline": lambda: {"reward_norm": NormConfig("group", None)},
+        "gspo": lambda: {"importance_sampling_level": "sequence"},
+        "sapo": lambda: {"loss_type": "sapo"},
+        "cispo": lambda: {"loss_type": "cispo", "eps_clip": 1.0, "eps_clip_higher": 4.0},
+        "dapo": lambda: {
+            "dynamic_sampling": True, "eps_clip": 0.2, "eps_clip_higher": 0.28,
+            "overlong_tokens": 128,
+        },
+    }
+
     @classmethod
     def for_algorithm(cls, name: str, **overrides: Any) -> PPOConfig:
         """Apply a PPO-family preset, then let explicit overrides win."""
 
-        actor_defaults: dict[str, Any] = {"reward_norm": NormConfig()}
-        critic_defaults: dict[str, Any] = {"enabled": False}
-        if name == "ppo":
-            actor_defaults = {"reward_norm": None}
-            critic_defaults = {"enabled": True}
-        elif name == "grpo":
-            pass
-        elif name == "drgrpo":
-            actor_defaults["reward_norm"] = NormConfig("group", None)
-        elif name == "liteppo":
-            actor_defaults["reward_norm"] = NormConfig("group", "batch")
-        elif name == "rloo":
-            actor_defaults["reward_norm"] = NormConfig(
-                "group", None, mean_leave1out=True
-            )
-        elif name == "reinforce":
-            actor_defaults["reward_norm"] = None
-        elif name == "reinforce_baseline":
-            actor_defaults["reward_norm"] = NormConfig("group", None)
-        elif name == "gspo":
-            actor_defaults["importance_sampling_level"] = "sequence"
-        elif name == "sapo":
-            actor_defaults["loss_type"] = "sapo"
-        elif name == "cispo":
-            actor_defaults.update(loss_type="cispo", eps_clip=1.0, eps_clip_higher=4.0)
-        elif name == "dapo":
-            actor_defaults.update(
-                dynamic_sampling=True,
-                eps_clip=0.2,
-                eps_clip_higher=0.28,
-                overlong_tokens=128,
-            )
-        else:
+        if name not in cls.ALGORITHMS:
             raise ValueError(f"Unknown PPO preset: {name!r}.")
+        actor_defaults = {"reward_norm": None if name == "ppo" else NormConfig()}
+        actor_defaults.update(cls.ALGORITHMS[name]())
+        critic_defaults = {"enabled": name == "ppo"}
 
         actor = overrides.pop("actor", None)
         if isinstance(actor, Mapping):

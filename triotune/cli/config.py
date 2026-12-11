@@ -159,6 +159,15 @@ def _resolve_file_paths(
         path = Path(value).expanduser()
         if path.is_absolute():
             continue
+        if route[0] == "dataset" and route[-1] == "source":
+            if value.startswith(("hf::", "ms::")) or not (
+                path.suffix.lower() in {
+                    ".json", ".jsonl", ".ndjson", ".csv", ".parquet", ".arrow", ".txt"
+                }
+                or value.startswith(".")
+                or (directory / path).exists()
+            ):
+                continue
         if route[0] in {"train_dataset", "valid_dataset"}:
             candidate = directory / path
             looks_local = (
@@ -227,6 +236,16 @@ def load_settings(path: Path) -> dict[str, Any]:
     if not isinstance(settings, dict):
         raise ValueError(f"Config {path} must contain a mapping.")
     return deepcopy(settings)
+
+
+def apply_overrides(settings: dict[str, Any], overrides: Sequence[str]) -> None:
+    """Apply ordered dotted configuration overrides with YAML value types."""
+    for override in overrides:
+        key, separator, value = override.partition("=")
+        route = key.split(".")
+        if not separator or any(not part for part in route):
+            raise ValueError(f"Expected --set SECTION.KEY=VALUE, got {override!r}.")
+        _set_nested(settings, route, yaml.safe_load(value))
 
 
 def load_sft_settings(path: Path) -> dict[str, Any]:

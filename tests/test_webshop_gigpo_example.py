@@ -32,8 +32,10 @@ from examples.gigpo.data_prepare import (
     link_assets,
     prepare,
     task_rows,
+    write_task_rows,
 )
 from examples.gigpo.environment import SessionPool, WebShopBackend, build_workflow
+from examples.gigpo.cli_adapter import webshop_workflow
 from examples.gigpo.evaluation import (
     evaluate_policy,
     load_actor_config,
@@ -198,6 +200,20 @@ def snapshot(**kwargs):
 
 
 class DataTests(unittest.TestCase):
+    def test_exported_eval_tasks_are_replayable_jsonl_and_never_overwritten(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory, "eval-tasks.jsonl")
+            rows = [
+                {"task_id": "webshop-eval-500", "goal_index": 500},
+                {"task_id": "webshop-eval-501", "goal_index": 501},
+            ]
+            write_task_rows(rows, path)
+            self.assertEqual(
+                [json.loads(line) for line in path.read_text().splitlines()], rows
+            )
+            with self.assertRaises(FileExistsError):
+                write_task_rows(rows, path)
+
     def test_readme_and_launchers_expose_only_the_original_gigpo_start(self):
         readme = (EXAMPLE_ROOT / "README.md").read_text(encoding="utf-8")
         self.assertNotIn("'", readme)
@@ -213,7 +229,7 @@ class DataTests(unittest.TestCase):
         )
         self.assertEqual(
             sorted(path.name for path in (EXAMPLE_ROOT / "configs").glob("*.yaml")),
-            ["gigpo-webshop-configs.yaml"],
+            ["gigpo-webshop-configs.yaml", "webshop-eval-cli.yaml"],
         )
 
     def test_legacy_run_config_and_continuation_progress_match_step_50(self):
@@ -519,6 +535,36 @@ class EnvironmentTests(unittest.IsolatedAsyncioTestCase):
 
     async def asyncTearDown(self):
         await self.pool.close()
+
+    async def test_cli_adapter_owns_the_pinned_environment_pool(self):
+        class Backend:
+            revision = WEBSHOP_REVISION
+
+            def __init__(self):
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+
+        backend = Backend()
+        experiment = SimpleNamespace(
+            data=DataConfig(),
+            source_dir=Path("unused-webshop"),
+            environment_seed=42,
+            reward=RewardConfig(),
+        )
+        with (
+            patch("examples.gigpo.cli_adapter.load_experiment", return_value=experiment),
+            patch("examples.gigpo.cli_adapter.cached_files", return_value={}),
+            patch("examples.gigpo.cli_adapter.WebShopBackend", return_value=backend),
+        ):
+            workflow = await webshop_workflow(
+                config=agent_config(), tokenizer=AgentTokenizer()
+            )
+        self.assertEqual(workflow.runner.environment_version, WEBSHOP_REVISION)
+        await workflow.close()
+        await workflow.runner.pool.close()
+        self.assertTrue(backend.closed)
 
     async def test_same_goal_candidates_have_independent_state_and_terminal_guard(self):
         await asyncio.gather(

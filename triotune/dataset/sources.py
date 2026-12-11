@@ -391,16 +391,24 @@ def _length(value: Any) -> int | None:
         return None
 
 
-def _map_rows(dataset: Any, *, format_name: str, columns: Mapping[str, str], strict: bool):
+def _map_rows(
+    dataset: Any, *, format_name: str, columns: Mapping[str, str], strict: bool,
+    include_source_rows: bool = False,
+):
     before = _length(dataset)
+
+    def normalize(row, index=None):
+        location = "Dataset row" if index is None else f"Dataset row {index}"
+        result = _normalize_row(row, format_name=format_name, columns=columns, location=location)
+        if include_source_rows:
+            if "_triotune_source_row" in result:
+                raise ValueError(f"{location} uses reserved field _triotune_source_row.")
+            result["_triotune_source_row"] = {"index": index, "fields": dict(row)}
+        return result
+
     if hasattr(dataset, "map") and hasattr(dataset, "column_names") and strict:
         dataset = dataset.map(
-            lambda row: _normalize_row(
-                row,
-                format_name=format_name,
-                columns=columns,
-                location="Dataset row",
-            ),
+            normalize, with_indices=include_source_rows,
             desc="Normalizing TrioTune dataset",
         )
         return dataset, before, 0
@@ -413,14 +421,7 @@ def _map_rows(dataset: Any, *, format_name: str, columns: Mapping[str, str], str
             filtered += 1
             continue
         try:
-            normalized.append(
-                _normalize_row(
-                    row,
-                    format_name=format_name,
-                    columns=columns,
-                    location=f"Dataset row {index}",
-                )
-            )
+            normalized.append(normalize(row, index))
         except (KeyError, TypeError, ValueError):
             if strict:
                 raise
@@ -536,8 +537,13 @@ def load_registered_dataset(
     default_seed: int = 42,
     strict: bool = True,
     columns: Mapping[str, str] | None = None,
+    include_source_rows: bool = False,
 ) -> LoadedDataset:
-    """Resolve, load, normalize and sample one configured dataset."""
+    """Resolve, load, normalize and sample one configured dataset.
+
+    Standalone policy commands can retain the original payload and row index
+    under the reserved _triotune_source_row key before selection or shuffling.
+    """
 
     if isinstance(source, str):
         source = DatasetConfig(source=source)
@@ -560,11 +566,15 @@ def load_registered_dataset(
         raw = _load_hugging_face(config, dataset_id)
     else:
         raw = _load_modelscope(config, dataset_id)
+    format_name = config.format
+    if include_source_rows and format_name == "auto":
+        format_name = "native"
     normalized, before, filtered = _map_rows(
         raw,
-        format_name=config.format,
+        format_name=format_name,
         columns=all_columns,
         strict=strict,
+        include_source_rows=include_source_rows,
     )
     normalized = _select_rows(normalized, config, default_seed=default_seed)
     rows = _length(normalized)

@@ -1132,6 +1132,8 @@ class EpisodeExecutor(Protocol):
     allocate seed ranges and ``trajectory_builder`` to validate/export records.
     Implementations must preserve the supplied snapshot and propagate asyncio
     cancellation rather than converting cancellation into a task reward.
+    Executors used for unscored inference accept the optional score_episodes
+    keyword and skip scorer/acceptance work when it is false.
     """
 
     limits: EpisodeLimits
@@ -1148,4 +1150,5 @@ class EpisodeExecutor(Protocol):
         context: ExecutionContext | None = None,
         seed: int | None = None,
         is_eval: bool = False,
+        score_episodes: bool = True,
     ) -> EpisodeResult: ...

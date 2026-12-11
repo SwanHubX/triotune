@@ -138,6 +138,17 @@ def task_rows(goals: list[dict], config: DataConfig, split: str) -> list[dict]:
     return rows
 
 
+def write_task_rows(rows: list[dict], path: Path) -> None:
+    """Write one replayable task split as JSONL without replacing existing data."""
+    path = Path(path).expanduser()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("x", encoding="utf-8") as stream:
+        for row in rows:
+            stream.write(
+                json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n"
+            )
+
+
 def goal_fingerprint(goals: list[dict]) -> str:
     """Fingerprint the complete ordered goal and price-constraint payload."""
     payload = json.dumps(goals, sort_keys=True, ensure_ascii=False, allow_nan=False)
@@ -282,6 +293,11 @@ def main(argv=None):
         action="store_true",
         help="Download missing small assets into the default HF cache",
     )
+    parser.add_argument(
+        "--export-eval-tasks",
+        type=Path,
+        help="Write the configured official eval task rows to a new JSONL file.",
+    )
     args = parser.parse_args(argv)
     # Delay the orchestration import so importing data utilities does not create
     # a training service or introduce a circular dependency.
@@ -289,6 +305,26 @@ def main(argv=None):
 
     experiment = load_experiment(args.config)
     result = prepare(experiment, download=args.download)
+    if args.export_eval_tasks is not None:
+        from .environment import WebShopBackend
+
+        files = cached_files(experiment.data)
+        backend = WebShopBackend(
+            experiment.source_dir, files, experiment.environment_seed
+        )
+        try:
+            rows = task_rows(backend.goals, experiment.data, "eval")
+            output = (
+                args.export_eval_tasks
+                if args.export_eval_tasks.is_absolute()
+                else args.config.expanduser().resolve().parent
+                / args.export_eval_tasks
+            )
+            write_task_rows(rows, output)
+        finally:
+            backend.close()
+        result["eval_tasks"] = str(output.resolve())
+        result["eval_task_count"] = len(rows)
     print(json.dumps({"source_dir": str(experiment.source_dir), **result}, indent=2))
 
 

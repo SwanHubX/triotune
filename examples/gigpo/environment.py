@@ -89,6 +89,7 @@ class WebShopBackend:
             )
         finally:
             random.setstate(random_state)
+        self.revision = WEBSHOP_REVISION
         self.goals = self.template.server.goals
         # Discard the constructor session because candidates create their own.
         self.template.server.user_sessions.clear()
