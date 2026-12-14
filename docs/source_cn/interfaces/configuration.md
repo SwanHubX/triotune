@@ -2,28 +2,32 @@
 
 [English](../../source_en/interfaces/configuration.md) · [文档目录](../index.md)
 
-Triotune 支持通过 SFT CLI、RL/Agent CLI 或 Python 配置对象设置训练参数。本指南说明如何选择入口以及覆盖顺序。[CLI 使用指南](./cli.md)列出各命令的具体参数；算法页面解释会改变训练行为的字段。
+通过 --config 传入 YAML 文件。先填写[共享训练配置](#共享训练配置)，再添加所选算法的配置。各 YAML 示例展示可用的示例取值。同一份文件中，若多个示例包含同名配置段（如 data），请把字段合并到同一个配置段下。省略字段时由 Triotune 补齐。
 
-## 选择配置入口
+| 训练方式 | 命令 | YAML 配置段 |
+| --- | --- | --- |
+| 监督微调 | triotune sft | [SFT](#sft) |
+| PPO、GRPO、Dr.GRPO、LitePPO、RLOO、REINFORCE、REINFORCE Baseline、GSPO、SAPO、CISPO、DAPO | triotune rl train | [PPO 系列](#ppo-系列)和 reward |
+| DPO | triotune rl train | [DPO](#dpo) |
+| Prompt OPD | triotune rl train | [Prompt OPD](#prompt-opd)和 [OPD 教师配置](#opd-教师配置) |
+| Agent PPO 系列 | triotune agent train | [Agent PPO 系列](#agent-ppo-系列)和 [Agent 运行配置](#agent-运行配置) |
+| Agent OPD | triotune agent train | [Agent OPD](#agent-opd)、[OPD 教师配置](#opd-教师配置)和 [Agent 运行配置](#agent-运行配置) |
 
-| 使用场景 | 配置入口 |
-| --- | --- |
-| SFT 命令行训练 | 使用 triotune sft 加载 YAML 或 JSON；命令行中显式提供的参数覆盖对应字段。 |
-| PPO 系列、DPO 或 prompt OPD | 使用 triotune rl train 加载 YAML，或在 Python 中构造 PPOConfig、DPOConfig、OPDConfig。 |
-| AgentRL 训练 | 使用 triotune agent train 加载 YAML，或在 Python 中组合 AgentConfig 和 trainer 对象。 |
-| 推理与评测 | 使用 CLI 配置文件或直接传入命令行参数；这些命令不会构造 trainer 或 optimizer。 |
+[推理、评测和 Agent probe](#独立命令)各有对应的 YAML 配置。[CLI 参数](./cli.md)
 
 ## 参数覆盖顺序
 
-RL 和 Agent 训练先加载配置文件，再按顺序应用重复的 `--set key=value`，最后应用显式 CLI 参数。省略的命令行参数不会覆盖配置文件。SFT 使用独立的解析方式：命令行中显式提供的参数覆盖 YAML 或 JSON，未提供的参数保留配置值。
+RL、Agent 和独立命令先加载配置文件，再按顺序应用重复传入的 --set SECTION.KEY=VALUE，最后应用显式 CLI 参数。SFT 接受 YAML 或 JSON，显式 CLI 参数覆盖配置文件。
 
-启动远端训练前，可以用 `--print-config` 检查最终生效的设置。CLI 使用指南会说明哪些子命令支持该选项，以及它会跳过哪些初始化步骤。
+RL 和 Agent 训练通过顶层 algorithm 选择算法，例如 grpo、dpo 或 opd。也可写成 algorithm: {name: grpo}。默认使用 grpo。用 --print-config 可在加载训练数据或启动服务客户端前预览生效配置。
+
+配置文件中的本地数据集路径以配置文件所在目录为基准。对于容易被识别成 Hub ID 的本地路径，请加上 ./ 前缀。RL、Agent 和独立命令也以配置文件所在目录解析 YAML 中的输出目录。SFT 的 output.output_dir 和 output.root_dir 相对于当前工作目录解析。
 
 ## 保存并预览配方
 
-准备好训练和验证 JSONL 后，将以下 YAML 保存为仓库根目录下的 sft-demo.yaml。配置文件里的相对路径从该目录算起。[创建示例数据](../guides/datasets.md#用自己的数据训练)
+准备好训练与验证用的 JSONL 文件后，将下方 YAML 保存为仓库根目录下的 sft-demo.yaml。[创建示例数据](../guides/datasets.md#用自己的数据训练)
 
-```yaml
+~~~yaml
 model:
   name: Qwen/Qwen3.5-4B
   lora_rank: 8
@@ -45,57 +49,493 @@ checkpoint:
   sampler:
     enabled: true
     save_every: 0
-```
+~~~
 
-先预览一次参数覆盖。该命令输出生效配置，在加载数据或初始化客户端前退出。
-
-```bash
+~~~bash
 uv run triotune sft --config sft-demo.yaml --learning-rate 5e-5 --print-config
-```
+~~~
 
-确认 optimizer.learning_rate 为 0.00005，training.max_steps 为 1。去掉预览参数，即可按当前设置训练。如果要使用 YAML 中的学习率，再去掉命令行的学习率参数。
+预览结果中 optimizer.learning_rate 为 0.00005，training.max_steps 为 1。移除 --print-config 即可启动训练。
 
-| 设置 | 如何使用 |
+## 共享训练配置
+
+### 模型、训练、优化器与评估
+
+~~~yaml
+model:
+  name: Qwen/Qwen3.5-4B
+  lora_rank: 8
+training:
+  batch_size: 2
+  max_steps: 100
+  seed: 42
+optimizer:
+  learning_rate: 0.00001
+  beta1: 0.9
+  beta2: 0.95
+  eps: 1.0e-8
+  weight_decay: 0.0
+  grad_clip_norm: 0.0
+  scheduler:
+    type: linear
+    warmup_steps: 5
+    total_steps: null
+    min_lr: null
+evaluation:
+  steps: 10
+  before_train: false
+  after_train: true
+  batch_size: 2
+  max_batches: null
+~~~
+
+| 设置 | 取值 |
 | --- | --- |
-| model.name 和 model.lora_rank | 选择 PyTRIO 服务中可用的模型和 LoRA rank。 |
-| training.batch_size 和 training.max_steps | 设置每批样本数及更新上限。两条样本组成一批，这次 SFT 会更新一步。 |
-| data.max_length 和 data.completion_only_loss | 限制序列长度并监督 completion。如果截断后没有监督 token，可缩短 prompt 或提高长度上限。 |
-| optimizer.learning_rate | 控制参数更新的幅度。比较两个值时，可固定数据和验证条件。 |
-| evaluation.after_train | 训练结束后用独立的验证文件运行一次验证。 |
-| checkpoint.sampler | 开启导出且保存间隔为零时，在训练正常结束后保存用于推理的 sampler 权重。 |
-| checkpoint.resume_from | 从本地 manifest 或 PyTRIO Train checkpoint URI 恢复。Train URI 恢复优化器，并根据 URI 和 batch size 推算 step/数据位置。 |
-| checkpoint.weights_from | 需要 PyTRIO >=0.2.12。使用 `trio://` sampler 权重 URI 初始化新的训练 client。优化器和运行状态从零开始，不能与 checkpoint.resume_from 同时使用。 |
+| model.name、model.lora_rank | PyTRIO 基础模型 ID 和正整数 LoRA rank。 |
+| training.batch_size | 每批的样本数。SFT 按序列计，DPO 按偏好对计，文本 RL 按提示词计，Agent 训练按任务计。 |
+| training.max_steps、training.seed | 更新步数上限为正整数，设为 null 时遍历数据集一次。随机种子为非负整数或 null。 |
+| optimizer.scheduler.type | constant、linear 或 cosine。 |
+| optimizer.scheduler.warmup_steps、total_steps、min_lr | 预热步数和总步数均按优化器更新计。total_steps 为 null 时从训练计划推算。linear 和 cosine 至少需要一次预热后的更新，显式设置 min_lr 时须为正值。 |
+| evaluation.steps、before_train、after_train | 按训练更新步数设置评估间隔，0 表示关闭周期评估。两个布尔开关分别控制训练前、训练后的验证。 |
+| evaluation.batch_size、max_batches | 正整数或 null。设为 null 时分别表示沿用训练批大小及不限批次数。 |
 
-要查询某个命令的完整参数和默认值，可查看对应的 [CLI 参考](./cli.md)，再与生效配置对照。sampler 权重导出和训练状态续训方式见[权重导出与续训状态](../guides/checkpoint-resume.md)。
+[学习率调度](../guides/learning-rate-schedules.md)
+
+### 数据集来源
+
+此处用 GSM8K 的问答数据举例。请按训练器需要的样本格式设置 source、format 和 columns。
+
+~~~yaml
+data:
+  train_dataset:
+    - source: openai/gsm8k
+      hub: huggingface
+      subset: main
+      split: train
+      revision: main
+      sample: 1000
+      shuffle: true
+      seed: 42
+      format: response
+      columns: {question: query, answer: response}
+      loader_options: {}
+  valid_dataset: []
+  test_dataset: []
+  dataset_info: []
+  dataset_plugins: []
+  default_hub: huggingface
+  split_dataset_ratio: 0.1
+  dataset_seed: 42
+  dataset_strict: true
+  dataset_columns: {}
+~~~
+
+| 设置 | 取值 |
+| --- | --- |
+| data.train_dataset、valid_dataset、test_dataset | 可填路径、Hub ID、已注册别名、如上所示的结构化数据源，或混合这些形式的列表。训练中的定期评估使用验证数据。 |
+| 数据源的 hub、subset、split、revision | hub 可为 huggingface、modelscope、local 或 null，null 表示自动选择提供方。其余字段用于指定数据集配置、划分和版本。 |
+| 数据源的 sample、shuffle、seed | 样本行数上限为正整数或 null，shuffle 为布尔值，seed 为非负整数或 null。 |
+| 数据源的 format | auto、native、messages、openai、sharegpt、alpaca、response、query_response、prompt_completion、preference、prompt、text、pretokenized，或已注册的转换器。自定义 Agent 任务行无法自动识别时可用 native。 |
+| 数据源的 columns、loader_options | columns 将原始列名映射到规范列名。loader_options 是传给数据源提供方的选项映射。 |
+| data.dataset_info、dataset_plugins | 分别指定注册表和插件的单个文件路径或路径列表。 |
+| data.default_hub | huggingface 或 modelscope。数据源可用 hf:: 或 ms:: 前缀显式指定提供方。 |
+| data.split_dataset_ratio | 从训练数据划入验证集的比例，范围为 [0, 1)。已提供 valid_dataset 时设为 0。 |
+| data.dataset_seed、dataset_strict、dataset_columns | 分别为 training.seed 为 null 时使用的数据随机种子、严格校验开关和所有数据源共用的列映射。 |
+
+[数据集格式、数据源语法与注册](../guides/datasets.md)
+
+### 检查点、指标上报与输出
+
+~~~yaml
+checkpoint:
+  save_every: 0
+  state_dir: null
+  resume_from: null
+  weights_from: null
+  display_name: null
+  description: null
+  sampler:
+    enabled: true
+    save_every: 0
+    ttl_seconds: null
+reporting:
+  report_to: null
+  project: triotune-demo
+  workspace: null
+  tags: [demo]
+  run_name: null
+  log_dir: null
+  logging_steps: 1
+  record_histograms: false
+output:
+  enabled: true
+  output_dir: null
+  root_dir: ./output
+  save_config: true
+  save_result: true
+  save_train_log: true
+~~~
+
+| 设置 | 取值 |
+| --- | --- |
+| checkpoint.save_every、state_dir | 按更新步数设置训练检查点的保存间隔，0 表示关闭周期保存。state_dir 指定本地运行状态 manifest 的保存目录。 |
+| checkpoint.resume_from | 本地运行状态 manifest 或 trio:// Train URI。Agent 训练需要本地 manifest。 |
+| checkpoint.weights_from | 使用 trio:// sampler 权重 URI 初始化训练，优化器和数据游标从头开始。weights_from 和 resume_from 最多选一个。 |
+| checkpoint.display_name、description | 可选的 PyTRIO 会话和检查点元数据。设置这两个字段或 weights_from 时，需要 PyTRIO 0.2.12 或更高版本。 |
+| checkpoint.sampler | 将 enabled 设为 true 可导出 sampler 权重。save_every 为 0 时只在训练成功结束时导出。ttl_seconds 为正数秒，设为 null 时沿用服务端保留策略。 |
+| reporting.report_to | swanlab、tensorboard 或 null。 |
+| reporting.logging_steps、record_histograms | 正整数日志间隔和布尔型直方图开关。SFT 使用 TensorBoard 记录直方图。 |
+| output.output_dir、root_dir | 任选一个路径。output_dir 直接指定本次运行的目录，root_dir 下按算法和运行 ID 创建子目录。 |
+| output.enabled、save_config、save_result、save_train_log | 分别控制输出目录和各项产物的布尔开关。 |
+
+[权重导出与续训状态](../guides/checkpoint-resume.md)
+
+## SFT
+
+在共享训练配置中加入以下字段，然后运行 triotune sft --config config.yaml。
+
+~~~yaml
+data:
+  max_length: 1024
+  dataset_text_field: text
+  completion_only_loss: null
+  assistant_only_loss: false
+  add_eos_token: true
+  chat_template_kwargs: {enable_thinking: false}
+execution:
+  max_in_flight: 32
+~~~
+
+max_length 设为 null 可取消显式 token 上限。completion_only_loss 可设为 true、false 或 null，null 表示由数据格式决定。assistant_only_loss 使用聊天模板提供的 assistant token 掩码。execution.max_in_flight 限制待完成的批次数。[监督与数据格式](../algorithms/sft.md)
+
+## PPO 系列
+
+将 algorithm 设为下列 11 个预设之一。所有预设共用 model、data、rollout、actor、critic 和 reference 配置段，显式设置的值会覆盖预设。[PPO 系列算法](../algorithms/ppo-family.md)
+
+| algorithm | 预设配置 |
+| --- | --- |
+| ppo | critic.enabled: true，actor.reward_norm: null |
+| grpo | 奖励归一化使用组内均值和组内标准差 |
+| drgrpo | 使用组内均值，省略标准差缩放 |
+| liteppo | 使用组内均值和批次标准差 |
+| rloo | 使用留一组内均值，省略标准差缩放 |
+| reinforce | actor.reward_norm: null |
+| reinforce_baseline | 使用组内均值，省略标准差缩放 |
+| gspo | actor.importance_sampling_level: sequence |
+| sapo | actor.loss_type: sapo |
+| cispo | actor.loss_type: cispo，eps_clip: 1.0，eps_clip_higher: 4.0 |
+| dapo | actor.dynamic_sampling: true，eps_clip: 0.2，eps_clip_higher: 0.28，overlong_tokens: 128 |
+
+只有 ppo 预设默认启用 critic。预设未覆盖奖励归一化时，使用组内均值和组内标准差。
+
+### Rollout 与奖励
+
+~~~yaml
+algorithm: grpo
+rollout:
+  num_generations: 4
+  max_tokens: 512
+  temperature: 1.0
+  top_p: 1.0
+  prompt_key: messages
+  chat_template_kwargs: {enable_thinking: false}
+  async_rollouts: false
+  rollout_prefetch_capacity: 1
+  max_policy_staleness: 0
+reward:
+  factory: grpo_demo_reward:make_reward
+  settings: {}
+reference:
+  name: Qwen/Qwen3.5-4B
+~~~
+
+- 文本 PPO 系列 CLI 需要 reward.factory。用 module:callable 指定工厂，工厂接收 reward.settings 中的关键字参数并返回奖励函数。[奖励工厂示例](../tutorials/grpo-gsm8k.md#准备数据)
+- 训练要求 temperature 和 top_p 均为 1.0。使用异步文本 rollout 时，将 async_rollouts 设为 true，并将 rollout_prefetch_capacity 和 max_policy_staleness 均设为 1。续训时省略 async_rollouts 或设为 null 可沿用检查点中的调度设置。
+- 省略 reference 时，复用策略的基础模型计算 KL。可选的顶层 algorithm_name 设置产物标签，algorithm 用于选择预设。
+
+### Actor
+
+~~~yaml
+actor:
+  reward_norm: null
+  adv_norm:
+    mean_level: batch
+    std_level: batch
+    mean_leave1out: false
+    std_unbiased: true
+    eps: 1.0e-5
+  reward_bias: 0.0
+  reward_scaling: 1.0
+  reward_clip: 20.0
+  discount: 1.0
+  gae_lambda: 1.0
+  gae_timestep_unit: token
+  kl_ctl: 0.0
+  kl_estimator: k1
+  reference_kl_coef: 0.0
+  mask_no_eos_with_zero: false
+  loss_type: ppo
+  importance_sampling_level: token
+  eps_clip: 0.2
+  eps_clip_higher: null
+  c_clip: null
+  loss_aggregation: token_mean
+  loss_aggregation_divisor: null
+  loss_backend: custom
+  use_decoupled_loss: false
+  recompute_logprob: false
+  rejection_lower: null
+  rejection_upper: null
+  sapo_tau_pos: 1.0
+  sapo_tau_neg: 1.05
+  ppo_n_minibatches: 1
+  update_epochs: 1
+  dynamic_sampling: false
+  max_empty_batches: 32
+  overlong_tokens: 0
+  overlong_penalty_factor: 1.0
+~~~
+
+| 设置 | 取值 |
+| --- | --- |
+| reward_norm、adv_norm | 可设为 null 或使用 adv_norm 示例中的归一化映射。mean_level 和 std_level 均可设为 batch、group 或 null。 |
+| discount、gae_lambda、gae_timestep_unit | 系数取值范围为 [0, 1]。时间步单位可选 token、turn 或 trajectory。 |
+| kl_estimator、kl_ctl、reference_kl_coef | 估计器可选 k1、k2 或 k3。选一个 KL 系数设为正值。独立的参考模型 KL 需要 custom 后端。 |
+| loss_type、importance_sampling_level | 损失可选 ppo、sapo 或 cispo。重要性采样比率按 token 或 sequence 计算。CISPO 需要 token 比率和 eps_clip_higher。SAPO 要求 use_decoupled_loss 为 false。 |
+| loss_aggregation、loss_aggregation_divisor | 可选 token_mean、seq_mean、prompt_mean 或 constant。使用 constant 时设置正值除数。 |
+| loss_backend | custom 或 native。native 支持普通的 token 级 PPO 裁剪和 token_mean 聚合。 |
+| rejection_lower、rejection_upper | 正值边界或 null。设置边界须启用 use_decoupled_loss。异步 rollout 下，解耦损失至少设置一个边界，普通损失将 recompute_logprob 设为 false。 |
+| dynamic_sampling、max_empty_batches | 动态采样至少需要生成两个候选响应。max_empty_batches 限制尝试构造有效批次的次数。 |
+| overlong_tokens、overlong_penalty_factor | 设置不超过 rollout.max_tokens 的 token 窗口，以及非负的惩罚系数。 |
+
+### Critic
+
+~~~yaml
+critic:
+  enabled: true
+  lora_rank: null
+  optimizer:
+    learning_rate: 0.00001
+  token_ids: null
+  value_scale: 1.0
+  value_bias: 0.0
+  eps_clip: 0.2
+  n_minibatches: 1
+  update_epochs: 1
+~~~
+
+critic.optimizer 支持全部优化器及调度器字段。省略 critic.optimizer 可沿用 actor 的优化器设置。token_ids 可设为 null 或由两个不同的非负 token ID 组成的列表。[优化器和调度器字段](#模型训练优化器与评估)
+
+## DPO
+
+运行 triotune rl train --config config.yaml。训练和验证数据的每行包含一个共享提示词，以及 chosen 和 rejected 回复。
+
+~~~yaml
+algorithm: dpo
+data:
+  max_length: 1024
+  prompt_key: messages
+  add_eos_token: true
+  chat_template_kwargs: {enable_thinking: false}
+objective:
+  beta: 0.1
+reference:
+  name: Qwen/Qwen3.5-4B
+~~~
+
+max_length 设为 null 可取消显式 token 上限。DPO 会拒绝超长的偏好对。objective.beta 为正值。省略 reference 时使用策略的基础模型。[偏好目标](../algorithms/dpo.md#reference-与偏好目标)
+
+## Prompt OPD
+
+准备提示词数据行并配置教师模型后，运行 triotune rl train --config config.yaml。[教师配置](#opd-教师配置)
+
+~~~yaml
+algorithm: opd
+rollout:
+  num_generations: 2
+  max_completion_length: 512
+  max_length: 2048
+  prompt_key: messages
+  add_generation_prompt: true
+  chat_template_kwargs: {enable_thinking: false}
+  stop: null
+execution:
+  max_concurrent_sampling: 16
+  max_concurrent_scoring: 32
+objective:
+  kl_coef: 1.0
+  discount_factor: 0.0
+  importance_ratio_cap: 5.0
+~~~
+
+max_length 限制提示词与生成内容的 token 总数，也可设为 null。stop 可设为 null 或非空字符串列表。学生模型采样和教师模型评分分别使用各自的正整数并发上限。discount_factor 的范围为 [0, 1]。importance_ratio_cap 可设为正值，或设为 null 取消比率上限。[蒸馏目标](../algorithms/opd.md#teacher-与蒸馏目标)
+
+## OPD 教师配置
+
+配置单个教师时，指定 PyTRIO 模型 ID 和可选的检查点 URI。
+
+~~~yaml
+teacher:
+  name: Qwen/Qwen3.8-27B
+  model_path: null
+~~~
+
+配置多个教师时，用 teachers 列表替代 teacher。可用 teacher_groups 为各教师 ID 分配正权重。省略 teacher_groups 时，所有教师等权加入 default 组。
+
+~~~yaml
+teachers:
+  - teacher_id: math
+    model: Qwen/Qwen3.8-27B
+    model_path: null
+  - teacher_id: general
+    model: Qwen/Qwen3.8-27B
+    model_path: null
+teacher_groups:
+  - name: default
+    teachers: {math: 1.0, general: 1.0}
+  - name: math_only
+    teachers: {math: 1.0}
+~~~
+
+| 训练方式 | 教师组选择 |
+| --- | --- |
+| Prompt OPD | 顶层 teacher_group_key 指定各提示词行中的教师组字段名，例如 teacher_group_key: route。默认字段名为 teacher_group。有 default 组或只配置了一组时，数据行可省略该字段。 |
+| Agent OPD | 用顶层 teacher_group 为整次运行选择一个已配置的教师组。有 default 组或只配置了一组时可省略。 |
+
+## Agent PPO 系列
+
+运行 triotune agent train --config config.yaml，可使用任一 PPO 系列预设。配置 PPO 系列的共享字段，并添加下方 Agent 设置。[11 个 PPO 系列预设](#ppo-系列)
+
+| 设置 | Agent PPO 系列 YAML 配置 |
+| --- | --- |
+| rollout.num_generations | 每个训练任务采集的 episode 数。 |
+| 提示词处理和生成预算 | 为工作流设置 agent.prompt_key、agent.template_kwargs、agent.stop 和 agent.limits。 |
+| 异步调度 | 在 agent 下设置 async_rollouts、rollout_prefetch_capacity 和 max_policy_staleness。异步采集时，允许滞后的策略版本数须大于或等于预取容量。保存完整检查点时最多支持一个预取槽位。 |
+| 评分 | 设置 workflow.factory 和 workflow.settings。奖励由工作流提供。 |
+
+~~~yaml
+algorithm: grpo
+rollout:
+  num_generations: 4
+agent:
+  async_rollouts: true
+  rollout_prefetch_capacity: 1
+  max_policy_staleness: 1
+~~~
+
+## Agent OPD
+
+加入共享训练配置、OPD 教师配置和 Agent 运行配置，再运行 triotune agent train --config config.yaml。[OPD 教师配置](#opd-教师配置) · [Agent 运行配置](#agent-运行配置)
+
+~~~yaml
+algorithm: opd
+teacher_group: default
+rollout:
+  num_generations: 2
+execution:
+  max_concurrent_scoring: 32
+objective:
+  kl_coef: 1.0
+  discount_factor: 0.0
+  importance_ratio_cap: 5.0
+~~~
+
+Agent OPD 同步采集 episode。在 agent 下为工作流设置提示词渲染、停止条件、采样并发和 token 上限。CLI 接受 Prompt OPD 的完整 rollout 和 execution 配置。Agent 训练循环使用其中的 rollout.num_generations 和 execution.max_concurrent_scoring。[Prompt OPD](#prompt-opd)
+
+## Agent 运行配置
+
+Agent PPO 系列和 Agent OPD 都需要 workflow 和 agent。工厂接收 config、tokenizer 和 workflow.settings 中的关键字参数。下方 agent 字段对应内置工作流的配置接口。
+
+~~~yaml
+workflow:
+  factory: examples.agent.calculator.agent:calculator_workflow
+  settings: {}
+agent:
+  max_concurrency: 4
+  on_system_failure: raise
+  max_refill_batches: 8
+  prompt_key: messages
+  parser: strict_json
+  renderer: token_append
+  advertise_tools: false
+  template_kwargs: {enable_thinking: false}
+  stop: null
+  log_path: null
+  export_mode: concat
+  min_usable_group_size: null
+  shared_prefix_policy: deduplicate
+  context_compaction: false
+  compaction_keep_recent_interactions: 2
+  compaction_summary_chars: 4096
+  prefix_cache_size: 256
+  async_rollouts: false
+  rollout_prefetch_capacity: 1
+  max_policy_staleness: 0
+  limits:
+    max_turns: 8
+    max_tokens_per_turn: 256
+    max_generated_tokens: 2048
+    max_context_tokens: 8192
+    sampling_timeout: 60
+    tool_timeout: 10
+    episode_timeout: 180
+  retry:
+    max_attempts: 1
+    initial_delay: 0.1
+    max_delay: 2.0
+    multiplier: 2.0
+    retry_tools: false
+  evaluation:
+    num_generations: null
+    seed: 1729
+    pass_ks: [1]
+    temperature: 1.0
+    top_p: 1.0
+~~~
+
+| 设置 | 取值 |
+| --- | --- |
+| parser、renderer | parser 可选 strict_json 或 json。renderer 可选 token_append 或 chat_template。 |
+| on_system_failure、max_refill_batches | 失败处理方式可选 raise 或 drop_group。max_refill_batches 限制 Agent PPO 系列补采批次的次数。 |
+| stop、log_path | stop 可设为 null、字符串、字符串列表或 token ID 列表。log_path 是可选的训练 JSONL 轨迹输出路径。 |
+| export_mode、shared_prefix_policy | 导出模式可选 concat、individual 或 branch。共享前缀策略可选 deduplicate、repeat 或 weighted。 |
+| min_usable_group_size、context_compaction、prefix_cache_size | 分别为最小可用组大小（正整数或 null，null 要求整组可用）、上下文压缩开关和缓存大小（0 表示关闭）。 |
+| limits、retry | 超时和重试延迟以秒计。max_attempts 包含首次调用。retry_tools 适用于明确支持重试的工具。 |
+| evaluation | 控制验证时每个任务的 episode 数、采样种子、pass@k 和采样分布。num_generations 为 null 时使用 rollout.num_generations。各 pass_ks 值均不得超过评估时的采样次数。 |
+| async_rollouts、rollout_prefetch_capacity、max_policy_staleness | Agent PPO 系列的调度字段。Agent OPD 将 async_rollouts 保持为 false。 |
+
+Agent 配方也可把训练器配置段放在顶层 trainer 映射中。每个配置段在文件中只写一次。
+
+## 独立命令
+
+以下配置适用于 triotune infer、triotune eval 和 triotune agent probe。[推理与评测示例](../guides/training-and-evaluation.md)
+
+| 配置段 | YAML 字段与取值 |
+| --- | --- |
+| model | 必填 base_model。source 为 base 或 checkpoint，可根据是否设置 checkpoint 推断。checkpoint 接受 trio:// sampler URI。model.name 是 base_model 的别名。 |
+| dataset | 数据源字符串，或包含 source 等字段的结构化映射。评测需要显式指定 split，benchmark 已指定时可省略。[结构化数据源字段](#数据集来源) |
+| dataset_info | 注册表文件路径或路径列表。 |
+| task_type | infer 和 eval 可选 text 或 agent。Agent probe 自动选择 agent。 |
+| sampling | temperature、top_p、seed。文本任务还可设置 num_generations、max_tokens 和 chat_template_kwargs。 |
+| workflow、agent、episodes_per_task | Agent 任务配置工作流、Agent 运行字段和每个任务的 episode 数。生成设置写在 agent.limits 和 agent.template_kwargs。独立 Agent 命令省略训练调度及训练轨迹路径。[Agent 运行配置](#agent-运行配置) |
+| output_dir、omit_fields | 输出目录和从预测结果中省略的字段列表。 |
+| infer | 单条文本输入用 prompt，批量输入用 dataset。output 可指定预测 JSONL 路径或用 "-" 写到标准输出，也可改用 output_dir 保存运行产物。 |
+| eval | 文本 GSM8K 评测用 benchmark: gsm8k，Agent WebShop 评测用 benchmark: webshop。通用文本评测的 evaluation.evaluator 可选 exact_match、gsm8k 或 module:callable，还可设置 evaluation.reference_key 和 evaluation.settings。Agent 由工作流评分。 |
+| agent probe | live 默认为 false，此时检查 tokenizer，可用 tokenizer 覆盖其 ID 或目录。开启 live 时配置 dataset 和 workflow，并将 limit 设为 1 至 10。 |
+
+独立命令也可用 agent.evaluation 下的 temperature、top_p、seed 和 num_generations 分别作为 sampling.temperature、sampling.top_p、sampling.seed 和 episodes_per_task 的后备值。
+
+## 兼容字段
+
+| 适用范围 | 兼容的 YAML 写法 |
+| --- | --- |
+| 所有训练方式 | 顶层 train_dataset 和 valid_dataset 分别接受一个结构化数据源。新配方可使用 data 下的对应字段。数据源内的 path 和 max_examples 分别是 source 和 sample 的别名。 |
+| 所有训练方式 | optimizer.lr 是 optimizer.learning_rate 的别名。reporting.logging_step 是 reporting.logging_steps 的别名。 |
+| RL 和 Agent 训练 | reporting.report_to 也接受 none，表示关闭指标上报。 |
+| 所有训练方式 | 旧版顶层字段 batch_size、max_steps、seed、learning_rate、beta1、beta2、eps、weight_decay、grad_clip_norm 和 save_every 映射到 training、optimizer 和 checkpoint。eval_steps、eval_before_train、eval_after_train、eval_batch_size、eval_max_batches 映射到 evaluation。report_to、project、workspace、tags、run_name、log_dir、logging_steps、logging_step 和 record_histograms 映射到 reporting。 |
+| SFT、DPO 和 OPD | data、execution、rollout 或 objective 下的算法专属字段，也可以用同名字段写在顶层。 |
+| PPO 系列 | actor 的标量字段以及 rollout 下的 num_generations、max_tokens、temperature、top_p、prompt_key 和 chat_template_kwargs 可写在顶层。旧版 critic 字段为 use_critic、critic_lora_rank、critic_learning_rate、critic_token_ids、critic_value_scale、critic_value_bias、critic_eps_clip、critic_n_minibatches 和 critic_update_epochs。 |
 
 ## Python 配置
 
-PPO 系列支持两种主要方式：
-
-- 使用 PPOConfig.for_algorithm("grpo", ...)，先加载算法预设，再按需覆盖字段。
-- 使用 PPOConfig(...) 提供完整配置。此时通过 actor、critic 等模块字段明确选择行为；不要假设配方 YAML 中的 algorithm 选择器会自动生效。
-
-DPO 和 OPD 使用各自的配置类。各算法指南介绍了对应的行为配置字段，详见[算法指南目录](../algorithms/index.md)。
-
-## 配置路径
-
-CLI 加载配置文件时，本地数据和输出路径相对于该配置文件解析。Hub 数据集 ID 由所选 provider 解析，不应写成本地相对路径。数据源语法和 provider 选择见[数据集指南](../guides/datasets.md)。
-
-## 按任务查找配置
-
-| 想调整什么 | 从哪里查起 |
-| --- | --- |
-| 哪些 token 参与 SFT 损失计算 | 查看监督 mask 和截断设置。[SFT 指南](../algorithms/sft.md) |
-| PPO 系列如何把奖励转换为优势 | 选定预设后检查 critic 和奖励归一化。沿用已有的完整 PPO 配置可能覆盖 GRPO 预设。[PPO 系列配置](../algorithms/ppo-family.md#两种配置方式不要混用) |
-| DPO 如何给偏好对打分 | 查看参考模型和偏好目标。[DPO 指南](../algorithms/dpo.md#reference-与偏好目标) |
-| OPD 如何给学生回答打分 | 查看教师模型和蒸馏目标。[OPD 指南](../algorithms/opd.md#teacher-与蒸馏目标) |
-| 哪些样本进入训练和验证 | 查看数据源角色、split、列映射和样本上限。[数据集指南](../guides/datasets.md) |
-| 何时保存进度或调整学习率 | 用[断点续训指南](../guides/checkpoint-resume.md)核对步数单位和恢复行为，用[学习率调度指南](../guides/learning-rate-schedules.md)调整学习率。 |
-
-查看 CLI 参数时先指定算法。例如，同一个训练命令也接受 GRPO 和 OPD 配方，指定 DPO 后，帮助输出会列出偏好训练参数。
-
-```bash
-uv run triotune rl train --algorithm dpo --help
-```
-
-使用 Python 时，可从公开配置类查找支持的字段和默认值。示例 YAML 记录的是配方取值。[配置类定义](../../../triotune/api/cli_args.py)
+用 PPOConfig.for_algorithm("grpo", ...) 应用预设并覆盖指定字段，也可用 PPOConfig(...) 显式填写各模块设置。SFTConfig、DPOConfig 和 OPDConfig 使用上文对应的配置段。Python 配方还可传入 PPO 算法计划等运行时对象。[配置类定义](../../../triotune/api/cli_args.py)

@@ -61,7 +61,7 @@ pip install triotune
 trio login
 ```
 
-第一次使用 pytrio 的话需要在命令行中写入 API Key，在[控制台](https://pytrio.com/dashboard)获取 API Key ，并且通过环境变量注入 API Key：export PYTRIO_API_KEY=<your key>，详见[环境变量配置](https://docs.pytrio.com/guide/advanced/configuration)。
+第一次使用 pytrio 的话需要在命令行中写入 API Key，在[控制台](https://pytrio.com/dashboard)获取 API Key ，并且通过环境变量注入 API Key：export PYTRIO_API_KEY="YOUR_API_KEY"，详见[环境变量配置](https://docs.pytrio.com/guide/advanced/configuration)。
 
 ### 从源码安装
 
@@ -88,7 +88,7 @@ uv run trio login
 
 TensorBoard、OpenAI 集成和 ReViSQL 环境各有对应的可选依赖。 [安装与可选依赖](./docs/source_cn/get-started/installation.md)
 
-PyTRIO 0.2.12 起，创建服务会话、TrainingRun 和 sampler 权重时可以设置 `display_name` 与 `description`，便于在 PyTRIO 中识别资源。
+PyTRIO 0.2.12 起，创建服务会话、TrainingRun 和 sampler 权重时可以设置 display_name 与 description，便于在 PyTRIO 中识别资源。
 
 ### 支持的模型
 
@@ -168,11 +168,11 @@ uv run triotune sft \
   --output-format json
 ```
 
-如果要换成自己的数据，可将 --train-dataset 指向本地 JSONL 文件、Hugging Face 数据集 ID，或加上 `ms::` 前缀的 ModelScope 数据集 ID，如果想知道数据集如何构建，可以参考[数据集指南](./docs/source_cn/guides/datasets.md) 。
+如果要换成自己的数据，可将 --train-dataset 指向本地 JSONL 文件、Hugging Face 数据集 ID，或加上 ms:: 前缀的 ModelScope 数据集 ID，如果想知道数据集如何构建，可以参考[数据集指南](./docs/source_cn/guides/datasets.md) 。
 
 训练正常完成后，Train 默认保存一次最终权重和优化器状态。checkpoint.save_every: 0 表示关闭周期保存，设为正整数才会在训练中每隔指定步数保存。
 
-用 `--sampler-enabled true` 开启 sampler 权重导出，再用 `--sampler-save-steps 0` 只在训练成功结束时导出一次。
+用 --sampler-enabled true 开启 sampler 权重导出，再用 --sampler-save-steps 0 只在训练成功结束时导出一次。
 
 ```bash
 uv run triotune sft \
@@ -189,7 +189,7 @@ uv run triotune sft \
   --output-format json
 ```
 
-直接使用 PyTRIO Python SDK 创建训练客户端时，可为对应的 TrainingRun 设置显示名称和描述。下面的 `service` 使用方式也适用于其他 PyTRIO 训练流程。
+直接使用 PyTRIO Python SDK 创建训练客户端时，可为对应的 TrainingRun 设置显示名称和描述。下面的 service 使用方式也适用于其他 PyTRIO 训练流程。
 
 ```python
 import pytrio
@@ -202,7 +202,7 @@ training_client = service.create_lora_training_client(
 )
 ```
 
-从 PyTRIO 0.2.12 起，`sft`、`rl train` 和 `agent train` 的所有训练算法都可以用 `--display-name` 和 `--description` 设置 Session 的显示名称和描述。省略时沿用 PyTRIO 的默认行为。
+从 PyTRIO 0.2.12 起，sft、rl train 和 agent train 的所有训练算法都可以用 --display-name 和 --description 设置 Session 的显示名称和描述。省略时沿用 PyTRIO 的默认行为。
 
 ```bash
 uv run triotune sft \
@@ -240,7 +240,7 @@ PYTHONPATH=. uv run --extra ppo triotune agent train \
   --set checkpoint.sampler.enabled=true
 ```
 
-配方默认开启异步 rollout 预取。在配置中设置 `agent.async_rollouts=false`，即可在每次策略更新前先采集该批数据。[Calculator 教程](./docs/source_cn/services/agentrl/index.md#可运行示例)
+配方默认开启异步 rollout 预取。在配置中设置 agent.async_rollouts=false，即可在每次策略更新前先采集该批数据。[Calculator 教程](./docs/source_cn/services/agentrl/index.md#可运行示例)
 
 - **[WebShop](./examples/agent/webshop-tcod/README.md)** 涵盖购物 Agent、GRPO 教师模型训练和 Agent OPD。 
 - **[GiGPO](./examples/gigpo/README.md)** 使用 GiGPO 算法在 WebShop 环境中按组隔离计算优势。 

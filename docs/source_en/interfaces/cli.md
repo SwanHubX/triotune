@@ -56,7 +56,7 @@ triotune rl train --config train.yaml \
 
 Omitted CLI options do not override values from the configuration file. --print-config prints the effective configuration and exits before initializing a training client, sampling client, dataset download, or Agent environment. Use it to inspect option routing.
 
-Training and standalone policy commands resolve relative paths in configuration files from the directory containing the configuration file. This applies to local datasets, output paths, and related paths; Hub IDs remain Hub IDs. Use YAML for repeated dataset sources or list values; dataset CLI options replace the corresponding configuration list instead of implicitly appending to it.
+Training and standalone policy commands resolve local dataset, output, and related paths relative to the configuration file. Use plain Hub IDs for Hub datasets. Use --set to change individual nested fields. For multiple dataset sources, set the list in YAML or repeat the dataset flags.
 
 SFT has its own configuration interface and does not accept the generic --set option. With SFT YAML/JSON, omitted CLI options preserve configuration values, and supplied CLI options override their matching values.
 
@@ -158,7 +158,7 @@ See how to prepare prompt-only rows, choose the token budget, and read validatio
 | Option | Description |
 | --- | --- |
 | --config, --set, --print-config | Configuration file, repeatable dotted-path overrides, and effective configuration preview. |
-| --algorithm | Select an algorithm above. Algorithm-specific options are rejected when they do not apply. |
+| --algorithm | Select a supported algorithm from the list above. Agent training accepts the PPO-family presets and OPD. The parser rejects options that do not apply to the selected algorithm. |
 | --train-dataset, --valid-dataset | Repeatable data sources. PPO/OPD require prompt rows; DPO requires preference pairs. |
 | --dataset-info, --dataset-split | Repeatable registry paths; override the split for all training sources. |
 | --base-model, --lora-rank | Student/policy base model and LoRA rank. |
@@ -167,7 +167,7 @@ See how to prepare prompt-only rows, choose the token budget, and read validatio
 | --sampler-enabled, --sampler-save-steps | Use `--sampler-enabled true` to export sampler weights. An interval of 0 exports only at successful completion. A positive interval also exports every N updates. |
 | --state-dir, --resume-from, --weights-from | Training checkpoint directory, resume manifest or PyTRIO Train URI, and sampler-weight initialization URI. Agent loop resume requires a local manifest. |
 | --output-dir, --run-name, --report-to | Run artifact directory, run name, and reporting target. |
-| --stop-after-step | End the current run after the specified update count. Resuming requires a compatible full training-state checkpoint; an asynchronous PPO pause requires one. |
+| --stop-after-step | Pause after the specified update count. Pausing asynchronous training requires a full training-state checkpoint. |
 | --async-rollouts | Enable rollout prefetch. |
 
 PPO-family-specific options are --num-generations, --max-tokens, --eps-clip, --update-epochs, --kl-coef, --critic-enabled true/false, and --reward module:callable. The reward factory must return a reward callable.
@@ -291,7 +291,7 @@ triotune eval --base-model Qwen/Qwen3.5-4B --dataset eval.jsonl \
   --output-dir output/eval/exact-match
 ```
 
-A custom evaluator can be loaded as package.module:callable, with settings passed as a YAML mapping through --evaluator-config. Generic text evaluation requires an explicit split, a prompt/messages field, and the string reference field required by the evaluator.
+Load a custom evaluator with --evaluator package.module:callable and pass its settings as a YAML mapping through --evaluator-config. Generic text evaluation requires an explicit split, a prompt/messages field, and the string reference field required by the evaluator.
 
 ### GSM8K
 
@@ -311,7 +311,7 @@ python -m examples.gigpo.data_prepare \
 triotune eval --config examples/gigpo/configs/webshop-eval-cli.yaml
 ```
 
-WebShop requires task-type agent, prepared official evaluation rows, dataset.split: eval, and a workflow that uses the pinned environment revision and verifier. The workflow's task_score is used for scoring; do not pass a text evaluator.
+WebShop requires --task-type agent, prepared rows from the official evaluation split, dataset.split: eval, and a workflow that uses the pinned environment revision and verifier. The workflow supplies task_score for evaluation.
 
 ### Evaluation options and output
 
