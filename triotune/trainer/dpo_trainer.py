@@ -101,7 +101,8 @@ class DPOTrainer:
             identity={"model": self.model, "reference": self.ref_model, "lora_rank": lora_rank},
         )
         self._checkpoint.bind_loop()
-        self._service_client = trio.ServiceClient()
+        metadata = self.args.checkpoint.metadata_kwargs()
+        self._service_client = trio.ServiceClient(**metadata)
         self._training_client = self._checkpoint.create_client(self._service_client,
             base_model=self.model, rank=lora_rank, seed=self.args.seed
         )
@@ -123,7 +124,9 @@ class DPOTrainer:
                 "DPO policy and reference models must use identical token-to-ID vocabularies."
             )
         self.state = DPOState()
-        self._sampler_checkpoint = SamplerCheckpoint(self.args.checkpoint.sampler, "dpo")
+        self._sampler_checkpoint = SamplerCheckpoint(
+            self.args.checkpoint.sampler, "dpo", metadata=metadata
+        )
         self._last_eval_step: int | None = None
         self._total_tokens = 0
         self._total_pairs = 0
@@ -519,7 +522,9 @@ class DPOTrainer:
     def _save_state(self) -> str:
         """Save policy weights and optimizer state for the current step."""
 
-        path = save_checkpoint(self._training_client, "dpo", self.state.global_step)
+        path = save_checkpoint(
+            self._training_client, "dpo", self.state.global_step, config=self.args.checkpoint
+        )
         self.state.checkpoint_path = path
         self._checkpoint.remote_saved(self, publish=False)
         return path
@@ -527,7 +532,9 @@ class DPOTrainer:
     async def _save_state_async(self) -> str:
         """Asynchronous counterpart to :meth:`_save_state`."""
 
-        path = await save_checkpoint_async(self._training_client, "dpo", self.state.global_step)
+        path = await save_checkpoint_async(
+            self._training_client, "dpo", self.state.global_step, config=self.args.checkpoint
+        )
         self.state.checkpoint_path = path
         self._checkpoint.remote_saved(self, publish=False)
         return path

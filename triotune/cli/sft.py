@@ -228,6 +228,14 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser.add_argument("--resume-from", default=argparse.SUPPRESS)
     parser.add_argument("--weights-from", default=argparse.SUPPRESS)
     parser.add_argument(
+        "--display-name", default=argparse.SUPPRESS, metavar="TEXT",
+        help="Display name for the PyTRIO session and saved checkpoints.",
+    )
+    parser.add_argument(
+        "--description", default=argparse.SUPPRESS, metavar="TEXT",
+        help="Description for the PyTRIO session and saved checkpoints.",
+    )
+    parser.add_argument(
         "--report-to",
         type=_report_target,
         metavar="{swanlab,tensorboard,none}",

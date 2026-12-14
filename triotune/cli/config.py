@@ -65,6 +65,8 @@ SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "state_dir": ("checkpoint", "state_dir"),
     "resume_from": ("checkpoint", "resume_from"),
     "weights_from": ("checkpoint", "weights_from"),
+    "display_name": ("checkpoint", "display_name"),
+    "description": ("checkpoint", "description"),
     "report_to": ("reporting", "report_to"),
     "run_name": ("reporting", "run_name"),
     "log_dir": ("reporting", "log_dir"),
@@ -349,6 +351,10 @@ def render_config(config, **sections: Any) -> str:
         return value
 
     payload = public(asdict(config))
+    checkpoint = payload.get("checkpoint", {})
+    for name in ("display_name", "description"):
+        if checkpoint.get(name) is None:
+            checkpoint.pop(name, None)
     payload.pop("train_dataset", None)
     payload.pop("valid_dataset", None)
     payload.update(public({

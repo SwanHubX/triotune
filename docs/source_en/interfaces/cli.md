@@ -328,6 +328,7 @@ Agent evaluation requires a workflow scorer/verifier and reports task/episode su
 
 ## Data, checkpoints, and output notes
 
+- All algorithms under `sft`, `rl train`, and `agent train` accept `--display-name TEXT` and `--description TEXT` with PyTRIO 0.2.12 or newer. The same values label the PyTRIO service session, Train checkpoints, and persistent sampler weights when saved. You can also set `checkpoint.display_name` and `checkpoint.description` in YAML. PyTRIO handles omitted fields with its defaults.
 - Dataset sources support local files, Hugging Face, ModelScope, and registered aliases. See the [dataset guide](../guides/datasets.md) for SFT/RL data options. Column mappings always mean source_column to target_column.
 - For SFT and RL trainer runs, --resume-from accepts a local full-state manifest or a PyTRIO Train URI. Agent resume requires a manifest with loop state. For eval, infer, and live probe, --checkpoint refers to a trio:// sampler checkpoint. These checkpoint types serve different purposes.
 - Agent rows must follow the workflow's task schema. Text prompt rows and DPO preference rows cannot substitute for Agent task payloads. RL/Agent commands validate basic data contracts before creating a training client.

@@ -204,12 +204,26 @@ reporting={
 
 ## Checkpoint Save
 
-Train checkpoints contain model and optimizer state for resuming training.
-Sampler checkpoints contain model weights for inference or a new run. With
-PyTRIO 0.2.12+, set `display_name` and `description` when creating the session
-and saving either checkpoint.
+Train checkpoints contain model weights and optimizer state for resuming
+training. Sampler checkpoints contain model weights for inference or a new run.
 
-After training, save both checkpoint types from the PyTRIO training client:
+Run one SFT update from the repository root to save both checkpoint types.
+
+```bash
+uv run triotune sft \
+  --config examples/sft/baseline.yaml \
+  --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
+  --max-steps 1 --save-steps 1 \
+  --eval-before-train false --eval-after-train false \
+  --display-name "Tiny SFT" --description "One update on sample data"
+```
+
+The two optional flags require PyTRIO 0.2.12 or newer. They set the display
+name and description for the service session and saved checkpoints. Omitted
+fields use PyTRIO defaults unless set in the configuration.
+
+With the PyTRIO Python SDK, set session metadata at client creation and
+checkpoint metadata when saving after training.
 
 ```python
 import pytrio

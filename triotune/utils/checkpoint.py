@@ -18,7 +18,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from ..api.cli_args import _validate_sampler_resume_version
+from ..api.cli_args import CheckpointConfig, _validate_sampler_resume_version
 from ..api.client_api import call, call_async
 from .dataloader import dataset_identity, training_rows, training_rows_from_cursor
 from .scheduler import optimizer_horizons, scheduler_state
@@ -46,8 +46,18 @@ def checkpoint_path(saved: Any, *, method: str = "save_state") -> str:
     return path
 
 
-def save_checkpoint(client: Any, algorithm: str, step: int) -> str:
-    saved = call(client, "save_state", name=checkpoint_name(algorithm, step))
+def train_checkpoint_kwargs(
+    algorithm: str, step: int, *, config: CheckpointConfig | None = None
+) -> dict[str, str]:
+    """Build arguments for a PyTRIO Train checkpoint save."""
+    metadata = config.metadata_kwargs() if config is not None else {}
+    return {"name": checkpoint_name(algorithm, step), **metadata}
+
+
+def save_checkpoint(
+    client: Any, algorithm: str, step: int, *, config: CheckpointConfig | None = None
+) -> str:
+    saved = call(client, "save_state", **train_checkpoint_kwargs(algorithm, step, config=config))
     return checkpoint_path(saved)
 
 
@@ -57,9 +67,10 @@ async def save_checkpoint_async(
     step: int,
     *,
     error_method: str = "save_state_async",
+    config: CheckpointConfig | None = None,
 ) -> str:
     saved = await call_async(
-        client, "save_state", name=checkpoint_name(algorithm, step)
+        client, "save_state", **train_checkpoint_kwargs(algorithm, step, config=config)
     )
     return checkpoint_path(saved, method=error_method)
 

@@ -328,6 +328,7 @@ Agent eval 要求 workflow 提供 scorer/verifier，按 task/episode 统计 succ
 
 ## 数据、checkpoint 与输出注意事项
 
+- `sft`、`rl train` 和 `agent train` 的所有算法均支持 `--display-name TEXT` 和 `--description TEXT`，使用时需要 PyTRIO 0.2.12 或更高版本。填写的值同时用于 PyTRIO 服务会话、Train checkpoint 和持久 sampler 权重。也可以在 YAML 中设置 `checkpoint.display_name` 和 `checkpoint.description`。省略的字段由 PyTRIO 按默认行为处理。
 - 数据源支持本地文件、Hugging Face、ModelScope 和 registry alias；SFT/RL 的数据参数说明见[数据集文档](../guides/datasets.md)。列映射始终是 source_column -> target_column。
 - SFT 和 RL trainer 的 --resume-from 可接收完整状态 manifest 或 PyTRIO Train URI；Agent 恢复需要包含 loop 状态的 manifest。eval、infer、live probe 的 --checkpoint 指 trio:// sampler checkpoint。这些 checkpoint 用途不同。
 - Agent task rows 必须符合 workflow 输入 schema；文本 prompt rows 和 DPO preference rows 不能直接替代 Agent task payload。RL/Agent CLI 会在创建训练 client 前检查基本数据契约。

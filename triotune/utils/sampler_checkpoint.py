@@ -12,9 +12,10 @@ class SamplerCheckpoint:
     changes happen only after a valid SDK response has been received.
     """
 
-    def __init__(self, config, algorithm):
+    def __init__(self, config, algorithm, *, metadata=None):
         self.config = config
         self.algorithm = algorithm
+        self._metadata = dict(metadata or {})
         self.saved_step = None
         self.saved_ttl_seconds = None
 
@@ -43,6 +44,7 @@ class SamplerCheckpoint:
         return {
             "name": f"{self.algorithm}-sampler-step-{step:08d}",
             "ttl_seconds": self.config.ttl_seconds,
+            **self._metadata,
         }
 
     def _publish(self, saved, state, reporter, step):

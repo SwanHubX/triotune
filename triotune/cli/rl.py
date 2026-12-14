@@ -45,6 +45,8 @@ TRAIN_OPTIONS = {
     "state_dir": (str, ("checkpoint", "state_dir")),
     "resume_from": (str, ("checkpoint", "resume_from")),
     "weights_from": (str, ("checkpoint", "weights_from")),
+    "display_name": (str, ("checkpoint", "display_name")),
+    "description": (str, ("checkpoint", "description")),
     "output_dir": (str, ("output", "output_dir")),
     "run_name": (str, ("reporting", "run_name")),
     "report_to": (str, ("reporting", "report_to")),
@@ -152,6 +154,11 @@ def add_train_parser(actions, handler, *, agent=False, options=None, algorithm="
                        help="Split override for all training dataset sources.")
     for name, (kind, _) in (TRAIN_OPTIONS | _algorithm_options(algorithm, agent=agent) | (options or {})).items():
         arguments = {"action": argparse.BooleanOptionalAction} if kind is bool else {"type": kind}
+        if name in {"display_name", "description"}:
+            arguments.update(
+                metavar="TEXT",
+                help=f"{name.replace('_', ' ').capitalize()} for the PyTRIO session and saved checkpoints.",
+            )
         train.add_argument("--" + name.replace("_", "-"), default=argparse.SUPPRESS,
                            **arguments)
     train.set_defaults(command_handler=handler)
