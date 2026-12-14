@@ -49,17 +49,13 @@ checkpoint.sampler 独立导出推理权重：
 - save_every: 0 只在成功训练结束时导出。
 - 省略 ttl_seconds 或设为 null 都表示由 PyTRIO 决定保留期限；设置正整数可按秒指定期限。
 
-sampler 权重续训需要 PyTRIO 0.2.12 或更高版本。sampler checkpoint 只包含推理权重：
-PPO 系列导出 actor，OPD 导出 student，
-不包含 optimizer 或 critic 状态。将训练 checkpoint URI 设置到
-checkpoint.resume_from 可直接从 PyTRIO 恢复 optimizer，并根据 URI 中的 step
-和 batch size 推算数据游标；恢复时应使用相同顺序的数据集和 batch size。这种方式
-仅恢复 PPO actor，critic 会创建新 client，也不会恢复本地 RNG 或 reporting 历史。
-动态采样和 Agent loop 状态需要本地 manifest。
-将 sampler URI 设置到 checkpoint.weights_from 则只加载模型权重，新运行的 step、
-数据游标、RNG 和 optimizer 状态从零开始。PPO 启用 critic 时，sampler 权重初始化
-actor，critic 创建新的 client。weights_from 与 resume_from 不能同时使用。
-SFT、RL 和 Agent CLI 均可使用 --resume-from 或 --weights-from，也可在 YAML 中配置。
+将 **Train checkpoint URI** 填入 checkpoint.resume_from，可从 PyTRIO 恢复模型和优化器状态。训练器根据 URI 中的步数和 batch size 推算数据游标，因此续训时应保持数据顺序和 batch size 一致。
+
+PPO 使用 Train URI 时只恢复 actor，critic 会创建新客户端。本地随机数状态和指标上报历史也不会随 URI 恢复。要恢复动态采样或 Agent 训练循环的状态，请将 **本地 manifest** 路径填入 checkpoint.resume_from。
+
+将 **sampler URI** 填入 checkpoint.weights_from，可用导出的权重启动新训练，需要 PyTRIO 0.2.12 或更高版本。sampler checkpoint 只含推理权重，PPO 系列导出 actor，OPD 导出 student。新运行的步数、数据游标、随机数状态和优化器状态均重新初始化。PPO 启用 critic 时，会为 critic 创建新客户端。
+
+SFT、RL 和 Agent 训练均可通过 CLI 传入 --resume-from 或 --weights-from，也可在 YAML 中设置对应字段。两种方式只能选一种。
 
 SFT 使用 Train checkpoint URI 时，可直接传入：
 
