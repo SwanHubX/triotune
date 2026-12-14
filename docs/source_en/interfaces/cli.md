@@ -274,6 +274,7 @@ triotune infer --task-type agent --base-model Qwen/Qwen3.5-4B \
 | --model-source, --base-model, --checkpoint | Base model or sampler checkpoint source. A checkpoint must be a trio:// sampler URI and requires the matching base model. Training resume manifests cannot be used for infer/eval. |
 | --dataset, --dataset-split, --dataset-subset, --dataset-provider, --dataset-revision | Dataset source and split/subset/provider/revision. Sources may be local files, Hub IDs, or registered aliases. |
 | --dataset-info, --dataset-columns, --max-examples | Repeatable registry paths, source-to-target column mapping, and row limit. |
+| --benchmark, --benchmark-args, --continue-on-error | Select built-in benchmarks; benchmark-args is a per-benchmark YAML mapping; continue-on-error true is for suites. |
 | --temperature, --top-p, --seed, --max-tokens | Sampling settings; temperature must be positive, top-p in (0, 1], seed nonnegative, and max tokens a positive integer. |
 | --num-generations | Text candidates per input. Agent runs use --episodes-per-task. |
 | Agent options | --workflow, --episodes-per-task, --max-concurrency, --max-turns, --max-tokens-per-turn, --max-generated-tokens, --max-context-tokens, and timeouts. |

@@ -152,12 +152,18 @@ def normalize_policy_settings(settings):
         settings["dataset"] = {"source": settings["dataset"]}
 
 
-def load_policy_settings(namespace, *, options=None, file_routes=()):
+def load_policy_settings(namespace, *, options=None, file_routes=(), file_mapping_routes=()):
     """Merge file settings, ordered dotted overrides, and explicit flags."""
     path = _config_path(namespace)
     settings = {} if path is None else load_settings(path)
     normalize_policy_settings(settings)
     if path is not None:
+        mapping_routes = [
+            (section, key, *fields)
+            for section, *fields in file_mapping_routes
+            if isinstance(settings.get(section), dict)
+            for key in settings[section]
+        ]
         info = settings.get("dataset_info", [])
         if isinstance(info, list):
             settings["dataset_info"] = [
@@ -171,7 +177,7 @@ def load_policy_settings(namespace, *, options=None, file_routes=()):
         ))
         _resolve_file_paths(
             settings, path.parent,
-            extra_routes=[route for route in file_routes if settings.get(route[0]) != "-"],
+            extra_routes=[route for route in file_routes if settings.get(route[0]) != "-"] + mapping_routes,
         )
     alias_routes = {
         "model.name": "model.base_model",

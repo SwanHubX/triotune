@@ -68,7 +68,7 @@ result = evaluate(request)
 print(result.metrics["mmlu"]["accuracy"])
 ~~~
 
-Run gsm8k and mmlu separately or together. EvalRequest uses the same fields as eval YAML. Inside an active event loop, use await evaluate_async(request). To evaluate trained sampler weights, set model.checkpoint to the exported sampler URI and provide the training model in model.base_model. The result contains run status, output directory, per-benchmark results, and metrics. See the [benchmark dataset guide](../guides/evaluation.md).
+Run gsm8k, cmath, mgsm, math_qa, mmlu, ceval, cmmlu, arc, boolq, gsm_symbolic, mmlu_pro, and truthful_qa separately or together. Set per-item subsets, few_shot, max_examples, hub, revision, and restricted loader_options in benchmark_args. continue_on_error applies only to multi-item text evaluations. EvalRequest uses the same fields as eval YAML. Inside an active event loop, use await evaluate_async(request). To evaluate trained sampler weights, set model.checkpoint to the exported sampler URI and provide the training model in model.base_model. The result contains run status, output directory, per-benchmark results, and metrics. See the [benchmark dataset guide](../guides/evaluation.md).
 
 ## Minimal PPO-family example
 

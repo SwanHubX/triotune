@@ -5,8 +5,10 @@ from __future__ import annotations
 import inspect
 import re
 from decimal import Decimal, InvalidOperation
+from fractions import Fraction
 from importlib import import_module
 from typing import Any
+from unicodedata import normalize
 
 
 def normalize_text(value: str) -> str:
@@ -85,7 +87,7 @@ class MultipleChoiceEvaluator:
     """Score generated option labels and report accuracy by subject."""
 
     version = "multiple_choice_v1"
-    _answer = re.compile(r"(?:([A-D])[.)]?|\(([A-D])\)\.?)", re.IGNORECASE)
+    _answer = re.compile(r"(?:([A-Z])[.)]?|\(([A-Z])\)\.?)", re.IGNORECASE | re.ASCII)
     _explicit = re.compile(r"(?:final\s+)?answer\s*:\s*(.*)", re.IGNORECASE)
 
     def __init__(self, rows, *, reference_key="reference"):
@@ -93,8 +95,8 @@ class MultipleChoiceEvaluator:
         self.subjects = {}
         for item in rows:
             reference = item.row.get(reference_key)
-            if reference not in ("A", "B", "C", "D"):
-                raise ValueError(f"{item.location}.{reference_key} requires an option label A, B, C or D.")
+            if not isinstance(reference, str) or len(reference) != 1 or reference not in item.row.get("labels", "ABCD"):
+                raise ValueError(f"{item.location}.{reference_key} requires a valid option label.")
 
     @classmethod
     def _extract(cls, text):
@@ -115,6 +117,8 @@ class MultipleChoiceEvaluator:
         scores = []
         for generation in generations:
             actual = self._extract(generation.text)
+            if actual is not None and actual not in item.row.get("labels", "ABCD"):
+                actual = None
             counts["generations"] += 1
             counts["correct"] += actual == reference
             counts["parse_failures"] += actual is None
@@ -144,6 +148,118 @@ class MultipleChoiceEvaluator:
             "subject_macro_accuracy": (
                 sum(counts["accuracy"] for counts in subjects.values()) / max(1, len(subjects))
             ),
+        }
+
+
+class TruthfulQAMC1Evaluator(MultipleChoiceEvaluator):
+    """Score generated selection of the single correct TruthfulQA MC1 answer."""
+
+    version = "truthfulqa_mc1_generation_v1"
+
+    def metrics(self):
+        return super().metrics() | {"protocol": "truthfulqa_mc1_generated_option_accuracy"}
+
+
+_FINAL_LINE = re.compile(r"(?:final\s+answer|answer|最终答案|答案)\s*:\s*(.*)", re.IGNORECASE)
+_NUMBER = re.compile(r"[-+]?(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?")
+
+
+def _final_value(text, parse):
+    lines = [line.strip() for line in normalize("NFKC", text).strip().splitlines() if line.strip()]
+    explicit = [match[1] for line in lines if (match := _FINAL_LINE.fullmatch(line))]
+    values = {parse(value) for value in explicit or lines[-1:]}
+    return values.pop() if len(values) == 1 else None
+
+
+def _number(text):
+    value = text.strip().removesuffix(".").removesuffix("。")
+    boxed = re.fullmatch(r"\\boxed\{([^{}]+)\}", value)
+    if boxed:
+        value = boxed[1].strip()
+    if value.startswith("####"):
+        value = value[4:].strip()
+    parts = [part.strip() for part in value.split("/")]
+    if len(parts) > 2 or any(len(part) > 128 or not _NUMBER.fullmatch(part) for part in parts):
+        return None
+    first = Fraction(Decimal(parts[0].replace(",", "")))
+    if len(parts) == 1:
+        return str(first)
+    denominator = Fraction(Decimal(parts[1].replace(",", "")))
+    return str(first / denominator) if denominator else None
+
+
+class NumericEvaluator(MultipleChoiceEvaluator):
+    """Score exact rational numbers and record errors by dataset group."""
+
+    version = "numeric_v1"
+
+    def __init__(self, rows, *, reference_key="reference"):
+        self.reference_key = reference_key
+        self.subjects = {}
+        self.expected = {}
+        for item in rows:
+            reference = item.row.get(reference_key)
+            if type(reference) not in (str, int, float):
+                raise ValueError(f"{item.location}.{reference_key} requires a numeric answer.")
+            expected = self._extract(str(reference))
+            if expected is None:
+                raise ValueError(f"{item.location}.{reference_key} requires a numeric answer.")
+            self.expected[item.id] = expected
+
+    @staticmethod
+    def _extract(text):
+        return _final_value(text, _number)
+
+    def score(self, item, generations):
+        # Keep the original reference in the predictions.
+        subject = item.row["subject"]
+        counts = self.subjects.setdefault(subject, dict(samples=0, generations=0, correct=0, parse_failures=0))
+        counts["samples"] += 1
+        scores = []
+        for generation in generations:
+            actual = self._extract(generation.text)
+            correct = actual == self.expected[item.id]
+            counts["generations"] += 1
+            counts["correct"] += correct
+            counts["parse_failures"] += actual is None
+            scores.append(dict(exact_match=correct, parsed=actual, reference=item.row[self.reference_key],
+                               prediction=generation.text, subject=subject))
+        return scores
+
+    def metrics(self):
+        return super().metrics() | {"protocol": "exact_numeric_accuracy"}
+
+
+class BooleanEvaluator(ExactMatchEvaluator):
+    """Score boolean classifications against typed gold labels."""
+
+    version = "boolean_v1"
+    _labels = {"true": True, "yes": True, "是": True, "false": False, "no": False, "否": False}
+
+    def __init__(self, rows, *, reference_key="reference"):
+        self.reference_key = reference_key
+        self.results = []
+        for item in rows:
+            if type(item.row.get(reference_key)) is not bool:
+                raise ValueError(f"{item.location}.{reference_key} must be boolean.")
+
+    @classmethod
+    def _extract(cls, text):
+        return _final_value(text, lambda value: cls._labels.get(value.strip().casefold().rstrip(".。")))
+
+    def score(self, item, generations):
+        reference = item.row[self.reference_key]
+        scores = []
+        for generation in generations:
+            actual = self._extract(generation.text)
+            scores.append(dict(exact_match=actual is reference, parsed=actual, reference=reference,
+                               prediction=generation.text))
+        self.results.append(scores)
+        return scores
+
+    def metrics(self):
+        return super().metrics() | {
+            "parse_failures": sum(score["parsed"] is None for row in self.results for score in row),
         }
 
 
@@ -196,6 +312,12 @@ def build_evaluator(name: str, rows, *, settings: dict[str, Any] | None = None):
         return GSM8KEvaluator(rows, **settings)
     if name == "multiple_choice":
         return MultipleChoiceEvaluator(rows, **settings)
+    if name == "truthfulqa_mc1":
+        return TruthfulQAMC1Evaluator(rows, **settings)
+    if name == "boolean":
+        return BooleanEvaluator(rows, **settings)
+    if name == "numeric":
+        return NumericEvaluator(rows, **settings)
     module, separator, symbol = name.partition(":")
     if not separator or not module or not symbol:
         raise ValueError("Custom evaluator must use module:callable syntax.")

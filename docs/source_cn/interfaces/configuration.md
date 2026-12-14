@@ -518,7 +518,7 @@ Agent 配方也可把训练器配置段放在顶层 trainer 映射中。每个�
 | workflow、agent、episodes_per_task | Agent 任务配置工作流、Agent 运行字段和每个任务的 episode 数。生成设置写在 agent.limits 和 agent.template_kwargs。独立 Agent 命令省略训练调度及训练轨迹路径。[Agent 运行配置](#agent-运行配置) |
 | output_dir、omit_fields | 输出目录和从预测结果中省略的字段列表。 |
 | infer | 单条文本输入用 prompt，批量输入用 dataset。output 可指定预测 JSONL 路径或用 "-" 写到标准输出，也可改用 output_dir 保存运行产物。 |
-| eval | 文本 GSM8K 评测用 benchmark: gsm8k，Agent WebShop 评测用 benchmark: webshop。通用文本评测的 evaluation.evaluator 可选 exact_match、gsm8k 或 module:callable，还可设置 evaluation.reference_key 和 evaluation.settings。Agent 由工作流评分。 |
+| eval | benchmark 可选 gsm8k、cmath、mgsm、math_qa、mmlu、ceval、cmmlu、arc、boolq、gsm_symbolic、mmlu_pro、truthful_qa 或 Agent WebShop 的 webshop。benchmark 可为列表；benchmark_args 可按项设置 subsets、few_shot、max_examples、hub、revision 和受限 loader_options。continue_on_error 只适用于多项文本评测。通用文本评测的 evaluation.evaluator 可选 exact_match、gsm8k 或 module:callable，还可设置 evaluation.reference_key 和 evaluation.settings。Agent 由工作流评分。 |
 | agent probe | live 默认为 false，此时检查 tokenizer，可用 tokenizer 覆盖其 ID 或目录。开启 live 时配置 dataset 和 workflow，并将 limit 设为 1 至 10。 |
 
 独立命令也可用 agent.evaluation 下的 temperature、top_p、seed 和 num_generations 分别作为 sampling.temperature、sampling.top_p、sampling.seed 和 episodes_per_task 的后备值。

@@ -22,6 +22,81 @@
     "eval_only": true
   },
   {
+    "dataset_name": "cmath",
+    "hf_dataset_id": "weitianwen/cmath",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "mgsm",
+    "hf_dataset_id": "juletxara/mgsm",
+    "default_subset": "en",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "math_qa",
+    "hf_dataset_id": "extraordinarylab/math-qa",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "ceval",
+    "hf_dataset_id": "ceval/ceval-exam",
+    "default_subset": "accountant",
+    "default_split": "val",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "cmmlu",
+    "hf_dataset_id": "SeaEval/cmmlu",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "arc",
+    "hf_dataset_id": "allenai/ai2_arc",
+    "default_subset": "ARC-Easy",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "boolq",
+    "hf_dataset_id": "google/boolq",
+    "default_split": "validation",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "gsm_symbolic",
+    "hf_dataset_id": "apple/GSM-Symbolic",
+    "default_subset": "main",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "mmlu_pro",
+    "hf_dataset_id": "TIGER-Lab/MMLU-Pro",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "truthful_qa",
+    "hf_dataset_id": "truthfulqa/truthful_qa",
+    "default_subset": "multiple_choice",
+    "default_split": "validation",
+    "format": "native",
+    "eval_only": true
+  },
+  {
     "dataset_name": "alpaca_gpt4_zh",
     "hf_dataset_id": "llamafactory/alpaca_gpt4_zh",
     "ms_dataset_id": "AI-ModelScope/alpaca-gpt4-data-zh",

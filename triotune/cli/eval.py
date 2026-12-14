@@ -6,13 +6,16 @@ import argparse
 
 import yaml
 
+from .config import _boolean
 from ..utils.cli.eval_benchmarks import BENCHMARK_NAMES
 from ..utils.cli.eval_config import EvalConfig as EvalConfig, EvaluationSettings as EvaluationSettings
 from ..utils.cli.eval_config import render_evaluation, resolve_evaluation
 from ..utils.cli.policy_config import add_common_arguments, load_policy_settings
 
 _OPTIONS = {
-    "benchmark": (str, ("benchmark",), "Text benchmarks gsm8k and mmlu, or Agent benchmark webshop"),
+    "benchmark": (str, ("benchmark",), "Text benchmarks or the standalone Agent benchmark webshop"),
+    "benchmark_args": (yaml.safe_load, ("benchmark_args",), "Per-benchmark settings as a YAML mapping"),
+    "continue_on_error": (_boolean, ("continue_on_error",), "Continue after a benchmark data or scoring error (true/false)"),
     "evaluator": (str, ("evaluation", "evaluator"), "exact_match or module:callable (text only)"),
     "reference_key": (str, ("evaluation", "reference_key"), "Dataset answer field for text evaluation"),
     "evaluator_config": (yaml.safe_load, ("evaluation", "settings"), "Evaluator options as a YAML mapping"),
@@ -44,7 +47,9 @@ def add_parser(subparsers):
 
 def run(namespace):
     """Print a resolved plan or execute it using the public evaluation runtime."""
-    settings = load_policy_settings(namespace, options=_OPTIONS)
+    settings = load_policy_settings(namespace, options=_OPTIONS, file_mapping_routes=(
+        ("benchmark_args", "loader_options", "cache_dir"),
+    ))
     items = resolve_evaluation(settings)
     if namespace.print_config:
         print(render_evaluation(items))

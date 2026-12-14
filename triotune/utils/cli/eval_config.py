@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import yaml
@@ -50,10 +51,12 @@ class EvalConfig(PolicyConfig):
         _non_empty_string("output_dir", self.output_dir)
 
 
-class _ChoiceEvaluationSettings(EvaluationSettings):
-    """Allow the built-in scorer for registered multiple-choice datasets."""
+class _BenchmarkEvaluationSettings(EvaluationSettings):
+    """Allow additional scorers for registered text benchmarks."""
 
-    _builtins = EvaluationSettings._builtins | {"multiple_choice"}
+    _builtins = EvaluationSettings._builtins | {
+        "multiple_choice", "boolean", "numeric", "truthfulqa_mc1",
+    }
 
 
 @dataclass(frozen=True)
@@ -63,6 +66,9 @@ class EvaluationItem:
     config: EvalConfig
     rendered: str
     registry: DatasetRegistry
+    continue_on_error: bool = False
+    subsets: tuple[str, ...] = ()
+    few_shot: int = 0
 
     @property
     def name(self):
@@ -75,6 +81,7 @@ def render_evaluation(items):
     return yaml.safe_dump(
         {"benchmark": [item.name for item in items],
          "output_dir": str(Path(items[0].config.output_dir).parent),
+         **({"continue_on_error": True} if items[0].continue_on_error else {}),
          "evaluations": {item.name: yaml.safe_load(item.rendered) for item in items}},
         sort_keys=False, allow_unicode=True,
     ).rstrip()
@@ -96,7 +103,7 @@ def _gsm8k_dataset(dataset):
     return values | TEXT_BENCHMARKS["gsm8k"].dataset
 
 
-def _resolve_item(settings, registry):
+def _resolve_item(settings, registry, args, continue_on_error):
     if set(settings) & {"prompt", "output"}:
         raise ValueError("Use a dataset and --output-dir for eval.")
     benchmark = settings.get("benchmark")
@@ -107,14 +114,24 @@ def _resolve_item(settings, registry):
         if "evaluation" in settings:
             raise ValueError(f"{benchmark} fixes the evaluator and reference extraction.")
         spec = TEXT_BENCHMARKS[benchmark]
+        dataset = settings.get("dataset", {})
+        if not isinstance(dataset, dict):
+            raise TypeError("dataset must be a mapping.")
+        dataset = dict(dataset)
+        if "max_examples" in args:
+            dataset.pop("max_examples", None)
+            dataset["sample"] = args["max_examples"]
+        for key in ("hub", "revision", "loader_options"):
+            if key in args:
+                dataset[key] = args[key]
         if benchmark == "gsm8k":
-            settings["dataset"] = _gsm8k_dataset(settings.get("dataset"))
+            settings["dataset"] = _gsm8k_dataset(dataset)
         else:
-            dataset = settings.get("dataset", {})
-            if not isinstance(dataset, dict) or set(dataset) - {"sample", "max_examples", "hub", "revision"}:
-                raise ValueError("mmlu fixes the data source, subset, split, format and columns.")
+            allowed = {"sample", "max_examples", "hub", "revision"} | (args.keys() & {"loader_options"})
+            if set(dataset) - allowed:
+                raise ValueError(f"{benchmark} fixes the data source, subset, split, format and columns.")
             if dataset.get("hub", "huggingface") != "huggingface":
-                raise ValueError("mmlu requires the Hugging Face data source.")
+                raise ValueError(f"{benchmark} requires the Hugging Face data source.")
             settings["dataset"] = dataset | spec.dataset
         settings["evaluation"] = {
             "evaluator": spec.evaluator,
@@ -135,15 +152,22 @@ def _resolve_item(settings, registry):
     if agent and "evaluation" in settings:
         raise ValueError("Agent scoring comes from the workflow.")
     if not agent:
-        evaluation_type = _ChoiceEvaluationSettings if benchmark == "mmlu" else EvaluationSettings
+        evaluation_type = _BenchmarkEvaluationSettings if benchmark in TEXT_BENCHMARKS else EvaluationSettings
         settings["evaluation"] = evaluation_type(**settings.get("evaluation", {}))
     config = EvalConfig(**resolve_policy_fields(settings, require_split=True))
     spec = TEXT_BENCHMARKS.get(benchmark)
+    subsets = () if spec is None else tuple(args.get("subsets", spec.default_subsets))
+    shots = args.get("few_shot", 0)
+    if subsets:
+        config = replace(config, dataset=replace(config.dataset, subset=subsets[0]))
     metadata = (
-        {"prompt_version": spec.prompt_version, "few_shot": 0}
+        {"prompt_version": (f"{benchmark}_few_shot_v1" if shots else spec.prompt_version), "few_shot": shots}
         if spec is not None and spec.prompt_version is not None else {}
     )
-    return EvaluationItem(config, effective_config(config, registry=registry, **metadata), registry)
+    if subsets:
+        metadata["subsets"] = list(subsets)
+    rendered = effective_config(config, registry=registry, **metadata)
+    return EvaluationItem(config, rendered, registry, continue_on_error, subsets, shots)
 
 
 def resolve_evaluation(settings):
@@ -155,6 +179,45 @@ def resolve_evaluation(settings):
     ):
         raise ValueError(f"benchmark must select from {', '.join(BENCHMARK_NAMES)}.")
     names = list(dict.fromkeys(names))
+    settings = dict(settings)
+    continue_on_error = settings.pop("continue_on_error", False)
+    if type(continue_on_error) is not bool:
+        raise TypeError("continue_on_error must be true or false.")
+    if continue_on_error and len(names) == 1:
+        raise ValueError("continue_on_error requires multiple benchmarks.")
+    arguments = settings.pop("benchmark_args", {})
+    if not isinstance(arguments, Mapping):
+        raise TypeError("benchmark_args must be a mapping.")
+    for name, args in arguments.items():
+        path = f"benchmark_args.{name}"
+        if name not in names or name not in TEXT_BENCHMARKS:
+            raise ValueError(f"{path} must name a selected text benchmark.")
+        if not isinstance(args, Mapping):
+            raise TypeError(f"{path} must be a mapping.")
+        unknown = args.keys() - {"max_examples", "hub", "revision", "few_shot", "subsets", "loader_options"}
+        if unknown:
+            raise ValueError(f"{path} does not support {', '.join(sorted(map(str, unknown)))}.")
+        if "max_examples" in args and (type(args["max_examples"]) is not int or args["max_examples"] < 1):
+            raise ValueError(f"{path}.max_examples must be a positive integer.")
+        spec = TEXT_BENCHMARKS[name]
+        shots = args.get("few_shot", 0)
+        if type(shots) is not int or shots < 0 or (shots and not spec.example_split):
+            raise ValueError(f"{path}.few_shot must be 0 or a supported positive example count.")
+        if "subsets" in args:
+            subsets = args["subsets"]
+            if (not isinstance(subsets, list) or not subsets
+                    or any(not isinstance(subset, str) or subset not in spec.subsets for subset in subsets)
+                    or len(set(subsets)) != len(subsets) or ("all" in subsets and len(subsets) > 1)):
+                raise ValueError(f"{path}.subsets must select distinct supported subsets.")
+        if "loader_options" in args:
+            options = args["loader_options"]
+            if (not isinstance(options, dict) or options.keys() - {"cache_dir"}
+                    or ("cache_dir" in options and (not isinstance(options["cache_dir"], str)
+                                                     or not options["cache_dir"].strip()))):
+                raise ValueError(f"{path}.loader_options only accepts a non-empty cache_dir.")
+        for key in ("hub", "revision"):
+            if key in args:
+                _non_empty_string(f"{path}.{key}", args[key])
     if len(names) > 1:
         if "webshop" in names or settings.get("task_type", "text") != "text":
             raise ValueError("Multiple benchmarks require text tasks.")
@@ -164,16 +227,18 @@ def resolve_evaluation(settings):
     paths = settings.get("dataset_info", [])
     if not isinstance(paths, list) or any(not isinstance(path, str) or not path.strip() for path in paths):
         raise TypeError("dataset_info must be a list of non-empty strings.")
-    registry = load_dataset_registry(paths, include_eval_only="mmlu" in names)
+    include_eval_sources = any(name in TEXT_BENCHMARKS and name != "gsm8k" for name in names)
+    registry = load_dataset_registry(paths, include_eval_only=include_eval_sources)
     if len(names) == 1:
-        return (_resolve_item(deepcopy(settings) | {"benchmark": names[0]}, registry),)
+        name = names[0]
+        return (_resolve_item(deepcopy(settings) | {"benchmark": name}, registry, arguments.get(name, {}), False),)
     output_dir = settings.get("output_dir", EvalConfig.output_dir)
     _non_empty_string("output_dir", output_dir)
     root = Path(output_dir).expanduser()
     return tuple(
         _resolve_item(
             deepcopy(settings) | {"benchmark": name, "output_dir": str(root / name)},
-            registry,
+            registry, arguments.get(name, {}), continue_on_error,
         )
         for name in names
     )

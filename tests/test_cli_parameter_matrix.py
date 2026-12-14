@@ -367,7 +367,9 @@ class CLIParameterMatrixTests(unittest.TestCase):
                                 else:
                                     args.extend(["--prompt", "hello"])
                             else:
-                                if action.dest != "benchmark":
+                                if action.dest == "continue_on_error":
+                                    args.extend(["--benchmark", "gsm8k", "mmlu"])
+                                elif action.dest != "benchmark":
                                     args.extend(["--dataset", str(dataset_path), "--dataset-split", "test"])
                                 if agent_option:
                                     args.extend(["--task-type", "agent", "--workflow", WORKFLOW])

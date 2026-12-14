@@ -274,6 +274,7 @@ triotune infer --task-type agent --base-model Qwen/Qwen3.5-4B \
 | --model-source、--base-model、--checkpoint | base 或 sampler checkpoint 来源。Checkpoint 必须为 trio:// sampler URI，并提供匹配的 base model。训练 resume manifest 不可用于 infer/eval。 |
 | --dataset、--dataset-split、--dataset-subset、--dataset-provider、--dataset-revision | 数据源与 split/subset/provider/revision。数据源可以是本地文件、Hub ID 或注册 alias。 |
 | --dataset-info、--dataset-columns、--max-examples | 可重复 registry 文件、source-to-target 列映射、样本上限。 |
+| --benchmark、--benchmark-args、--continue-on-error | 选择内置评测项；benchmark-args 为逐项 YAML mapping；continue-on-error true 仅用于组合评测。 |
 | --temperature、--top-p、--seed、--max-tokens | 采样参数；temperature 必须大于 0，top-p 在 (0, 1]，seed 非负，max tokens 为正整数。 |
 | --num-generations | 每条文本输入的候选数。Agent 使用 --episodes-per-task。 |
 | Agent 参数 | --workflow、--episodes-per-task、--max-concurrency、--max-turns、--max-tokens-per-turn、--max-generated-tokens、--max-context-tokens、各 timeout。 |

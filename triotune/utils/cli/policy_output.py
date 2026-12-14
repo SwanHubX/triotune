@@ -51,6 +51,7 @@ class PolicyOutput:
         }
         self.metrics = None
         self.position = None
+        self.failure_persisted = False
 
     def _sanitize(self, record, *, path=(), protected=()):
         if isinstance(record, dict):
@@ -133,6 +134,7 @@ class PolicyOutput:
                 if published_metrics:
                     self.paths["metrics"].unlink()
                 self._status()
+                self.failure_persisted = True
             except BaseException as cleanup_error:
                 add_exception_note(error, f"Could not persist run failure status: {cleanup_error}")
             if self.position is not None:
@@ -178,12 +180,18 @@ class SuiteOutput:
             )
             self._write_run()
             yield
-            write_json_atomic(metrics_path, {
-                "schema_version": 1, "status": "completed", "benchmark": list(self.results),
-                "metrics": self.metrics, "results": self.results,
-            })
-            published_metrics = True
-            self.run.update(status="completed", finished_at=_now())
+            if len(self.metrics) == len(self.results):
+                status = "completed"
+            else:
+                status = "completed_with_errors" if self.metrics else "failed"
+            if self.metrics:
+                payload = {
+                    "schema_version": 1, "status": status, "benchmark": list(self.results),
+                    "metrics": self.metrics, "results": self.results,
+                }
+                write_json_atomic(metrics_path, self.writer._sanitize(_redact(payload), protected=("status",)))
+                published_metrics = True
+            self.run.update(status=status, finished_at=_now())
             self._write_run()
         except BaseException as error:
             self.run.update(
@@ -198,7 +206,7 @@ class SuiteOutput:
             raise
 
     @contextmanager
-    def item(self, item):
+    def item(self, item, *, recoverable=()):
         writer = PolicyOutput(item.config, item.rendered, evaluate=True)
         try:
             with writer.open():
@@ -207,7 +215,10 @@ class SuiteOutput:
             self.results[item.name] = writer.summary(relative_to=self.root) | {
                 "status": _failure_status(error), "error": type(error).__name__,
             }
-            raise
+            if not isinstance(error, recoverable) or not writer.failure_persisted:
+                raise
+            self.results[item.name]["error"] = str(error)
+            self._write_run()
         else:
             self.results[item.name] = writer.summary(relative_to=self.root)
             self.metrics[item.name] = writer.metrics
