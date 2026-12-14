@@ -3,9 +3,9 @@
 <p align="center"><strong>使用 PyTRIO 微调文本模型，训练能调用工具的 Agent。</strong></p>
 
 <p align="center">
-  <a href="#-快速开始"><strong>快速开始</strong></a> ·
-  <a href="#-训练"><strong>训练示例</strong></a> ·
-  <a href="#-文档">文档</a> ·
+  <a href="#-快速开始"><strong>快速开始</strong></a>，
+  <a href="#-训练"><strong>训练示例</strong></a>，
+  <a href="#-文档">文档</a>，
   <a href="./README.md">English</a>
 </p>
 
@@ -35,7 +35,7 @@
   - [强化学习](#强化学习)
   - [Agent 强化学习](#agent-强化学习)
   - [支持的算法](#支持的算法)
-- [组件与数据流](#-组件与数据流)
+- [组件与数据流](#-异步训练原理流程图)
 - [推理](#-推理)
 - [评测](#-评测)
 - [文档与教程](#-文档)
@@ -46,9 +46,9 @@ Triotune 提供 Python 训练器和命令行配方，支持 sft 、rlvf 、rlhf 
 
 ## 📰 项目动态
 
-- **0.1.5 · 2026-12-11** 新增 RL 和 AgentRL 训练、推理与评测命令，支持 PPO 和 AgentRL 的异步 rollout 调度、TensorBoard 报告，以及从采样权重启动训练。 [发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.5)
-- **0.1.4 · 2026-12-07** 新增 SFT CLI 和 Python 3.10 支持，并加入 ReViSQL、WebShop OPD、采样 checkpoint 和 GiGPO 示例。 [发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.4)
-- **0.1.3 · 2026-10-27** 新增多轮 AgentRL、工具执行、轨迹对齐和 OpenAI 集成。 [发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.3)
+- **0.1.5，2026-12-11** 新增 RL 和 AgentRL 训练、推理与评测命令，支持 PPO 和 AgentRL 的异步 rollout 调度、TensorBoard 报告，以及从采样权重启动训练。 [发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.5)
+- **0.1.4，2026-12-07** 新增 SFT CLI 和 Python 3.10 支持，并加入 ReViSQL、WebShop OPD、采样 checkpoint 和 GiGPO 示例。 [发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.4)
+- **0.1.3，2026-10-27** 新增多轮 AgentRL、工具执行、轨迹对齐和 OpenAI 集成。 [发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.3)
 
 [版本历史](https://github.com/SwanHubX/triotune/releases)
 
@@ -65,7 +65,7 @@ trio login
 
 ### 从源码安装
 
-要运行仓库自带的配方和示例，请通过 uv 安装源码环境。 [安装 uv](https://docs.astral.sh/uv/getting-started/installation/)
+要运行仓库自带的配方和示例，请先[安装 uv](https://docs.astral.sh/uv/getting-started/installation/)，再按以下步骤配置源码环境。
 
 ```bash
 git clone https://github.com/SwanHubX/triotune.git
@@ -87,6 +87,8 @@ uv run trio login
 | PyTorch | ≥ 2.3，可选 | 锁定版本为 2.14.1 | 通过 PPO 或 DPO 可选依赖安装，用于本地计算损失。 |
 
 TensorBoard、OpenAI 集成和 ReViSQL 环境各有对应的可选依赖。 [安装与可选依赖](./docs/source_cn/get-started/installation.md)
+
+PyTRIO 0.2.12 起，创建服务会话、TrainingRun 和 sampler 权重时可以设置 `display_name` 与 `description`，便于在 PyTRIO 中识别资源。
 
 ### 支持的模型
 
@@ -118,7 +120,7 @@ uv run triotune sft \
   --output-format json
 ```
 
-训练结果将写入 output/sft/，并在 sampler_checkpoint_path 返回采样 URI，用户可以。可以用该 URI 加载训练后的权重进行[推理](#-推理) 。  
+训练结果将写入 output/sft/，并在 sampler_checkpoint_path 中返回采样 URI。可以用该 URI 加载训练后的权重进行[推理](#-推理)。
 
 ### 使用 Python
 
@@ -167,6 +169,30 @@ uv run triotune sft \
 ```
 
 如果要换成自己的数据，可将 --train-dataset 指向本地 JSONL 文件、Hugging Face 数据集 ID，或加上 `ms::` 前缀的 ModelScope 数据集 ID，如果想知道数据集如何构建，可以参考[数据集指南](./docs/source_cn/guides/datasets.md) 。
+
+直接使用 PyTRIO Python SDK 创建训练客户端时，可为对应的 TrainingRun 设置显示名称和描述。下面的 `service` 使用方式也适用于其他 PyTRIO 训练流程。
+
+```python
+import pytrio
+
+service = pytrio.ServiceClient()
+training_client = service.create_lora_training_client(
+    "Qwen/Qwen3.5-4B",
+    display_name="gsm8k-sft",
+    description="GSM8K supervised fine-tuning",
+)
+```
+
+训练完成后，可在导出 sampler 权重时设置名称和描述。`name` 用于权重标识，`display_name` 和 `description` 用于 PyTRIO 中展示与说明。保存训练状态时，`save_state` 也支持这两个参数。
+
+```python
+saved = training_client.save_weights_for_sampler(
+    name="gsm8k-sft-final",
+    display_name="GSM8K SFT final weights",
+    description="Sampler weights after the final SFT update",
+)
+print(saved.result().path)
+```
 
 ### 强化学习
 
@@ -263,6 +289,18 @@ uv run triotune infer \
 
 要运行不评分的 Agent 回合，将任务类型设为 agent，并提供任务数据和工作流。CLI 会记录工具交互和生成的回答，具体可见👉 [推理 CLI 与 Agent 示例](./docs/source_cn/interfaces/cli.md#文本推理与无评分-agent-运行)
 
+通过 PyTRIO Python SDK 创建服务客户端时，可以为它创建的会话设置显示名称和描述。会话在客户端发起相应请求时创建。
+
+```python
+import pytrio
+
+service = pytrio.ServiceClient(
+    display_name="calculator-demo",
+    description="计算器 Agent 推理",
+)
+sampling_client = service.create_sampling_client("Qwen/Qwen3.5-4B")
+```
+
 ## 📊 评测
 
 | 评测对象 | 评分方式 |
@@ -318,11 +356,11 @@ PYTHONPATH=. uv run triotune eval \
 | 主题 | 指南或教程 |
 | --- | --- |
 | 环境与安装 | [安装与兼容性](./docs/source_cn/get-started/installation.md) |
-| 首次文本训练 | [SFT 快速开始](./docs/source_cn/get-started/quickstart.md) · [在 GSM8K 上训练 GRPO](./docs/source_cn/tutorials/grpo-gsm8k.md) |
-| 偏好学习与蒸馏 | [DPO 教程](./docs/source_cn/tutorials/dpo-preference-training.md) · [OPD 教程](./docs/source_cn/tutorials/opd-distillation.md) |
-| 能调用工具的 Agent | [Calculator 教程](./docs/source_cn/services/agentrl/index.md#可运行示例) · [奖励与轨迹](./docs/source_cn/services/agentrl/rewards-and-trajectories.md) · [OpenAI 集成](./docs/source_cn/services/agentrl/openai-integration.md) |
-| 命令、配置与自定义数据 | [CLI](./docs/source_cn/interfaces/cli.md) · [配置指南](./docs/source_cn/interfaces/configuration.md) · [数据集格式](./docs/source_cn/guides/datasets.md#支持的数据集格式) |
-| SDK 与集成 | [Python API](./docs/source_cn/interfaces/python-api.md) · [架构](./docs/source_cn/concepts/architecture.md) |
-| 查看与恢复运行 | [评测](./docs/source_cn/guides/training-and-evaluation.md) · [运行产物与指标](./docs/source_cn/guides/logging-and-metrics.md) · [Checkpoint 与恢复](./docs/source_cn/guides/checkpoint-resume.md) · [问题排查](./docs/source_cn/how-to/debug-common-errors.md) |
+| 首次文本训练 | [SFT 快速开始](./docs/source_cn/get-started/quickstart.md)，[在 GSM8K 上训练 GRPO](./docs/source_cn/tutorials/grpo-gsm8k.md) |
+| 偏好学习与蒸馏 | [DPO 教程](./docs/source_cn/tutorials/dpo-preference-training.md)，[OPD 教程](./docs/source_cn/tutorials/opd-distillation.md) |
+| 能调用工具的 Agent | [Calculator 教程](./docs/source_cn/services/agentrl/index.md#可运行示例)，[奖励与轨迹](./docs/source_cn/services/agentrl/rewards-and-trajectories.md)，[OpenAI 集成](./docs/source_cn/services/agentrl/openai-integration.md) |
+| 命令、配置与自定义数据 | [CLI](./docs/source_cn/interfaces/cli.md)，[配置指南](./docs/source_cn/interfaces/configuration.md)，[数据集格式](./docs/source_cn/guides/datasets.md#支持的数据集格式) |
+| SDK 与集成 | [Python API](./docs/source_cn/interfaces/python-api.md)，[架构](./docs/source_cn/concepts/architecture.md) |
+| 查看与恢复运行 | [评测](./docs/source_cn/guides/training-and-evaluation.md)，[运行产物与指标](./docs/source_cn/guides/logging-and-metrics.md)，[Checkpoint 与恢复](./docs/source_cn/guides/checkpoint-resume.md)，[问题排查](./docs/source_cn/how-to/debug-common-errors.md) |
 
 

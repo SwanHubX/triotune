@@ -3,9 +3,9 @@
 <p align="center"><strong>Fine-tune text models and train tool-using agents with PyTRIO.</strong></p>
 
 <p align="center">
-  <a href="#-quick-start"><strong>Quick start</strong></a> ·
-  <a href="#-training"><strong>Training examples</strong></a> ·
-  <a href="#-documentation">Documentation</a> ·
+  <a href="#-quick-start"><strong>Quick start</strong></a>,
+  <a href="#-training"><strong>Training examples</strong></a>,
+  <a href="#-documentation">Documentation</a>,
   <a href="./README_CN.md">中文</a>
 </p>
 
@@ -44,9 +44,9 @@ Triotune provides Python trainers and CLI recipes for SFT, RLVF, RLHF, on-policy
 
 ## 📰 News
 
-- **0.1.5 · 2026-12-11** added CLI commands for RL and AgentRL training, inference, and evaluation, plus asynchronous rollout scheduling for PPO and AgentRL, TensorBoard reporting, and support for starting training from sampler weights. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.5)
-- **0.1.4 · 2026-12-07** added the SFT CLI and Python 3.10 support, as well as ReViSQL, WebShop OPD, sampler checkpoints, and GiGPO examples. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.4)
-- **0.1.3 · 2026-10-27** introduced multi-turn AgentRL, tool execution, trajectory alignment, and OpenAI integration. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.3)
+- **0.1.5, 2026-12-11** added CLI commands for RL and AgentRL training, inference, and evaluation, plus asynchronous rollout scheduling for PPO and AgentRL, TensorBoard reporting, and support for starting training from sampler weights. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.5)
+- **0.1.4, 2026-12-07** added the SFT CLI and Python 3.10 support, as well as ReViSQL, WebShop OPD, sampler checkpoints, and GiGPO examples. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.4)
+- **0.1.3, 2026-10-27** introduced multi-turn AgentRL, tool execution, trajectory alignment, and OpenAI integration. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.3)
 
 [Release history](https://github.com/SwanHubX/triotune/releases)
 
@@ -63,7 +63,7 @@ When using PyTRIO for the first time, get an API key from the [dashboard](https:
 
 ### Install from source
 
-Use uv to set up the source checkout so you can run the bundled recipes and examples. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+[Install uv](https://docs.astral.sh/uv/getting-started/installation/) to set up the source checkout so you can run the bundled recipes and examples.
 
 ```bash
 git clone https://github.com/SwanHubX/triotune.git
@@ -85,6 +85,8 @@ uv run trio login
 | PyTorch | ≥ 2.3, optional | 2.14.1 in the lockfile | The PPO and DPO extras provide local loss computation. |
 
 TensorBoard, OpenAI integration, and the ReViSQL environment each have their own extras. [Installation and optional dependencies](./docs/source_en/get-started/installation.md)
+
+Starting with PyTRIO 0.2.12, you can set `display_name` and `description` when creating a service session, a TrainingRun, or sampler weights to make each resource easier to identify in PyTRIO.
 
 ### Supported models
 
@@ -163,6 +165,30 @@ uv run triotune sft \
 ```
 
 To use your own data, pass a local JSONL file, a Hugging Face dataset ID, or a ModelScope dataset ID prefixed with `ms::` to `--train-dataset`. See the [dataset guide](./docs/source_en/guides/datasets.md) for how to build a dataset.
+
+When you create a training client with the PyTRIO Python SDK, set the display name and description for its TrainingRun. The same pattern applies to other PyTRIO training workflows.
+
+```python
+import pytrio
+
+service = pytrio.ServiceClient()
+training_client = service.create_lora_training_client(
+    "Qwen/Qwen3.5-4B",
+    display_name="gsm8k-sft",
+    description="GSM8K supervised fine-tuning",
+)
+```
+
+After training, set a name and description when exporting sampler weights. `name` identifies the weight artifact, while `display_name` and `description` provide its label and details in PyTRIO. The `save_state` method also accepts `display_name` and `description` when saving training state.
+
+```python
+saved = training_client.save_weights_for_sampler(
+    name="gsm8k-sft-final",
+    display_name="GSM8K SFT final weights",
+    description="Sampler weights after the final SFT update",
+)
+print(saved.result().path)
+```
 
 ### Reinforcement learning
 
@@ -258,6 +284,18 @@ uv run triotune infer \
 
 To run unscored agent episodes, set the task type to agent and supply a task dataset and a workflow. The CLI records tool interactions and generated responses. See 👉 the [inference CLI and agent example](./docs/source_en/interfaces/cli.md#infer-text-generation-and-unscored-agent-runs).
 
+When creating a service client with the PyTRIO Python SDK, set the display name and description for its service session. The session is created when the client makes a request.
+
+```python
+import pytrio
+
+service = pytrio.ServiceClient(
+    display_name="calculator-demo",
+    description="Calculator agent inference",
+)
+sampling_client = service.create_sampling_client("Qwen/Qwen3.5-4B")
+```
+
 ## 📊 Evaluation
 
 | What to evaluate | How to score |
@@ -311,9 +349,9 @@ PYTHONPATH=. uv run triotune eval \
 | Topic | Guide or tutorial |
 | --- | --- |
 | Environment and setup | [Installation and compatibility](./docs/source_en/get-started/installation.md) |
-| First text training run | [SFT quick start](./docs/source_en/get-started/quickstart.md) · [Train GRPO on GSM8K](./docs/source_en/tutorials/grpo-gsm8k.md) |
-| Preference learning and distillation | [DPO tutorial](./docs/source_en/tutorials/dpo-preference-training.md) · [OPD tutorial](./docs/source_en/tutorials/opd-distillation.md) |
-| Tool-using agents | [Calculator tutorial](./docs/source_en/services/agentrl/index.md#minimal-runnable-recipe) · [Rewards and trajectories](./docs/source_en/services/agentrl/rewards-and-trajectories.md) · [OpenAI integration](./docs/source_en/services/agentrl/openai-integration.md) |
-| Commands, configurations, and custom data | [CLI](./docs/source_en/interfaces/cli.md) · [Configuration guide](./docs/source_en/interfaces/configuration.md) · [Dataset formats](./docs/source_en/guides/datasets.md#supported-dataset-formats) |
-| SDK and integration | [Python API](./docs/source_en/interfaces/python-api.md) · [Architecture](./docs/source_en/concepts/architecture.md) |
-| Inspect and resume a run | [Evaluation](./docs/source_en/guides/training-and-evaluation.md) · [Run artifacts and metrics](./docs/source_en/guides/logging-and-metrics.md) · [Checkpoints and resuming runs](./docs/source_en/guides/checkpoint-resume.md) · [Troubleshooting](./docs/source_en/how-to/debug-common-errors.md) |
+| First text training run | [SFT quick start](./docs/source_en/get-started/quickstart.md), [Train GRPO on GSM8K](./docs/source_en/tutorials/grpo-gsm8k.md) |
+| Preference learning and distillation | [DPO tutorial](./docs/source_en/tutorials/dpo-preference-training.md), [OPD tutorial](./docs/source_en/tutorials/opd-distillation.md) |
+| Tool-using agents | [Calculator tutorial](./docs/source_en/services/agentrl/index.md#minimal-runnable-recipe), [Rewards and trajectories](./docs/source_en/services/agentrl/rewards-and-trajectories.md), [OpenAI integration](./docs/source_en/services/agentrl/openai-integration.md) |
+| Commands, configurations, and custom data | [CLI](./docs/source_en/interfaces/cli.md), [Configuration guide](./docs/source_en/interfaces/configuration.md), [Dataset formats](./docs/source_en/guides/datasets.md#supported-dataset-formats) |
+| SDK and integration | [Python API](./docs/source_en/interfaces/python-api.md), [Architecture](./docs/source_en/concepts/architecture.md) |
+| Inspect and resume a run | [Evaluation](./docs/source_en/guides/training-and-evaluation.md), [Run artifacts and metrics](./docs/source_en/guides/logging-and-metrics.md), [Checkpoints and resuming runs](./docs/source_en/guides/checkpoint-resume.md), [Troubleshooting](./docs/source_en/how-to/debug-common-errors.md) |
