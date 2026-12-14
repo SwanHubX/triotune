@@ -99,8 +99,6 @@ evaluation:
 | evaluation.steps, before_train, after_train | Periodic interval in trainer updates, with 0 disabling periodic evaluation. Boolean switches control the initial and final validation runs. |
 | evaluation.batch_size, max_batches | Positive integers or null. Null uses the training batch size and no batch cap, respectively. |
 
-[Learning rate schedules](../guides/learning-rate-schedules.md)
-
 ### Dataset sources
 
 This example uses GSM8K question and answer rows for SFT. Set source, format, and columns to match the rows your trainer needs.

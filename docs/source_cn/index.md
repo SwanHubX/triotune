@@ -33,8 +33,7 @@ Triotune 通过 PyTRIO 训练文本模型和使用工具的 Agent。先用仓库
 - 在 [CLI 参考](./interfaces/cli.md)中查命令参数，在[配置指南](./interfaces/configuration.md)中了解参数覆盖行为。
 - 查文件格式、列映射以及 Hugging Face 或 ModelScope 数据来源。[数据集指南](./guides/datasets.md)
 - 在[算法指南](./algorithms/index.md)中了解算法原理，并在[案例目录](../../examples/README_CN.md)中查找可运行示例。
-- 用[断点续训指南](./guides/checkpoint-resume.md)保存训练状态或恢复进度，用[学习率调度指南](./guides/learning-rate-schedules.md)调整学习率。
+- 用[断点续训指南](./guides/checkpoint-resume.md)保存训练状态或恢复进度。
 - 定位安装或运行错误。[常见问题排查](./how-to/debug-common-errors.md)
 - 在[架构说明](./concepts/architecture.md)中了解客户端职责，再查看 [Agent 执行与训练数据指南](./services/agentrl/rewards-and-trajectories.md)了解轨迹如何进入训练更新。
 - 查阅[包结构](../../triotune/README.md)、[训练器模块](../../triotune/trainer/README_CN.md)和 [AgentRL 模块](../../triotune/agentrl/README_CN.md)说明。本地验证命令见[训练脚本验收](../../tests/scripts/README.md)。
-- 更新旧的 WebShop Agent OPD 运行或核对迁移行为。[Agent OPD 迁移说明](./services/agentrl/opd-migration.md)

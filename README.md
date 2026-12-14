@@ -26,8 +26,8 @@
   - [Running environment](#running-environment)
   - [Supported models](#supported-models)
 - [Quick start](#-quick-start)
-  - [CLI](#command-line)
-  - [Python](#using-python)
+  - [Command line](#command-line)
+  - [Using Python](#using-python)
 - [Training examples](#-training)
   - [Supervised fine-tuning](#supervised-fine-tuning)
   - [Reinforcement learning](#reinforcement-learning)
@@ -59,11 +59,11 @@ pip install triotune
 trio login
 ```
 
-When setting up PyTRIO for the first time, get an API key and set it in your shell with export PYTRIO_API_KEY="YOUR_API_KEY". [PyTRIO dashboard](https://pytrio.com/dashboard) · [Environment variable configuration](https://docs.pytrio.com/guide/advanced/configuration)
+For first-time PyTRIO setup, get an API key from the dashboard and set the environment variable in your shell with export PYTRIO_API_KEY="YOUR_API_KEY". [PyTRIO dashboard](https://pytrio.com/dashboard) · [Environment variable configuration](https://docs.pytrio.com/guide/advanced/configuration)
 
 ### Install from source
 
-[Install uv](https://docs.astral.sh/uv/getting-started/installation/) to set up the source checkout so you can run the bundled recipes and examples.
+To run the bundled recipes and examples, install uv first, then set up the source checkout with the commands below. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```bash
 git clone https://github.com/SwanHubX/triotune.git
@@ -74,7 +74,7 @@ uv run trio login
 
 ### Running environment
 
-| Component | Supported range | Recommended or locked | Notes |
+| Component | Supported versions | Recommended or locked versions | Notes |
 | --- | --- | --- | --- |
 | Python | ≥ 3.10 | 3.12 | CI covers Python 3.10 through 3.14. |
 | PyTRIO | ≥ 0.2.9 | 0.2.12 | CI explicitly tests 0.2.9, 0.2.10, 0.2.11, 0.2.12, and newer releases. |
@@ -143,7 +143,7 @@ state = asyncio.run(trainer.train())
 print(state.global_step)
 ```
 
-For more complex reinforcement learning and agent training, the Python API also supports custom reward functions and tool workflows. See 👉 the [Python API guide](./docs/source_en/interfaces/python-api.md).
+For more complex reinforcement learning and Agent training, the Python API also supports custom reward functions and tool workflows. [Python API guide](./docs/source_en/interfaces/python-api.md)
 
 ## 🔧 Training
 
@@ -166,7 +166,7 @@ uv run triotune sft \
 
 To use your own data, pass a local JSONL file, a Hugging Face dataset ID, or a ModelScope dataset ID prefixed with ms:: to --train-dataset. [Dataset preparation guide](./docs/source_en/guides/datasets.md)
 
-When training completes successfully, Triotune saves a final training checkpoint with model weights and optimizer state. Set checkpoint.save_every to 0 to disable periodic saves, or to a positive integer to save at that update interval.
+When training completes successfully, Triotune saves one final Train checkpoint with model weights and optimizer state by default. Set checkpoint.save_every to 0 to disable periodic saves, or to a positive integer to save at that update interval.
 
 Use --sampler-enabled true to enable sampler weight export and --sampler-save-steps 0 to export once at successful completion.
 
@@ -211,7 +211,7 @@ uv run triotune sft \
 
 ### Reinforcement learning
 
-Follow the GRPO tutorial to [prepare the GRPO data and reward function](./docs/source_en/tutorials/grpo-gsm8k.md#prepare-data). The command below samples four responses to one question, uses the tutorial's scorer to compare the answers in boxes, and runs one update.
+Prepare the GRPO data and reward function first. The command below samples four responses to one question, uses the tutorial's scorer to compare the boxed answers, and runs one update. [Prepare the GRPO data and reward function](./docs/source_en/tutorials/grpo-gsm8k.md#prepare-data)
 
 ```bash
 PYTHONPATH=. uv run triotune rl train \
@@ -236,9 +236,7 @@ PYTHONPATH=. uv run --extra ppo triotune agent train \
   --set checkpoint.sampler.enabled=true
 ```
 
-The recipe enables asynchronous rollout prefetch. Set
-agent.async_rollouts=false in its configuration to collect each batch before updating the policy.
-[Calculator tutorial](./docs/source_en/services/agentrl/index.md#minimal-runnable-recipe)
+The recipe enables asynchronous rollout prefetch by default. Set agent.async_rollouts=false in its configuration to collect each batch before updating the policy. [Calculator tutorial](./docs/source_en/services/agentrl/index.md#minimal-runnable-recipe)
 
 - **[WebShop](./examples/agent/webshop-tcod/README.md)** covers shopping agents, GRPO teacher model training, and Agent OPD.
 - **[GiGPO](./examples/gigpo/README.md)** uses the GiGPO algorithm to compute advantages separately for each group in the WebShop environment.
@@ -246,7 +244,7 @@ agent.async_rollouts=false in its configuration to collect each batch before upd
 
 ### Supported algorithms
 
-| Method | Command or algorithm name | Guide or recipe |
+| Method | Command or algorithm name | Guide |
 | --- | --- | --- |
 | Supervised fine-tuning (SFT) | triotune sft | [SFT](./docs/source_en/algorithms/sft.md) |
 | PPO with a critic | ppo | [GSM8K PPO](./examples/ppo/README.md) |
@@ -255,7 +253,7 @@ agent.async_rollouts=false in its configuration to collect each batch before upd
 | Alternative policy objectives | gspo, sapo, cispo, dapo | [PPO-family presets](./docs/source_en/algorithms/ppo-family.md) |
 | Direct preference optimization (DPO) | dpo | [Preference training](./docs/source_en/tutorials/dpo-preference-training.md) |
 | On-policy distillation (OPD) | opd | [Prompt distillation](./docs/source_en/tutorials/opd-distillation.md) |
-| AgentRL | PPO-family selectors or synchronous Agent OPD | [AgentRL CLI](./docs/source_en/interfaces/cli.md#agent-train-agentrl-training) |
+| AgentRL | PPO-family algorithms or synchronous Agent OPD | [AgentRL CLI](./docs/source_en/interfaces/cli.md#agent-train-agentrl-training) |
 | GiGPO | WebShop | [GiGPO training](./examples/gigpo/README.md) |
 
 ## 🧩 Asynchronous training flow diagram
@@ -305,7 +303,7 @@ uv run triotune infer \
   --output-dir output/infer/demo
 ```
 
-To run unscored agent episodes, set the task type to agent and supply a task dataset and a workflow. The CLI records tool interactions and generated responses. See 👉 the [inference CLI and agent example](./docs/source_en/interfaces/cli.md#infer-text-generation-and-unscored-agent-runs).
+To run unscored Agent episodes, set the task type to agent and supply a task dataset and a workflow. The CLI records tool interactions and generated responses. [Inference CLI and Agent example](./docs/source_en/interfaces/cli.md#infer-text-generation-and-unscored-agent-runs)
 
 When you create a service client with the PyTRIO Python SDK, you can set the display name and description for its service session. The client creates the session when it makes a request that needs one.
 

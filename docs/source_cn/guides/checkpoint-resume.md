@@ -3,16 +3,16 @@
 [English](../../source_en/guides/checkpoint-resume.md)
 [文档目录](../index.md)
 
-PyTRIO 将训练 checkpoint 和 sampler 权重保存在云端。`checkpoint.resume_from` 可以接收本地 JSON manifest，也可以接收 PyTRIO Train checkpoint URI，例如 `trio://run-id/weights/ppo-step-00000020`。manifest 会恢复完整本地运行状态；Train URI 会恢复模型和优化器状态，并根据 URI 中的 step 和 batch size 推算步数与数据游标。使用 `checkpoint.weights_from` 可从 sampler 权重初始化，但不恢复优化器状态。
+PyTRIO 将训练 checkpoint 和 sampler 权重保存在云端。checkpoint.resume_from 可以接收本地 JSON manifest，也可以接收 PyTRIO Train checkpoint URI，例如 trio://run-id/weights/ppo-step-00000020。manifest 会恢复完整本地运行状态；Train URI 会恢复模型和优化器状态，并根据 URI 中的 step 和 batch size 推算步数与数据游标。使用 checkpoint.weights_from 可从 sampler 权重初始化，但不恢复优化器状态。
 
 ## 1. 准备环境和数据
 
 在仓库根目录安装依赖并登录 PyTRIO：
 
-```bash
+~~~bash
 uv sync --locked
 uv run --no-sync trio login
-```
+~~~
 
 首次训练和恢复训练使用相同的数据与顺序。可以使用 list、tuple 或固定顺序的 Hugging Face Dataset；训练和评估数据都需要能够按索引重复读取。
 
@@ -20,7 +20,7 @@ uv run --no-sync trio login
 
 在实验 YAML 中设置：
 
-```yaml
+~~~yaml
 training:
   max_steps: 4
   seed: 42
@@ -28,18 +28,20 @@ training:
 checkpoint:
   save_every: 2
   state_dir: output/checkpoints/sft-demo
+  display_name: SFT resume demo
+  description: Four updates on fixed samples
   resume_from: null # manifest 路径或 trio:// Train checkpoint URI
   weights_from: null
   sampler:
     enabled: true
     save_every: 2
     ttl_seconds: null
-```
+~~~
 
-路径默认相对运行命令时的工作目录。calculator 的实验 YAML 中，路径相对该 YAML 所在目录。
+CLI 从 YAML 读取的本地 state_dir 和 resume_from 相对于该文件所在目录解析。通过命令行或 Python 直接传入的相对路径以当前工作目录为基准。
 
-`checkpoint.save_every` 保存用于续训的模型和优化器状态；嵌套的
-`checkpoint.sampler` 独立导出推理权重：
+checkpoint.save_every 保存用于续训的模型和优化器状态；嵌套的
+checkpoint.sampler 独立导出推理权重：
 
 - enabled: true 开启 sampler 导出。
 - save_every 为正数时，每完成 N 个 global step 导出一次；如果最终 step
@@ -47,40 +49,74 @@ checkpoint:
 - save_every: 0 只在成功训练结束时导出。
 - 省略 ttl_seconds 或设为 null 都表示由 PyTRIO 决定保留期限；设置正整数可按秒指定期限。
 
-sampler 权重续训需要 PyTRIO 0.2.12 或更高版本。sampler checkpoint 只包含推理权重：
-PPO 系列导出 actor，OPD 导出 student，
-不包含 optimizer 或 critic 状态。将训练 checkpoint URI 设置到
-`checkpoint.resume_from` 可直接从 PyTRIO 恢复 optimizer，并根据 URI 中的 step
-和 batch size 推算数据游标；恢复时应使用相同顺序的数据集和 batch size。这种方式
-仅恢复 PPO actor，critic 会创建新 client，也不会恢复本地 RNG 或 reporting 历史。
-动态采样和 Agent loop 状态需要本地 manifest。
-将 sampler URI 设置到 `checkpoint.weights_from` 则只加载模型权重，新运行的 step、
-数据游标、RNG 和 optimizer 状态从零开始。PPO 启用 critic 时，sampler 权重初始化
-actor，critic 创建新的 client。`weights_from` 与 `resume_from` 不能同时使用。
-SFT、RL 和 Agent CLI 均可使用 `--resume-from` 或 `--weights-from`，也可在 YAML 中配置。
+将 **Train checkpoint URI** 填入 checkpoint.resume_from，可从 PyTRIO 恢复模型和优化器状态。训练器根据 URI 中的步数和 batch size 推算数据游标，因此续训时应保持数据顺序和 batch size 一致。
+
+PPO 使用 Train URI 时只恢复 actor，critic 会创建新客户端。本地随机数状态和指标上报历史也不会随 URI 恢复。要恢复动态采样或 Agent 训练循环的状态，请将 **本地 manifest** 路径填入 checkpoint.resume_from。
+
+将 **sampler URI** 填入 checkpoint.weights_from，可用导出的权重启动新训练，需要 PyTRIO 0.2.12 或更高版本。sampler checkpoint 只含推理权重，PPO 系列导出 actor，OPD 导出 student。新运行的步数、数据游标、随机数状态和优化器状态均重新初始化。PPO 启用 critic 时，会为 critic 创建新客户端。
+
+SFT、RL 和 Agent 训练均可通过 CLI 传入 --resume-from 或 --weights-from，也可在 YAML 中设置对应字段。两种方式只能选一种。
 
 SFT 使用 Train checkpoint URI 时，可直接传入：
 
-```bash
+~~~bash
 uv run triotune sft --config sft-demo.yaml \
-  --resume-from 'trio://run-id/weights/sft-step-00000020'
-```
+  --resume-from 'trio://run-id/weights/sft-step-00000020' --max-steps 40
+~~~
 
 例如，从已导出的 sampler checkpoint 开启新的 SFT 训练：
 
-```yaml
+~~~yaml
 checkpoint:
   weights_from: trio://run_17sazsvt3aqy/sampler_weights/sft-sampler-step-00000020
-```
+~~~
 
 这是权重初始化，不会恢复 optimizer。需要恢复全部运行状态，包括精确数据位置和 RNG
 时，使用本地 manifest。
+
+### 用 CLI 导出 sampler 并设置显示名称
+
+下面的 SFT 示例训练一步，在成功结束后保存 Train checkpoint 并导出一次 sampler 权重。sft、rl train 和 agent train 的各算法均支持这些保存和命名参数，选项详见[训练 CLI 指南](../interfaces/cli.md)。
+
+~~~bash
+uv run triotune sft \
+  --base-model Qwen/Qwen3.5-4B \
+  --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
+  --batch-size 3 --max-steps 1 \
+  --save-steps 0 --sampler-enabled true --sampler-save-steps 0 \
+  --display-name "SFT sampler demo" --description "One update on sample data" \
+  --output-format json
+~~~
+
+--save-steps 控制 Train checkpoint 的周期保存，0 表示只在正常完成时保存最终训练状态。--sampler-save-steps 单独控制 sampler 权重导出。用返回结果中的 sampler_checkpoint_path 在[推理和评测](./training-and-evaluation.md)中传给 --checkpoint。若要从这些权重开始新训练，改用 --weights-from。
+
+设置 display_name 或 description 需要 PyTRIO 0.2.12 或更新版本。CLI 参数与 YAML 中 checkpoint.display_name、checkpoint.description 对应。Python 中把同名字段放进训练配置的 checkpoint 字典，详见下方脚本。Triotune 将这些值用于 PyTRIO 服务会话、Train checkpoint 和持久 sampler 权重，省略时沿用服务端默认行为。SwanLab 或 TensorBoard 的运行名由 reporting.run_name 单独设置。
+
+### 用 CLI 暂停和恢复训练
+
+仓库自带的样本有三行。以下命令每步训练一行，先在第 2 步写入本地 manifest，再恢复并完成第 3 步。
+
+~~~bash
+uv run triotune sft \
+  --base-model Qwen/Qwen3.5-4B \
+  --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
+  --batch-size 1 --max-steps 3 --stop-after-step 2 \
+  --state-dir output/checkpoints/sft-cli-demo
+
+uv run triotune sft \
+  --base-model Qwen/Qwen3.5-4B \
+  --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
+  --batch-size 1 --max-steps 3 \
+  --resume-from output/checkpoints/sft-cli-demo/sft-step-00000002.json
+~~~
+
+两次运行使用相同的数据顺序、批大小和总步数。日常使用可把共用参数写到一份 YAML，两条命令都传入 --config。用新目录保存另一轮实验的 manifest。
 
 ## 3. 运行一个完整的 SFT 示例
 
 将下面的脚本保存为仓库根目录的 train_resume.py。它使用 4 条固定样本，计划训练 4 步，并接受暂停和恢复参数。
 
-```python
+~~~python
 import argparse
 import asyncio
 
@@ -119,6 +155,8 @@ async def main():
             "save_every": 2,
             "state_dir": "output/checkpoints/sft-demo",
             "resume_from": args.resume_from,
+            "display_name": "SFT resume demo",
+            "description": "Four updates on fixed samples",
             "sampler": {
                 "enabled": True,
                 "save_every": 2,
@@ -130,17 +168,18 @@ async def main():
     state = await trainer.train(stop_after_step=args.stop_after_step)
     print(f"global_step={state.global_step}")
     print(f"resume_from={state.checkpoint_manifest_path}")
+    print(f"sampler_uri={state.sampler_checkpoint_path}")
 
 
 if __name__ == "__main__":
     asyncio.run(main())
-```
+~~~
 
 ### 先训练到第 2 步并退出
 
-```bash
+~~~bash
 uv run --no-sync python train_resume.py --stop-after-step 2
-```
+~~~
 
 脚本完成第 2 步后保存并退出，打印 global_step=2 和清单路径。清单位于 output/checkpoints/sft-demo/sft-step-00000002.json，也可以直接复制打印的完整路径。
 
@@ -150,10 +189,10 @@ stop_after_step 填写全局步数。暂停时会保存进度；按步数安排�
 
 在新的进程中运行：
 
-```bash
+~~~bash
 uv run --no-sync python train_resume.py \
   --resume-from output/checkpoints/sft-demo/sft-step-00000002.json
-```
+~~~
 
 脚本会加载云端模型和优化器状态，恢复数据位置与训练进度，继续完成第 3、4 步。完成后打印 global_step=4 和新的清单路径。
 
@@ -172,13 +211,14 @@ PPO、DPO、OPD 和 agent 使用相同的 checkpoint 配置。恢复时重新创
 | OPDTrainer 异步 | await trainer.train_async(stop_after_step=K) | await trainer.train_async() |
 | OPDTrainer 同步 | trainer.train(stop_after_step=K) | trainer.train() |
 | AgentTrainingLoop | await loop.train(stop_after_step=K) | await loop.train() |
+| AgentOPDTrainingLoop | await loop.train(stop_after_step=K) | await loop.train() |
 
-agent 恢复时，使用相同的 agent 配置和 workflow 创建新的 AgentTrainingLoop。使用同步 rollout 和 trainer 默认的 snapshot factory；保持 async_rollouts=False。
+Agent 续训用相同的 Agent 配置和 workflow 创建对应的训练循环，并使用本地 manifest。Agent PPO 系列的完整检查点支持同步或单槽异步 rollout，使用训练器默认的 snapshot factory。Agent OPD 使用同步 rollout。
 
-数据集驱动的 PPO 在异步模式下也支持完整 checkpoint 和 `stop_after_step`。清单保存
-有效模式，恢复时省略该配置或设为 `null` 会继承清单，显式冲突值会在创建远端客户端前
+数据集驱动的 PPO 在异步模式下也支持完整 checkpoint 和 stop_after_step。清单保存
+有效模式，恢复时省略该配置或设为 null 会继承清单，显式冲突值会在创建远端客户端前
 报错。暂停前提交已消耗的数据行，再保存状态，恢复时从空预取槽继续。完整恢复时训练集
-须保持相同、固定且可索引。Agent rollout 仍由自己的 `AgentConfig.async_rollouts` 控制。
+须保持相同、固定且可索引。Agent rollout 仍由自己的 AgentConfig.async_rollouts 控制。
 
 ## 5. 日常使用要点
 
@@ -187,4 +227,4 @@ agent 恢复时，使用相同的 agent 配置和 workflow 创建新的 AgentTra
 - stop_after_step 应大于当前已完成的步数，并且不超过 max_steps。预先安排暂停时，保持原来的总目标步数。
 - 每个训练任务使用独立的 state_dir。manifest 恢复默认继续写入 manifest 所在目录；Train URI 恢复未设置 state_dir 时会将新 manifest 写入 output/checkpoints。
 - 换机器时，携带 JSON 清单并准备相同的数据和配置，使用能访问对应云端 checkpoint 的 PyTRIO 账号登录。
-- 将 JSON manifest 路径或 PyTRIO Train checkpoint URI 传给 `resume_from`；sampler URI 应传给 `weights_from`。
+- 将 JSON manifest 路径或 PyTRIO Train checkpoint URI 传给 resume_from；sampler URI 应传给 weights_from。

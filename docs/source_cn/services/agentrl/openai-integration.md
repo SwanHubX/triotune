@@ -38,7 +38,7 @@ Agent.run 和 OpenAIWorkflow.run 导出的是用于诊断的 API trace，其 tra
 uv sync --locked --extra openai
 ```
 
-训练时还需要安装 ppo。第三方 SDK 回调和本地 HTTP 转发需要 openai-proxy，其中包含 FastAPI：
+使用 PyTRIO 做 PPO 系列训练时，运行命令也应包含 ppo 和 openai 两个 extra。第三方 SDK 回调和本地 HTTP 转发使用 openai-proxy，它已包含 OpenAI SDK 和 FastAPI：
 
 ```bash
 uv sync --locked --extra ppo --extra openai-proxy
@@ -70,7 +70,7 @@ retry_safe 声明工具可以安全重复执行，本身不会启用重试，详
 
 ### 运行 Chat Completions 或 Responses
 
-使用外部服务时，配置 OPENAI_API_KEY，并把 OPENAI_MODEL 设置为可访问的模型。SDK 从环境变量读取 key。
+将前面的 add 工具和下面的代码按顺序放入 run_agent.py。使用外部服务时，设置 OPENAI_API_KEY，并将 OPENAI_MODEL 设为该服务上可访问且支持工具调用的模型。SDK 从环境变量读取 API key。
 
 ```python
 import asyncio
@@ -99,7 +99,13 @@ if __name__ == "__main__":
     asyncio.run(run_tools(os.environ["OPENAI_MODEL"]))
 ```
 
-调用 run_tools(model, api="responses") 即可使用 Responses。Agent 执行本地函数，并通过原始 tool-call ID 返回工具结果。使用 Responses 继续对话时，会保留全部 output item，包括 reasoning。
+在仓库根目录运行：
+
+~~~bash
+uv run --extra openai python run_agent.py
+~~~
+
+调用 run_tools(model, api="responses") 即可使用 Responses，模型也须支持该接口。Agent 执行本地函数，并通过原始 tool-call ID 返回工具结果。使用 Responses 继续对话时，会保留全部 output item，包括 reasoning。
 
 每次运行需要新的 session。可以复用 Agent 执行独立对话，但并发运行不能共享同一个 session。
 
@@ -152,7 +158,7 @@ OpenAIClient 接受同步 OpenAI 或 AsyncOpenAI client。注入的 client 由�
 
 ### 将每个候选绑定到采样快照
 
-训练使用 PyTRIO 凭据，不需要 OpenAI API key。为每个候选创建新的 workflow、Agent、client 和 backend：
+训练使用 PyTRIO 凭据。将 add 工具、下面的工厂和下一节的训练代码放入 train_openai_agent.py。为每个候选创建新的 workflow、Agent、client 和 backend：
 
 ```python
 from triotune.agentrl.integrations.openai import (
@@ -163,7 +169,12 @@ MODEL = "Qwen/Qwen3.5-4B"
 
 
 def make_workflow(snapshot):
-    backend = PyTRIOBackend(snapshot, model=MODEL, max_tokens=1024)
+    backend = PyTRIOBackend(
+        snapshot,
+        model=MODEL,
+        max_tokens=1024,
+        template_kwargs={"enable_thinking": False},
+    )
     client = OpenAIClient(backend=backend)
     return OpenAIWorkflow(Agent(
         name="calculator",
@@ -181,6 +192,8 @@ snapshot 由 collector 提供。不要替换它，也不要在对话过程中切
 scorer 接收完整的原始 row。只有 messages 会发送给 Agent，answer 保留用于评分。
 
 ```python
+import asyncio
+
 from triotune import PPOConfig, PPOTrainer
 from triotune.agentrl import (
     AgentRolloutWorkflow, AgentTrainingLoop, EpisodeLimits, EpisodeScore,
@@ -213,14 +226,28 @@ async def train():
     trainer = PPOTrainer(
         MODEL,
         args=PPOConfig.for_algorithm(
-            "grpo", batch_size=1, num_generations=2, max_steps=1,
+            "grpo",
+            training={"batch_size": 1, "max_steps": 1, "seed": 42},
+            rollout={"num_generations": 2},
+            checkpoint={"sampler": {"enabled": True, "save_every": 0}},
         ),
         train_dataset=[{"messages": "What is 2 + 3?", "answer": "5"}],
     )
     return await AgentTrainingLoop(trainer, collector).train()
+
+
+if __name__ == "__main__":
+    state = asyncio.run(train())
+    print("global_step:", state.global_step)
+    print("sampler_checkpoint_path:", state.sampler_checkpoint_path)
 ```
 
-在异步入口调用 await train()。需要使用 Responses 时，在 make_workflow 返回的 Agent 上设置 api="responses"。
+登录后运行示例。两个候选的奖励相同时，本题没有组内相对奖励信号。这份样本用于验证采集、更新和权重导出的流程。需要使用 Responses 时，在 make_workflow 返回的 Agent 上设置 api="responses"。
+
+~~~bash
+uv run trio login
+uv run --extra ppo --extra openai python train_openai_agent.py
+~~~
 
 | 训练行为 | 预期结果 |
 | --- | --- |
@@ -259,7 +286,7 @@ def make_native_workflow(snapshot, model):
     ))
 ```
 
-将该工厂用于 OpenAIEpisodeExecutor。模型标签必须与 backend 绑定的标签一致；adapter 不加载权重，也不创建 sampling client。
+使用其他支持的模型时，将 lambda snapshot: make_native_workflow(snapshot, model) 传给 OpenAIEpisodeExecutor，其中 model 是训练器使用的模型 ID。adapter 复用快照中的采样客户端和 tokenizer。
 
 内置 Qwen XML 适配器按以下路径处理：
 
@@ -516,7 +543,7 @@ from triotune.agentrl import FunctionToolExecutor, ToolCall
 from triotune.agentrl.integrations.openai import OpenAIWorkflow
 
 
-async def execute(client, input):
+async def execute(client, input, *, model=MODEL):
     messages = (
         [{"role": "user", "content": input}]
         if isinstance(input, str) else copy.deepcopy(input)
@@ -524,7 +551,7 @@ async def execute(client, input):
     executor = FunctionToolExecutor([add])
     for _ in range(5):
         response = await client.chat.completions.create(
-            model=MODEL,
+            model=model,
             messages=messages,
             tools=executor.schemas,
         )
@@ -542,18 +569,18 @@ async def execute(client, input):
     raise RuntimeError("Agent exceeded its request limit")
 
 
-async def run_existing_agent(adapter, question):
+async def run_existing_agent(adapter, model, question):
     async with OpenAIWorkflow(client=adapter) as workflow:
         result = await workflow.run(
             question,
-            execute=execute,
+            execute=lambda client, prompt: execute(client, prompt, model=model),
             episode_timeout=120,
             max_generated_tokens=2048,
         )
         return result.output, result.export_trajectory()
 ```
 
-MODEL 定义在前面的 PyTRIO 示例中；使用外部 adapter 时，应替换为对应服务的模型标签。adapter 及其注入的上游 client 由调用方管理。workflow 负责结束 session 并关闭本地 SDK transport，回调输出保存在 result.output 中。
+MODEL 复用前面的 PyTRIO 示例。使用外部 adapter 时，把服务实际支持的模型标签传给 run_existing_agent。adapter 及其注入的上游 client 由调用方管理。workflow 负责结束 session 并关闭本地 SDK transport，回调输出保存在 result.output 中。
 
 回调在后续 Chat tool 消息或 Responses function_call_output 中返回工具结果时，才会记录工具观察。需要保留 call ID 和 assistant 输出历史。没有提交的副作用和工具延迟无法从 SDK 消息推断；回调返回前应等待其请求完成。
 
