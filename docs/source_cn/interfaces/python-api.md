@@ -52,6 +52,24 @@ uv run python train_sft.py
 
 Python 训练器使用 PyTRIO 服务和当前 PyTRIO 凭据。若应用要通过外部服务调用 Chat Completions 或 Responses 并执行本地工具，可以使用 AgentRL 的 OpenAI 接入。接入指南还介绍如何复用已有 SDK client，以及如何将 PyTRIO 采样快照用于训练。[接入 OpenAI 兼容客户端](../services/agentrl/openai-integration.md#注入自己的服务客户端)
 
+## 使用 Python 运行基准评测
+
+~~~python
+from triotune.utils.evaluation import EvalRequest, evaluate, evaluate_async
+
+request = EvalRequest.from_dict({
+    "model": {"base_model": "Qwen/Qwen3.5-4B"},
+    "benchmark": ["gsm8k", "mmlu"],
+    "dataset": {"sample": 10},
+    "sampling": {"seed": 42},
+    "output_dir": "output/eval/python-suite",
+})
+result = evaluate(request)
+print(result.metrics["mmlu"]["accuracy"])
+~~~
+
+基准评测支持 gsm8k 和 mmlu 单独运行或组合运行。EvalRequest 使用与 eval YAML 相同的字段。已有事件循环时使用 await evaluate_async(request)。训练导出的 sampler URI 放入 model.checkpoint，并同时提供训练时使用的 model.base_model。结果对象包含运行状态、输出目录、逐项结果和指标。[基准评测数据集](../guides/evaluation.md)
+
 ## 在 Python 中配置训练
 
 SFTConfig、PPOConfig、DPOConfig 和 OPDConfig 都接受嵌套字典。下表列出代码中常用的配置入口，完整字段和 YAML 结构可查阅[配置指南](./configuration.md)。

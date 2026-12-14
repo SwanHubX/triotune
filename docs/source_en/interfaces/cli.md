@@ -302,6 +302,16 @@ triotune eval --base-model Qwen/Qwen3.5-4B --benchmark gsm8k \
 
 GSM8K is fixed to the Hugging Face openai/gsm8k dataset, main subset, and official test split. The CLI handles answer mapping and scoring; do not override its split, subset, or column mapping with generic dataset options.
 
+### MMLU and benchmark suites
+
+~~~bash
+triotune eval --base-model Qwen/Qwen3.5-4B \
+  --benchmark gsm8k mmlu --max-examples 10 --seed 42 \
+  --output-dir output/eval/basic-suite
+~~~
+
+MMLU uses the all configuration and test split from Hugging Face cais/mmlu. It scores generated option letters and reports overall and per-subject accuracy. Run gsm8k and mmlu separately or combine them in one evaluation. A suite shares the model and sampling session, applies the row limit to each benchmark, and writes each result to its own subdirectory. The suite root stores run status and aggregated metrics. Multi-benchmark runs do not accept one global dataset source, split, subset, or column mapping. Use --print-config to inspect the resolved plan.
+
 ### WebShop Agent benchmark
 
 ```bash
@@ -319,7 +329,7 @@ Eval supports the policy, dataset, sampling, and Agent options described for inf
 
 | Option | Description |
 | --- | --- |
-| --benchmark | Currently gsm8k (text) or webshop (Agent workflow). |
+| --benchmark | gsm8k and mmlu (text), or webshop (Agent workflow). gsm8k and mmlu can run together. |
 | --evaluator | exact_match, gsm8k, or module:callable; text tasks only. |
 | --reference-key | Reference field, such as answer or response. |
 | --evaluator-config | YAML mapping of evaluator settings. |
