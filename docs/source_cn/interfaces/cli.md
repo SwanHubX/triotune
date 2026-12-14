@@ -293,14 +293,14 @@ triotune eval --base-model Qwen/Qwen3.5-4B --dataset eval.jsonl \
 
 自定义 evaluator 可用 --evaluator package.module:callable，其 settings 通过 --evaluator-config YAML mapping 提供。通用文本评估需要显式 split、prompt/messages，以及 evaluator 所需的字符串 reference 字段。
 
-### 内置文本基准
+### GSM8K
 
-~~~bash
-triotune eval --base-model Qwen/Qwen3.5-4B --benchmark gsm8k mmlu \
-  --max-examples 10 --output-dir output/eval/basic-suite
-~~~
+```bash
+triotune eval --base-model Qwen/Qwen3.5-4B --benchmark gsm8k \
+  --output-dir output/eval/gsm8k
+```
 
-支持数学短答、知识单选、自定义文本和 Agent 任务。示例为每个基准最多评测 10 道题，并将结果写入新的输出目录。[评测数据集指南](../guides/evaluation.md)
+GSM8K 固定使用 Hugging Face openai/gsm8k、main subset 和官方 test split，CLI 会负责 answer 映射和评分；不要通过通用数据参数替换它的 split、subset 或列映射。
 
 ### WebShop Agent benchmark
 
@@ -319,7 +319,7 @@ Eval 支持 infer 的共享策略、数据、采样和 Agent 参数，但不支�
 
 | 参数 | 说明 |
 | --- | --- |
-| --benchmark | 可组合多个内置文本基准，也可单独选择一个 Agent 基准。 |
+| --benchmark | 目前为 gsm8k（文本）或 webshop（Agent workflow）。 |
 | --evaluator | exact_match、gsm8k 或 module:callable，仅文本任务。 |
 | --reference-key | 指定 reference 字段，例如 answer、response。 |
 | --evaluator-config | evaluator settings 的 YAML mapping。 |

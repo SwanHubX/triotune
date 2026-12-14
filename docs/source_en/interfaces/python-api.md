@@ -93,24 +93,6 @@ asyncio.run(main())
 
 Before running this script, install the PPO extra as described in [PPO-family setup](../get-started/installation.md). Each of the two responses receives one point for the exact answer and zero otherwise. If both responses receive the same reward, this prompt provides no group-relative preference. Use varied prompts and inspect rewards before scaling up with the [GRPO walkthrough](../tutorials/grpo-gsm8k.md).
 
-## Evaluate a base model or sampler checkpoint
-
-```python
-from triotune.utils.evaluation import EvalRequest, evaluate
-
-request = EvalRequest.from_dict({
-    "model": {"base_model": "Qwen/Qwen3.5-4B"},
-    "benchmark": ["gsm8k", "mmlu"],
-    "dataset": {"sample": 10},
-    "sampling": {"seed": 42},
-    "output_dir": "output/eval/python-suite",
-})
-result = evaluate(request)
-print(result.metrics["mmlu"]["accuracy"])
-```
-
-Use `await evaluate_async(request)` inside an event loop. To score an exported sampler, add its `trio://` URI to `model.checkpoint` and keep the original `model.base_model`. `dataset.sample` limits questions per benchmark, and the result contains metrics keyed by benchmark name.
-
 ## Other trainers
 
 | Goal | Public entry | Guide |
