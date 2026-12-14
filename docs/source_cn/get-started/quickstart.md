@@ -51,4 +51,4 @@ uv run triotune infer \
 
 命令在 stdout 写入一条 JSONL 记录，生成文本在 generations 列表第一项。这次短跑用于检查训练与导出流程。要衡量模型效果，可以在独立测试样本上为生成结果评分。[评测生成回答](../guides/training-and-evaluation.md#文本评测)
 
-接下来可以替换成自己的训练和验证文件，再把设置保存为可复用的 YAML 配方。[用自己的数据训练](../guides/datasets.md#用自己的数据训练) · [保存配方](../interfaces/configuration.md#保存并预览配方)
+接下来可以[使用自己的训练和验证文件](../guides/datasets.md#用自己的数据训练)，并将设置保存为[可重复使用的 YAML 配置](../interfaces/configuration.md#保存并预览配方)。

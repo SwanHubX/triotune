@@ -426,7 +426,10 @@ class OPDTrainer:
         self.train_dataset = train_dataset
         self.eval_dataset = eval_dataset
         self.state = OPDState()
-        self._sampler_checkpoint = SamplerCheckpoint(self.args.checkpoint.sampler, "opd")
+        metadata = self.args.checkpoint.metadata_kwargs()
+        self._sampler_checkpoint = SamplerCheckpoint(
+            self.args.checkpoint.sampler, "opd", metadata=metadata
+        )
         self._last_eval_step: int | None = None
         self._checkpoint = TrainingCheckpoint(
             self.args,
@@ -455,7 +458,7 @@ class OPDTrainer:
         )
         if not defer_checkpoint_loop_binding and not agent_resume:
             self._checkpoint.bind_loop()
-        self._service_client = trio.ServiceClient()
+        self._service_client = trio.ServiceClient(**metadata)
         self._training_client = self._checkpoint.create_client(
             self._service_client,
             base_model=self.model,
@@ -795,6 +798,7 @@ class OPDTrainer:
             "opd",
             self.state.global_step,
             error_method="save_state",
+            config=self.args.checkpoint,
         )
         self.state.checkpoint_path = path
         self._checkpoint.remote_saved(self, publish=False)

@@ -2,7 +2,7 @@
 
 [English](../../source_en/tutorials/grpo-gsm8k.md) · [训练实践指南](index.md)
 
-先用两道算术题和仓库 GSM8K 配方的奖励函数跑通流程。一道题用于训练，另一道题留作验证。这次短跑会经过采样、计算奖励、更新策略和导出权重。
+先用两道算术题和仓库 GSM8K 案例中的奖励函数跑通流程。一道题用于训练，另一道题留作验证。这次短跑会经过采样、计算奖励、更新策略和导出权重。
 
 ## 准备环境
 
@@ -102,11 +102,11 @@ uv run python grpo_demo.py
 
 ## 检查结果
 
-检查 global step 是否达到 1，以及产物索引中是否有 sampler checkpoint。本配方中，指标历史里的 eval/reward_mean 等于验证回答的得分比例。如果所有奖励都为零，先检查回答是否包含 boxed 数字。如果同一题的四条训练回答得分相同，该组就没有相对偏好信号。 [检查指标和运行产物](../guides/logging-and-metrics.md) · [独立评测](../guides/training-and-evaluation.md)
+检查 global step 是否达到 1，以及产物索引中是否有 sampler checkpoint。指标历史里的 eval/reward_mean 等于验证回答的得分比例。如果奖励全为零，先检查回答是否包含 boxed 数字。如果同一道题的四条训练回答得分相同，该组就没有相对偏好信号。要衡量答案正确率，请参考[独立评测指南](../guides/training-and-evaluation.md)。
 
-## 运行完整 GSM8K 配方
+## 运行完整 GSM8K GRPO 脚本
 
-要切换到 GSM8K，先按数据准备章节生成官方训练和测试 split。仓库配方每批四道题，每题采样八次，一个完整 rollout 更新要给 32 条回答评分。默认使用 SwanLab，可先配置账号，或在 YAML 中将 reporting.report_to 设为 null。 [准备 GSM8K 数据](../algorithms/grpo.md#准备-gsm8k-数据) · [GRPO 奖励接口](../algorithms/grpo.md#奖励接口)
+要使用 GSM8K，先按 [GSM8K 数据准备说明](../algorithms/grpo.md#准备-gsm8k-数据)生成官方训练和测试 split。命令每批处理四道题、每题采样八次，因此一次完整 rollout 更新要给 32 条回答评分。命令默认启用 SwanLab，请先配置账号，或在 YAML 中将 reporting.report_to 设为 null。[GRPO 奖励接口](../algorithms/grpo.md#奖励接口)说明了如何调整评分器。
 
 ```bash
 uv run python examples/grpo/gsm8k_grpo.py \

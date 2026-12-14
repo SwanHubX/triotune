@@ -52,7 +52,7 @@ PYTHONPATH=. uv run triotune eval \
   --output-dir output/eval/calculator
 ```
 
-评分器要求至少一次成功的计算器调用，并且最终答案正确。逐条预测中可以查看工具调用，汇总指标中的 pass@1 估计一次尝试的成功率，pass@2 估计两次内至少成功一次的概率。每个任务的尝试数需达到要求的最大 k。衡量训练后 Agent 的表现时，使用独立于训练集的任务。[Calculator 工作流与评分器](../../../examples/agent/calculator/agent.py) · [WebShop 评测](../../../examples/agent/webshop-tcod/eval/README.md)
+评分器要求至少一次成功的计算器调用，并且最终答案正确。逐条预测中可以查看工具调用，汇总指标中的 pass@1 估计一次尝试的成功率，pass@2 估计两次内至少成功一次的概率。每个任务的尝试数需达到要求的最大 k。衡量训练后 Agent 的表现时，应使用独立于训练集的任务。可查看 [Calculator 工作流与评分器实现](../../../examples/agent/calculator/agent.py)，以及较完整的 [WebShop 评测示例](../../../examples/agent/webshop-tcod/eval/README.md)。
 
 ## 结果文件
 

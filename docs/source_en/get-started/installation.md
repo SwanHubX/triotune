@@ -26,7 +26,20 @@ uv sync --locked
 uv run trio login
 ```
 
-This installs the locked default dependencies. The repository's `uv.lock` also records optional dependency groups. Use the `ppo` extra for PPO-family or OPD workflows and the `dpo` extra for DPO when local PyTorch loss computation is needed. Install the `tensorboard`, `openai`, `openai-proxy`, or `revisql` extras only for the matching integration.
+This installs the locked default dependencies. The repository's uv.lock also records optional dependency groups. Use the ppo extra for PPO-family or OPD workflows and the dpo extra for DPO when local PyTorch loss computation is needed. Install the tensorboard, openai, openai-proxy, or revisql extras only for the matching integration.
+
+Run the matching command from the repository root to install an optional dependency group:
+
+```bash
+uv sync --locked --extra ppo             # PPO-family or OPD
+uv sync --locked --extra dpo             # DPO
+uv sync --locked --extra tensorboard     # TensorBoard logging
+uv sync --locked --extra openai          # OpenAI SDK integration
+uv sync --locked --extra openai-proxy    # OpenAI proxy service
+uv sync --locked --extra revisql         # ReViSQL environment
+```
+
+To install multiple optional groups, repeat --extra in one command, for example uv sync --locked --extra ppo --extra openai-proxy.
 
 ## Check the service and model access
 

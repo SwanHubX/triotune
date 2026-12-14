@@ -3,22 +3,17 @@
 [English](../../source_en/interfaces/cli.md)
 [文档目录](../index.md)
 
-运行配方时，可以用本页查找命令参数。第一次使用时，先创建样本文件，再预览配置或运行一次带评分的预测。[用自己的数据训练](../guides/datasets.md#用自己的数据训练) · [理解参数覆盖](./configuration.md#保存并预览配方) · [运行文本评测](../guides/training-and-evaluation.md#文本评测)
+本页介绍 CLI 命令参数。第一次使用时，可以先[创建样本数据并训练](../guides/datasets.md#用自己的数据训练)，再[预览配置覆盖](./configuration.md#保存并预览配方)或[运行文本评测](../guides/training-and-evaluation.md#文本评测)。
 
-帮助输出会列出当前安装版本实际支持的命令。
+在命令后加上 `--help`，即可查看当前安装版本提供的选项。
 
-```bash
-triotune --help
-triotune sft --help
-triotune rl train --help
-triotune rl train --algorithm dpo --help
-triotune rl train --algorithm opd --help
-triotune agent train --help
-triotune agent train --algorithm opd --help
-triotune agent probe --help
-triotune eval --help
-triotune infer --help
-```
+- triotune：查看可用的子命令和全局选项。
+- triotune sft：对模型进行监督微调。
+- triotune rl train：训练文本模型，可用 --algorithm 选择 13 种算法，包括 11 种 PPO-family 算法（ppo、grpo、drgrpo、liteppo、rloo、reinforce、reinforce_baseline、gspo、sapo、cispo、dapo）、DPO（dpo）和 Prompt OPD（opd）。
+- triotune agent train：使用 Agent workflow 训练模型，可用 --algorithm 选择 12 种算法，包括上面列出的 11 种 PPO-family 算法和同步 Agent OPD（opd）。
+- triotune agent probe：检查 tokenizer 和聊天模板，也可试运行 Agent workflow。
+- triotune eval：评测文本生成结果或由 workflow 评分的 Agent episode。
+- triotune infer：生成文本或运行无评分的 Agent episode。
 
 ## 目录
 
@@ -106,12 +101,14 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --max-length、--completion-only-loss、--assistant-only-loss、--add-eos-token | 序列截断、监督 mask 和 EOS 行为。截断后至少要留下一个监督 token。 |
 | --max-in-flight | 限制排队中的 batch 数，不代表 optimizer 并发更新。 |
 | --eval-steps、--eval-before-train、--eval-after-train、--eval-batch-size、--eval-max-batches | 验证频率、训练前/后验证、每个验证请求的行数和每次验证最多 batch 数。周期验证需要验证数据。 |
-| --save-steps、--state-dir、--resume-from、--weights-from | 训练 checkpoint 保存频率与目录、续训 manifest 或 PyTRIO Train URI，以及 sampler 权重初始化 URI。Train URI 会恢复优化器，并根据 step 和 batch size 推算数据位置。 |
+| --save-steps、--state-dir | 设置 Train checkpoint 的周期保存间隔和训练状态 manifest 的本地保存目录。 |
+| --resume-from、--weights-from | 用 --resume-from 从本地训练状态 manifest 或 PyTRIO Train URI 续训。Train URI 会恢复优化器状态，并根据 step 和 batch size 推算数据位置。用 --weights-from 加载已有的 sampler 权重，并使用新的优化器开始训练。 |
+| --sampler-enabled、--sampler-save-steps | 开启或关闭 sampler 权重导出，并设置保存间隔。开启后，间隔为 0 时只在训练成功结束时导出，为正数时也会每隔指定步数导出。 |
 | --report-to、--run-name、--log-dir、--logging-steps、--record-histograms | SwanLab/TensorBoard/关闭 reporting、运行名、日志目录、写入周期和 TensorBoard 输入长度 histogram。布尔参数使用 true/false。 |
 | --stop-after-step | 在指定 global step 后结束本次训练调用。要从该状态继续训练，需配置并使用兼容的完整训练状态 checkpoint。 |
 | --print-config | 打印有效 SFT 配置，不创建 trainer。 |
 | --output-format、--result-path | 终端结果格式为 text 或 json；可将最终 SFTState 写到 JSON 文件。 |
-| --output-dir、--output-root、--no-output | 使用精确产物目录、在 root 下新建运行目录，或关闭自动 run artifacts。 |
+| --output-dir | 指定精确产物目录。省略时，run artifacts 写入当前工作目录下的 `output/<algorithm>/<run-id>`。 |
 
 --dataset 是隐藏的旧式训练数据别名；--dataset-split、--dataset-max-examples、--dataset-shuffle、--eval-dataset、--eval-dataset-split、--eval-max-examples 也是隐藏的兼容别名，分别映射到训练数据 split/样本数/shuffle 和验证数据路径/split/样本数。新脚本建议使用上表中的 train/valid 参数。
 
@@ -166,13 +163,14 @@ OPD 数据行需要 prompt，且需要有效 teacher 配置。除公共参数外
 | --dataset-info、--dataset-split | 可重复 registry 路径；split 覆盖所有训练数据来源。 |
 | --base-model、--lora-rank | 学生/策略基础模型和 LoRA rank。 |
 | --batch-size、--max-steps、--seed、--learning-rate | 训练 batch、更新步数、seed 和学习率。 |
-| --eval-steps、--save-steps、--sampler-save-steps | 验证、训练状态 checkpoint 和可采样 sampler checkpoint 的保存频率。 |
+| --eval-steps、--save-steps | 验证和 Train checkpoint 的周期保存间隔。 |
+| --sampler-enabled、--sampler-save-steps | 用 `--sampler-enabled true` 开启 sampler 权重导出。间隔为 0 时只在训练成功结束时导出，设为正整数时也会每隔指定步数导出。 |
 | --state-dir、--resume-from、--weights-from | 训练 checkpoint 目录、续训 manifest 或 PyTRIO Train URI，以及 sampler 权重初始化 URI。Agent loop 恢复需要本地 manifest。 |
 | --output-dir、--run-name、--report-to | 运行产物目录、运行名和 reporting 目标。 |
 | --stop-after-step | 在指定更新数后暂停；异步训练暂停须配置完整 checkpoint。 |
-| --async-rollouts、--no-async-rollouts | PPO-family 开启/关闭 rollout prefetch；DPO、OPD 不支持。capacity 和 staleness 在配置中设为 rollout.rollout_prefetch_capacity、rollout.max_policy_staleness。 |
+| --async-rollouts | 开启 rollout prefetch。 |
 
-PPO-family 专属 flags：--num-generations、--max-tokens、--eps-clip、--update-epochs、--kl-coef、--critic-enabled/--no-critic-enabled、--reward module:callable。reward factory 使用 module:callable 形式，并返回 reward callable。
+PPO-family 专属 flags：--num-generations、--max-tokens、--eps-clip、--update-epochs、--kl-coef、--critic-enabled true/false、--reward module:callable。reward factory 使用 module:callable 形式，并返回 reward callable。
 
 --report-to 的可用值由 reporting 配置支持范围决定；通常为 swanlab、tensorboard 或 none。更细粒度的 actor、optimizer、rollout、evaluation 和 checkpoint 字段可放在配置文件对应 section，或通过 --set 传入。
 
@@ -182,7 +180,8 @@ PPO-family 专属 flags：--num-generations、--max-tokens、--eps-clip、--upda
 triotune agent train --algorithm grpo --base-model Qwen/Qwen3.5-4B \
   --train-dataset data/tasks.jsonl \
   --workflow examples.agent.calculator.agent:calculator_workflow \
-  --max-turns 8 --max-generated-tokens 2048 --max-steps 100
+  --max-turns 8 --max-generated-tokens 2048 --max-steps 100 \
+  --sampler-enabled true --sampler-save-steps 0
 
 # YAML 配置完整 Agent workflow 和工具
 triotune agent train --config examples/agent/calculator/config.yaml --print-config
@@ -190,6 +189,8 @@ triotune agent train --config examples/agent/calculator/config.yaml
 ```
 
 Agent 数据行由 workflow 定义，通常包含 task_id 和任务 payload。--workflow 必须是 module:callable，factory 接受 config 与 tokenizer，并返回 AgentRolloutWorkflow。
+
+上面的命令在训练成功结束时导出 sampler 权重。Agent PPO-family 和 Agent OPD 均支持这两个参数。
 
 Agent PPO-family 使用 agent train 的 PPO-family flags 和公共训练参数，另有：
 
@@ -203,7 +204,7 @@ Agent PPO-family 使用 agent train 的 PPO-family flags 和公共训练参数�
 | --max-generated-tokens | 每个 episode 累计生成 token 上限。 |
 | --max-context-tokens | 每次请求允许的上下文 token 上限。 |
 | --sampling-timeout、--tool-timeout、--episode-timeout | 采样、单次工具调用和整个 episode 的超时秒数。 |
-| --async-rollouts、--no-async-rollouts | PPO-family 可用的采样流水线。complete checkpoint 模式最多允许一个预取槽；异步暂停需要完整 checkpoint。 |
+| --async-rollouts | 开启 rollout prefetch。 |
 
 其他 Agent 异步设置通过 YAML 或 --set：agent.rollout_prefetch_capacity 和 agent.max_policy_staleness。为了恢复一致性，resume 时 workflow factory/settings、训练算法和 async schedule 必须匹配保存的 manifest。
 
@@ -230,12 +231,12 @@ triotune agent probe --base-model Qwen/Qwen3.5-4B --tokenizer local/tokenizer --
 显式 live probe 才会加载 task 数据、sampling policy 和 workflow；任务数最多 10：
 
 ```bash
-triotune agent probe --live --base-model Qwen/Qwen3.5-4B \
+triotune agent probe --live true --base-model Qwen/Qwen3.5-4B \
   --dataset data/tasks.jsonl --dataset-split test --limit 2 \
   --workflow examples.agent.calculator.agent:calculator_workflow
 ```
 
-可用参数：--config、--set、--print-config、--base-model、--checkpoint、--dataset、--dataset-split、--dataset-info、--seed、--workflow、--max-concurrency、--trace、Agent 的 turn/token/context/timeout 参数、--live/--no-live、--limit 和 --tokenizer。--checkpoint 只能是 sampler URI，且只适用于 live 模式；live probe 使用策略 tokenizer，不能同时传 --tokenizer。Probe 不做 optimizer update。
+可用参数：--config、--set、--print-config、--base-model、--checkpoint、--dataset、--dataset-split、--dataset-info、--seed、--workflow、--max-concurrency、--trace、Agent 的 turn/token/context/timeout 参数、--live true/false、--limit 和 --tokenizer。live 默认 false。--checkpoint 只能是 sampler URI，且只适用于 --live true；live probe 使用策略 tokenizer，不能同时传 --tokenizer。Probe 不做 optimizer update。
 
 ## 文本推理与无评分 Agent 运行
 
@@ -328,6 +329,7 @@ Agent eval 要求 workflow 提供 scorer/verifier，按 task/episode 统计 succ
 
 ## 数据、checkpoint 与输出注意事项
 
+- `sft`、`rl train` 和 `agent train` 的所有算法均支持 `--display-name TEXT` 和 `--description TEXT`，使用时需要 PyTRIO 0.2.12 或更高版本。填写的值同时用于 PyTRIO 服务会话、Train checkpoint 和持久 sampler 权重。也可以在 YAML 中设置 `checkpoint.display_name` 和 `checkpoint.description`。省略的字段由 PyTRIO 按默认行为处理。
 - 数据源支持本地文件、Hugging Face、ModelScope 和 registry alias；SFT/RL 的数据参数说明见[数据集文档](../guides/datasets.md)。列映射始终是 source_column -> target_column。
 - SFT 和 RL trainer 的 --resume-from 可接收完整状态 manifest 或 PyTRIO Train URI；Agent 恢复需要包含 loop 状态的 manifest。eval、infer、live probe 的 --checkpoint 指 trio:// sampler checkpoint。这些 checkpoint 用途不同。
 - Agent task rows 必须符合 workflow 输入 schema；文本 prompt rows 和 DPO preference rows 不能直接替代 Agent task payload。RL/Agent CLI 会在创建训练 client 前检查基本数据契约。

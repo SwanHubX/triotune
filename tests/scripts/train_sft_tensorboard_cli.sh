@@ -15,7 +15,7 @@ for steps in 10 20 30; do
     --report-to tensorboard \
     --run-name "${run_prefix}-${steps}-step" \
     --log-dir "$log_dir" \
-    --no-output
+    --output-dir "$log_dir/$run_prefix-$steps-run"
 done
 
 echo "TensorBoard logs: $log_dir"

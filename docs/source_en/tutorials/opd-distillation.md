@@ -49,7 +49,7 @@ This run samples two responses for one prompt. Max length bounds the combined pr
 
 ## Train with Python
 
-Use OPDConfig and OPDTrainer for the same recipe in an application. This version loads the same two files and returns the trainer's state. Save the script as opd_demo.py in the repository root.
+Use OPDConfig and OPDTrainer to reproduce the same training setup in an application. This version loads the same two files and returns the trainer's state. Save the script as opd_demo.py in the repository root.
 
 ```python
 import asyncio
@@ -94,11 +94,11 @@ uv run python opd_demo.py
 
 ## Check the result
 
-Look for one update and the student's sampler URI. The validation metric eval/reverse_kl_sampled estimates the student–teacher gap on responses the student sampled. Use standalone evaluation with the student's original base model ID and the exported URI to measure task accuracy. [Find metrics and outputs](../guides/logging-and-metrics.md) · [Standalone evaluation](../guides/training-and-evaluation.md)
+Check the result for one update and the student's sampler URI. The validation metric eval/reverse_kl_sampled estimates the student–teacher gap on responses the student sampled. To measure task accuracy, run a [standalone evaluation](../guides/training-and-evaluation.md) with the student's original base model ID and exported URI.
 
-## Use the full GSM8K recipe
+## Run the full GSM8K OPD script
 
-The full GSM8K OPD recipe shares the local prompt files with GRPO. Reference answers in those files may still serve a separate answer-accuracy evaluation. The YAML enables SwanLab reporting. Configure your account or set reporting.report_to to null. [Prepare GSM8K prompts](../algorithms/grpo.md#prepare-gsm8k-data) · [Teacher configuration](../algorithms/opd.md#teacher-and-distillation)
+The full GSM8K OPD script shares the local prompt files with GRPO. Follow the [GSM8K data preparation steps](../algorithms/grpo.md#prepare-gsm8k-data) to create them. Reference answers may also support a separate answer-accuracy evaluation. The YAML enables SwanLab reporting, so configure your account or set reporting.report_to to null. See the [teacher configuration](../algorithms/opd.md#teacher-and-distillation) before changing the teacher settings.
 
 ```bash
 uv run python examples/opd/gsm8k_opd.py \

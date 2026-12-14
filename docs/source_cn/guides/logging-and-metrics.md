@@ -6,7 +6,7 @@
 
 ## 训练运行
 
-启用自动产物时，Triotune 默认在当前工作目录下创建 `output/<algorithm>/<run-id>/`。可通过 `output.root_dir` 或环境变量 `TRIOTUNE_OUTPUT_DIR` 修改根目录。若显式设置 `output.output_dir`，该路径就是本次运行目录，目录必须为空。各训练入口支持的参数见 [CLI 参考](../interfaces/cli.md)。
+Triotune 默认在当前工作目录下创建 `output/<algorithm>/<run-id>/`。显式设置 `output.output_dir` 时，该路径就是本次运行目录，目录必须为空。各训练入口支持的参数见 [CLI 参考](../interfaces/cli.md)。
 
 | 文件 | 查看什么 |
 | --- | --- |

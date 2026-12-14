@@ -12,12 +12,13 @@ from ..agentrl.diagnostics.validation import probe_tokenizer
 from ..agentrl.types import SYSTEM_STATUSES
 from ..api.cli_args import _integer
 from .agent import OPTIONS, build_workflow
+from .config import _boolean
 from ..utils.cli.policy_config import PolicyConfig, effective_config, load_policy_settings, resolve_policy_fields
 from .rl import factory_spec
 
 _MAX_TASKS = 10
 _OPTIONS = {
-    "live": (None, ("live",), "Sample live Agent tasks (default: tokenizer check only)"),
+    "live": (bool, ("live",), "Sample live Agent tasks (default: tokenizer check only)"),
     "limit": (int, ("limit",), f"Maximum tasks to probe, from 1 to {_MAX_TASKS}"),
     "tokenizer": (str, ("tokenizer",), "Override the Hugging Face tokenizer ID or local directory"),
 }
@@ -40,7 +41,7 @@ def add_parser(actions):
         epilog=(
             "Examples:\n"
             "  triotune agent probe --base-model MODEL\n"
-            "  triotune agent probe --base-model MODEL --live "
+            "  triotune agent probe --base-model MODEL --live true "
             "--dataset tasks.jsonl --dataset-split test --limit 2 "
             "--workflow package.workflow:build"
         ),
@@ -60,7 +61,7 @@ def add_parser(actions):
     for name, (kind, _) in OPTIONS.items():
         parser.add_argument("--" + name.replace("_", "-"), type=kind, default=argparse.SUPPRESS)
     for name, (kind, _, description) in _OPTIONS.items():
-        arguments = {"action": argparse.BooleanOptionalAction} if kind is None else {"type": kind}
+        arguments = {"type": _boolean, "metavar": "{true,false}"} if kind is bool else {"type": kind}
         parser.add_argument(f"--{name}", default=argparse.SUPPRESS, help=description, **arguments)
     parser.set_defaults(command_handler=run)
 

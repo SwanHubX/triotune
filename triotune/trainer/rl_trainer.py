@@ -189,7 +189,10 @@ class PPOTrainer:
         self._last_eval_step: int | None = None
         self._rollout_metrics: dict[str, float] = {}
         self.state = PPOState()
-        self._sampler_checkpoint = SamplerCheckpoint(self.args.checkpoint.sampler, "ppo")
+        self._sampler_checkpoint = SamplerCheckpoint(
+            self.args.checkpoint.sampler, "ppo",
+            metadata=self.args.checkpoint.metadata_kwargs(),
+        )
         self.args.rollout._validate_async_schedule()
         self._checkpoint = TrainingCheckpoint(
             self.args,
@@ -269,7 +272,7 @@ class PPOTrainer:
         # side-effect free for configuration and dependency-injection tests.
         if self._client is None:
             if self._service is None:
-                self._service = trio.ServiceClient()
+                self._service = trio.ServiceClient(**self.args.checkpoint.metadata_kwargs())
             self._client = await self._checkpoint.create_client_async(
                 self._service,
                 base_model=self.model,
@@ -297,7 +300,7 @@ class PPOTrainer:
                 token_ids = (int(markers[0][0]), int(markers[1][0]))
             if self._critic_client is None:
                 if self._service is None:
-                    self._service = trio.ServiceClient()
+                    self._service = trio.ServiceClient(**self.args.checkpoint.metadata_kwargs())
                 self._critic_client = await self._checkpoint.create_client_async(
                     self._service,
                     component="critic",
@@ -377,7 +380,7 @@ class PPOTrainer:
             return
         if self._reference is None:
             if self._service is None:
-                self._service = trio.ServiceClient()
+                self._service = trio.ServiceClient(**self.args.checkpoint.metadata_kwargs())
             # A separate base-model client stays fixed and is never refreshed
             # with policy weights. Callers may inject a frozen reference.
             self._reference = await call_async(
@@ -738,7 +741,7 @@ class PPOTrainer:
 
         async def actor_save():
             self.state.checkpoint_path = await save_checkpoint_async(
-                self._client, "ppo", self.state.global_step
+                self._client, "ppo", self.state.global_step, config=self.args.checkpoint
             )
 
         async def critic_save():

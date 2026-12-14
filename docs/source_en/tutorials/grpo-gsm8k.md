@@ -2,7 +2,7 @@
 
 [中文](../../source_cn/tutorials/grpo-gsm8k.md) · [Training walkthrough](index.md)
 
-Start with two arithmetic prompts and the reward function used by the repository's GSM8K recipe. One prompt goes into training and the other is held out for a validation pass. This short run exercises sampling, reward calculation, a policy update, and export.
+Start with two arithmetic prompts and the reward function used by the repository's GSM8K example. One prompt goes into training and the other is held out for a validation pass. This short run exercises sampling, reward calculation, a policy update, and export.
 
 ## Set up
 
@@ -102,11 +102,11 @@ uv run python grpo_demo.py
 
 ## Check the result
 
-Check that the run reaches global step 1 and that the artifact index contains a sampler checkpoint. In the metric history, eval/reward_mean is the fraction of validation responses that earned a point for this reward. If rewards are all zero, inspect whether responses contain a boxed number. If all four training responses have the same score, that group has no relative preference signal. [Find metrics and outputs](../guides/logging-and-metrics.md) · [Standalone evaluation](../guides/training-and-evaluation.md)
+Check that the run reaches global step 1 and that the artifact index contains a sampler checkpoint. In the metric history, eval/reward_mean is the fraction of validation responses that earned a point for this reward. If rewards are all zero, inspect whether responses contain a boxed number. If all four training responses have the same score, that group has no relative preference signal. To measure answer accuracy, use the [standalone evaluation guide](../guides/training-and-evaluation.md).
 
-## Use the full GSM8K recipe
+## Run the full GSM8K GRPO script
 
-To train on GSM8K, prepare the official train and test splits using the data preparation section. The repository recipe uses four prompts and eight generations per prompt, so a full rollout update scores 32 responses. The recipe enables SwanLab reporting. Configure your account or set reporting.report_to to null in the YAML before running. [Prepare GSM8K data](../algorithms/grpo.md#prepare-gsm8k-data) · [GRPO reward interface](../algorithms/grpo.md#reward-interface)
+To train on GSM8K, prepare the official train and test splits as described in [GSM8K data preparation](../algorithms/grpo.md#prepare-gsm8k-data). The command uses four prompts and eight generations per prompt, so a full rollout update scores 32 responses. It enables SwanLab reporting. Configure your account or set reporting.report_to to null in the YAML before running. The [GRPO reward interface](../algorithms/grpo.md#reward-interface) explains how to adapt the scorer.
 
 ```bash
 uv run python examples/grpo/gsm8k_grpo.py \

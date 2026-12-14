@@ -6,11 +6,11 @@ Work through one small training run, then use the same test set to compare a bas
 
 ## Set up and run SFT
 
-Sign in to PyTRIO and confirm that your account can train and sample with the model you plan to use. Run the bundled SFT example for one update, find the sampler URI, and generate a response from it. Then try your own prompt/completion rows and a separate validation file. [Installation and login](../get-started/installation.md) · [SFT quickstart](../get-started/quickstart.md) · [Bring your own data](../guides/datasets.md#train-on-your-own-data) · [Train SFT from Python](../interfaces/python-api.md#train-from-application-data)
+Start by following the [installation and login steps](../get-started/installation.md), then run the [SFT quickstart](../get-started/quickstart.md) to train once and generate from the sampler URI. Next, [use your own training and validation data](../guides/datasets.md#train-on-your-own-data) or [train from application data with Python](../interfaces/python-api.md#train-from-application-data).
 
 ## Practice with another training signal
 
-Each exercise starts from the base models in its recipe. Use the small examples to learn which part of the data supplies the training signal.
+Each exercise starts from the base model specified in its configuration. Use the small examples to learn which part of the data supplies the training signal.
 
 - **GRPO.** Supply a question and a reward function. Inspect the scores of multiple responses to the same prompt and see how differences within that group drive the update. [GRPO exercise](grpo-gsm8k.md)
 - **DPO.** Supply a prompt and two ranked answers. Read preference accuracy and reward margin on a separate validation pair. [DPO exercise](dpo-preference-training.md)
@@ -39,4 +39,4 @@ Check accuracy and parse_failures in each metrics.json, then inspect the corresp
 
 ## Extend the exercise to tool use
 
-Run the Calculator workflow, inspect a tool call, and evaluate several attempts per task. The exercise shows where an Agent's task fields, tool output, and episode reward enter the training pipeline. [Calculator training](../services/agentrl/index.md#minimal-runnable-recipe) · [Agent evaluation](../guides/training-and-evaluation.md#agent-evaluation)
+Run the [Calculator training workflow](../services/agentrl/index.md#minimal-runnable-recipe), inspect a tool call, and use the [Agent evaluation guide](../guides/training-and-evaluation.md#agent-evaluation) to compare several attempts per task. The exercise shows where task fields, tool output, and episode reward enter the training pipeline.

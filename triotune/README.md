@@ -1,6 +1,7 @@
 # Triotune Package Overview
 
-[Documentation index](../docs/source_en/index.md) · [Repository README](../README.md)
+- [Documentation index](../docs/source_en/index.md)
+- [Repository README](../README.md)
 
 Triotune provides client-side training utilities and recipes built on the
 public PyTRIO API. It prepares datasets, constructs algorithm-specific losses,
@@ -73,7 +74,7 @@ triotune sft \
   --print-config
 ```
 
-Remove `--print-config` to start training:
+Remove --print-config to start training:
 
 ```bash
 triotune sft \
@@ -90,13 +91,53 @@ The CLI also accepts a YAML or JSON configuration:
 triotune sft --config config.yaml
 ```
 
-The command also provides `rl train`, `agent train`, `eval`, and `infer`.
+The CLI provides six commands.
+
+```text
+triotune sft
+triotune rl train
+triotune agent train
+triotune agent probe
+triotune eval
+triotune infer
+```
+
 Evaluation and inference load a read-only PyTRIO sampling policy. Text evaluation
 supports exact match and the GSM8K test split. Agent tasks run through a configured
 workflow factory. The WebShop benchmark enforces the task_score and environment
-revision contract. See the [repository CLI guide](../README.md) for examples.
+revision contract.
 
-### Reporting backends
+## Quick Start: Python API
+
+Trainers accept in-memory iterables, so a small SFT job can be defined directly
+in Python:
+
+```python
+import asyncio
+
+from triotune.trainer import SFTConfig, SFTTrainer
+
+
+async def main() -> None:
+    config = SFTConfig(
+        model={"name": "Qwen/Qwen3.5-4B", "lora_rank": 8},
+        training={"batch_size": 1, "max_steps": 1},
+        reporting={"report_to": None},
+    )
+    trainer = SFTTrainer(
+        args=config,
+        train_dataset=[
+            {"prompt": "Question: What is 2 + 2?\nAnswer: ", "completion": "4"}
+        ],
+    )
+    state = await trainer.train()
+    print(state.checkpoint_path)
+
+
+asyncio.run(main())
+```
+
+## Reporting backends
 
 `report_to` selects one experiment backend. Use `None` in Python or `null` in
 YAML to keep terminal progress and local JSONL history without starting a
@@ -161,34 +202,49 @@ reporting={
 }
 ```
 
-## Quick Start: Python API
+## Checkpoint Save
 
-Trainers accept in-memory iterables, so a small SFT job can be defined directly
-in Python:
+Train checkpoints contain model weights and optimizer state for resuming
+training. Sampler checkpoints contain model weights for inference or a new run.
+
+Run one SFT update from the repository root to save both checkpoint types.
+
+```bash
+uv run triotune sft \
+  --config examples/sft/baseline.yaml \
+  --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
+  --max-steps 1 --save-steps 1 \
+  --eval-before-train false --eval-after-train false \
+  --display-name "Tiny SFT" --description "One update on sample data"
+```
+
+The two optional flags require PyTRIO 0.2.12 or newer. They set the display
+name and description for the service session and saved checkpoints. Omitted
+fields use PyTRIO defaults unless set in the configuration.
+
+With the PyTRIO Python SDK, set session metadata at client creation and
+checkpoint metadata when saving after training.
 
 ```python
-import asyncio
+import pytrio
 
-from triotune.trainer import SFTConfig, SFTTrainer
+service = pytrio.ServiceClient(
+    display_name="sft-session", description="Tiny prompt completion SFT"
+)
+training_client = service.create_lora_training_client("Qwen/Qwen3.5-4B", rank=8)
 
-
-async def main() -> None:
-    config = SFTConfig(
-        model={"name": "Qwen/Qwen3.5-4B", "lora_rank": 8},
-        training={"batch_size": 1, "max_steps": 1},
-        reporting={"report_to": None},
-    )
-    trainer = SFTTrainer(
-        args=config,
-        train_dataset=[
-            {"prompt": "Question: What is 2 + 2?\nAnswer: ", "completion": "4"}
-        ],
-    )
-    state = await trainer.train()
-    print(state.checkpoint_path)
-
-
-asyncio.run(main())
+# Call after training updates have completed.
+train = training_client.save_state(
+    "sft-final",
+    display_name="SFT training state",
+    description="Model and optimizer state for resuming training",
+).result()
+sampler = training_client.save_weights_for_sampler(
+    "sft-final-sampler",
+    display_name="SFT sampler weights",
+    description="Model weights for inference or initializing a new run",
+).result()
+print(train.path, sampler.path)
 ```
 
 ## Dataset Contracts

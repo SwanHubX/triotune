@@ -6,6 +6,8 @@ checkpoint:
   state_dir: null
   resume_from: null
   weights_from: null
+  display_name: null
+  description: null
   # Playground exports: actor/student weights, independently scheduled.
   sampler:
     enabled: false

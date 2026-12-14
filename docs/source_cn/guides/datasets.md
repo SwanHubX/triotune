@@ -81,7 +81,7 @@ uv run triotune sft \
   --output-format json
 ```
 
-两条训练样本组成一个 batch。验证行用于衡量模型对预期回答的预测表现，不参与参数更新。运行后查看训练步数是否为 1，并检查验证损失。若要复用设置或导出 sampler 权重，可以把参数保存为 YAML 配方。[配置可重复运行的配方](../interfaces/configuration.md#保存并预览配方) · [查看结果](./logging-and-metrics.md)
+两条训练样本组成一个 batch。验证行用于衡量模型对预期回答的预测表现，不参与参数更新。运行后查看训练步数是否为 1，并检查验证损失。若要复用设置或导出 sampler 权重，可以把参数保存为 YAML 配方。[保存可重复使用的配方](../interfaces/configuration.md#保存并预览配方)
 
 不同格式分别保存。例如，DPO 一行包含更偏好的回答和另一个备选回答，GRPO 的参考答案可以放在仅供奖励函数读取的字段中。以下两行分别写入不同的 JSONL 文件。
 
@@ -93,7 +93,7 @@ uv run triotune sft \
 {"messages":[{"role":"user","content":"What is 3 + 5? Reply with just the number."}],"answer":"8"}
 ```
 
-哪些字段作为 prompt、哪些字段供奖励函数读取，由配方决定。[DPO 教程](../tutorials/dpo-preference-training.md) · [GRPO 教程](../tutorials/grpo-gsm8k.md)
+prompt 和奖励函数读取哪些字段由配置决定。可对照 [DPO 教程](../tutorials/dpo-preference-training.md)与 [GRPO 教程](../tutorials/grpo-gsm8k.md)中的示例。
 
 ### 复用列名不同的现有文件
 

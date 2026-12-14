@@ -95,13 +95,13 @@ def _non_empty_string(name: str, value: Any) -> None:
         raise ValueError(f"{name} must be a non-empty string.")
 
 
-def _validate_sampler_resume_version() -> None:
-    """Require the first PyTRIO release that supports sampler-weight sources."""
+def _require_pytrio_0_2_12(feature: str) -> None:
+    """Check the minimum SDK version for an opt-in feature."""
     try:
         installed = version("pytrio")
     except PackageNotFoundError as error:
         raise ValueError(
-            "checkpoint.weights_from requires PyTRIO >=0.2.12."
+            f"{feature} requires PyTRIO >=0.2.12."
         ) from error
     match = re.fullmatch(
         r"(\d+)\.(\d+)\.(\d+)(?:\.post\d+)?(?:\+[A-Za-z0-9.-]+)?",
@@ -109,9 +109,14 @@ def _validate_sampler_resume_version() -> None:
     )
     if match is None or tuple(map(int, match.groups())) < (0, 2, 12):
         raise ValueError(
-            "checkpoint.weights_from requires PyTRIO >=0.2.12, "
-            f"but {installed} is installed. Upgrade PyTRIO to use sampler weights."
+            f"{feature} requires PyTRIO >=0.2.12, "
+            f"but {installed} is installed. Upgrade PyTRIO to use this feature."
         )
+
+
+def _validate_sampler_resume_version() -> None:
+    """Require support for sampler-weight sources."""
+    _require_pytrio_0_2_12("checkpoint.weights_from")
 
 
 def _chat_template_options(options: Any, reserved: set[str]) -> None:
@@ -711,6 +716,9 @@ class CheckpointConfig:
             PyTRIO sampler-weight URI used to initialize a new training client.
             This restores model weights only; optimizer, data and runtime state
             start from zero.
+        display_name, description (`str` or `None`, default `None`):
+            Optional metadata for the PyTRIO service session and persistent
+            checkpoints. Requires PyTRIO 0.2.12 or newer when set.
     """
 
     save_every: int = 0
@@ -721,12 +729,14 @@ class CheckpointConfig:
     resume_from: str | None = None
     weights_from: str | None = None
     sampler: SamplerCheckpointConfig = field(default_factory=SamplerCheckpointConfig)
+    display_name: str | None = None
+    description: str | None = None
 
     def __post_init__(self) -> None:
         self.sampler = _coerce_module(self.sampler, SamplerCheckpointConfig)
         self.sampler.__post_init__()
         _integer("save_every", self.save_every, minimum=0)
-        for name in ("state_dir", "resume_from", "weights_from"):
+        for name in ("state_dir", "resume_from", "weights_from", "display_name", "description"):
             value = getattr(self, name)
             if value is not None:
                 _non_empty_string(f"checkpoint.{name}", value)
@@ -741,6 +751,19 @@ class CheckpointConfig:
             raise ValueError("checkpoint.weights_from must be a non-empty trio:// URI.")
         if self.weights_from is not None:
             _validate_sampler_resume_version()
+        if self.display_name is not None or self.description is not None:
+            _require_pytrio_0_2_12("checkpoint.display_name or checkpoint.description")
+
+    def metadata_kwargs(self) -> dict[str, str]:
+        """Return only the metadata explicitly set for PyTRIO."""
+        return {
+            key: value
+            for key, value in (
+                ("display_name", self.display_name),
+                ("description", self.description),
+            )
+            if value is not None
+        }
 
 
 @dataclass(slots=True)

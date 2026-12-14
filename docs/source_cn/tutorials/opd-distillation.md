@@ -94,11 +94,11 @@ uv run python opd_demo.py
 
 ## 检查结果
 
-确认完成一次更新，并找到学生模型的 sampler URI。验证指标 eval/reverse_kl_sampled 估计学生与教师在学生采样回答上的差异。要测任务正确率，用学生的基础模型 ID 和导出的 URI 运行独立评测。 [检查指标和运行产物](../guides/logging-and-metrics.md) · [独立评测](../guides/training-and-evaluation.md)
+在运行结果中确认完成一次更新并找到学生模型的 sampler URI。验证指标 eval/reverse_kl_sampled 估计学生与教师在学生采样回答上的差异。要衡量任务正确率，可按[独立评测指南](../guides/training-and-evaluation.md)使用学生的基础模型 ID 和导出的 URI进行评测。
 
-## 运行完整 GSM8K 配方
+## 运行完整 GSM8K OPD 脚本
 
-完整 GSM8K OPD 配方与 GRPO 共用本地 prompt 文件。文件中的参考答案可用于另行评测任务正确率。仓库 YAML 默认使用 SwanLab，可先配置账号，或将 reporting.report_to 设为 null。 [准备 GSM8K prompt](../algorithms/grpo.md#准备-gsm8k-数据) · [教师配置](../algorithms/opd.md#teacher-与蒸馏目标)
+完整 GSM8K OPD 脚本与 GRPO 共用本地 prompt 文件，按 [GSM8K 数据准备步骤](../algorithms/grpo.md#准备-gsm8k-数据)创建文件。参考答案也可用于单独评测回答正确率。YAML 默认启用 SwanLab，请先配置账号或将 reporting.report_to 设为 null。修改教师设置前，可查看[教师配置说明](../algorithms/opd.md#teacher-与蒸馏目标)。
 
 ```bash
 uv run python examples/opd/gsm8k_opd.py \

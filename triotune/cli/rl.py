@@ -21,6 +21,7 @@ from ..utils.checkpoint import (
     training_limit,
 )
 from .config import (
+    _boolean,
     _config_path,
     _resolve_file_paths,
     _set_nested,
@@ -41,10 +42,13 @@ TRAIN_OPTIONS = {
     "learning_rate": (float, ("optimizer", "learning_rate")),
     "eval_steps": (int, ("evaluation", "steps")),
     "save_steps": (int, ("checkpoint", "save_every")),
+    "sampler_enabled": (bool, ("checkpoint", "sampler", "enabled")),
     "sampler_save_steps": (int, ("checkpoint", "sampler", "save_every")),
     "state_dir": (str, ("checkpoint", "state_dir")),
     "resume_from": (str, ("checkpoint", "resume_from")),
     "weights_from": (str, ("checkpoint", "weights_from")),
+    "display_name": (str, ("checkpoint", "display_name")),
+    "description": (str, ("checkpoint", "description")),
     "output_dir": (str, ("output", "output_dir")),
     "run_name": (str, ("reporting", "run_name")),
     "report_to": (str, ("reporting", "report_to")),
@@ -144,14 +148,26 @@ def add_train_parser(actions, handler, *, agent=False, options=None, algorithm="
     train.add_argument("--stop-after-step", type=int)
     train.add_argument("--algorithm", choices=algorithms, default=argparse.SUPPRESS)
     if algorithm in PPOConfig.ALGORITHMS:
-        train.add_argument("--async-rollouts", action=argparse.BooleanOptionalAction,
-                           default=argparse.SUPPRESS, help="Enable or disable rollout prefetch.")
+        train.add_argument("--async-rollouts", action="store_true",
+                           default=argparse.SUPPRESS, help="Enable asynchronous rollout prefetch.")
     for name in DATA_OPTIONS:
         train.add_argument("--" + name.replace("_", "-"), action="append", default=argparse.SUPPRESS)
     train.add_argument("--dataset-split", default=argparse.SUPPRESS,
                        help="Split override for all training dataset sources.")
     for name, (kind, _) in (TRAIN_OPTIONS | _algorithm_options(algorithm, agent=agent) | (options or {})).items():
-        arguments = {"action": argparse.BooleanOptionalAction} if kind is bool else {"type": kind}
+        arguments = {"type": _boolean, "metavar": "{true,false}"} if kind is bool else {"type": kind}
+        if name in {"display_name", "description"}:
+            arguments.update(
+                metavar="TEXT",
+                help=f"{name.replace('_', ' ').capitalize()} for the PyTRIO session and saved checkpoints.",
+            )
+        elif name == "sampler_enabled":
+            arguments["help"] = "Enable or disable persistent sampler weight exports."
+        elif name == "sampler_save_steps":
+            arguments["help"] = (
+                "Export sampler weights every N updates and at successful completion. "
+                "Use 0 to export only at completion when sampler exports are enabled."
+            )
         train.add_argument("--" + name.replace("_", "-"), default=argparse.SUPPRESS,
                            **arguments)
     train.set_defaults(command_handler=handler)

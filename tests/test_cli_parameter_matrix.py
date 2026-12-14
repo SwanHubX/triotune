@@ -7,11 +7,14 @@ import tempfile
 import unittest
 from dataclasses import asdict
 from pathlib import Path
+from unittest.mock import patch
 
-from triotune.api import DPOConfig, OPDConfig, PPOConfig, SFTConfig
+import yaml
+
+from triotune.api import CheckpointConfig, DPOConfig, OPDConfig, PPOConfig, SFTConfig
 from triotune.agentrl import AgentConfig
 from triotune.cli.agent import OPTIONS as AGENT_OPTIONS
-from triotune.cli.config import build_sft_config
+from triotune.cli.config import build_sft_config, render_config
 from triotune.cli.eval import EvalConfig, _OPTIONS as EVAL_OPTIONS
 from triotune.cli.infer import InferConfig, _OPTIONS as INFER_OPTIONS
 from triotune.cli.main import build_parser
@@ -186,6 +189,8 @@ class CLIParameterMatrixTests(unittest.TestCase):
                             namespace = parser.parse_args(args)
                         config = build_sft_config(namespace)
                         self.assertIsInstance(config, SFTConfig)
+                        if action.dest in {"display_name", "description"}:
+                            self.assertEqual(config.checkpoint.metadata_kwargs(), {action.dest: value})
 
     def test_every_rl_and_agent_train_option_builds_typed_configs(self):
         algorithms = (*PPOConfig.ALGORITHMS, "dpo", "opd")
@@ -222,6 +227,72 @@ class CLIParameterMatrixTests(unittest.TestCase):
                                 if namespace.algorithm == "opd"
                                 else PPOConfig,
                             )
+                            if action.dest in {"display_name", "description"}:
+                                self.assertEqual(config.checkpoint.metadata_kwargs(), {action.dest: value})
+                            elif action.dest == "sampler_enabled":
+                                self.assertTrue(config.checkpoint.sampler.enabled)
+                            elif action.dest == "sampler_save_steps":
+                                self.assertEqual(config.checkpoint.sampler.save_every, int(value))
+
+    def test_training_metadata_defaults_and_overrides(self):
+        parser = build_parser()
+        with tempfile.TemporaryDirectory() as directory:
+            config_path = Path(directory) / "config.yaml"
+            config_path.write_text(
+                "model: {name: model}\n"
+                "checkpoint: {display_name: YAML name, description: null}\n",
+                encoding="utf-8",
+            )
+            for path in (("sft",), ("rl", "train"), ("agent", "train")):
+                with self.subTest(command=path):
+                    help_text = _subparser(parser, path).format_help()
+                    for option in ("display-name", "description"):
+                        self.assertIn(f"--{option} TEXT", help_text)
+                        self.assertNotIn(f"--no-{option}", help_text)
+
+                    def resolve(args):
+                        namespace = parser.parse_args([*path, "--base-model", "model", *args])
+                        if path == ("sft",):
+                            return build_sft_config(namespace)
+                        agent = path[0] == "agent"
+                        config, *_ = resolve_settings(
+                            namespace, agent=agent, options=AGENT_OPTIONS if agent else None,
+                        )
+                        return config
+
+                    default = yaml.safe_load(render_config(resolve([])))["checkpoint"]
+                    self.assertNotIn("display_name", default)
+                    self.assertNotIn("description", default)
+                    file_args = ["--config", str(config_path)]
+                    config = resolve(file_args)
+                    self.assertEqual(config.checkpoint.metadata_kwargs(), {"display_name": "YAML name"})
+                    set_args = []
+                    if path != ("sft",):
+                        set_args = [
+                            "--set", "checkpoint.display_name=Set name",
+                            "--set", "checkpoint.description=Set description",
+                        ]
+                        config = resolve([*file_args, *set_args])
+                        self.assertEqual(config.checkpoint.display_name, "Set name")
+                    config = resolve([*file_args, *set_args, "--display-name", "CLI name"])
+                    rendered = yaml.safe_load(render_config(config))["checkpoint"]
+                    self.assertEqual(rendered["display_name"], "CLI name")
+                    self.assertEqual(rendered.get("description"), "Set description" if set_args else None)
+                    with self.assertRaisesRegex(ValueError, "checkpoint.description"):
+                        resolve(["--description", " "])
+
+    def test_checkpoint_metadata_requires_recent_pytrio_only_when_set(self):
+        with patch("triotune.api.cli_args.version", return_value="0.2.11") as version:
+            self.assertEqual(CheckpointConfig().metadata_kwargs(), {})
+            version.assert_not_called()
+            for field in ("display_name", "description"):
+                with self.subTest(field=field):
+                    with self.assertRaisesRegex(ValueError, r"requires PyTRIO >=0\.2\.12"):
+                        CheckpointConfig(**{field: "demo"})
+        for invalid in ("", " ", 42):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "checkpoint.display_name"):
+                    CheckpointConfig(display_name=invalid)
 
     def test_every_eval_and_infer_option_builds_a_typed_configuration(self):
         parser = build_parser()
@@ -339,7 +410,7 @@ class CLIParameterMatrixTests(unittest.TestCase):
                         args = ["agent", "probe", "--base-model", "model"]
                         if live:
                             args.extend([
-                                "--live", "--dataset", "tasks.jsonl",
+                                "--live", "true", "--dataset", "tasks.jsonl",
                                 "--workflow", WORKFLOW,
                             ])
                         if action.dest == "config":
@@ -348,6 +419,8 @@ class CLIParameterMatrixTests(unittest.TestCase):
                             value = "agent.max_concurrency=2"
                         if action.dest == "checkpoint" and live:
                             value = "trio://sampler/example"
+                        if action.dest == "live":
+                            value = "true"
                         args.append(option)
                         if value is not None:
                             args.append(value)

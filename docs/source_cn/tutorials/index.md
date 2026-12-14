@@ -6,11 +6,11 @@
 
 ## 准备环境并完成 SFT
 
-登录 PyTRIO，确认账号能用目标模型训练和采样。用仓库自带数据完成一次 SFT 更新，找到 sampler URI，再用它生成回答。跑通后，试着换成自己的 prompt/completion 样本和单独的验证文件。[安装与登录](../get-started/installation.md) · [SFT 快速开始](../get-started/quickstart.md) · [用自己的数据训练](../guides/datasets.md#用自己的数据训练) · [用 Python 训练 SFT](../interfaces/python-api.md#用应用中的数据训练)
+先按[安装与登录说明](../get-started/installation.md)登录 PyTRIO，再通过 [SFT 快速开始](../get-started/quickstart.md)完成一次更新并用 sampler URI 生成回答。接着可以[使用自己的训练和验证数据](../guides/datasets.md#用自己的数据训练)，或[通过 Python 应用数据训练](../interfaces/python-api.md#用应用中的数据训练)。
 
 ## 体验不同的训练信号
 
-每项练习从配方指定的基础模型开始。先用小样本观察训练信号来自哪里。
+每项练习都使用配置文件指定的基础模型。先用小样本观察训练信号来自哪里。
 
 - **GRPO** 从问题和奖励函数开始。查看同一道题的多条回答如何打分，以及组内分数差异如何驱动更新。[GRPO 练习](grpo-gsm8k.md)
 - **DPO** 从同一 prompt 的两个偏好回答开始。在单独的验证对上读取偏好准确率与奖励差值。[DPO 练习](dpo-preference-training.md)
@@ -39,4 +39,4 @@ uv run triotune eval \
 
 ## 将练习扩展到工具调用
 
-运行 Calculator 工作流，查看一次实际工具调用，再按每个任务多次尝试的方式评测。通过这个练习，可以看到 Agent 的任务字段、工具输出和 episode 奖励如何进入训练流程。[Calculator 训练](../services/agentrl/index.md#可运行示例) · [Agent 评测](../guides/training-and-evaluation.md#agent-评测)
+运行 [Calculator 训练工作流](../services/agentrl/index.md#可运行示例)，查看一次实际工具调用，再按[Agent 评测指南](../guides/training-and-evaluation.md#agent-评测)对每个任务进行多次尝试。通过这个练习，可以看到任务字段、工具输出和 episode 奖励如何进入训练流程。

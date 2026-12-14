@@ -46,7 +46,7 @@ if __name__ == "__main__":
 uv run python train_sft.py
 ```
 
-The two training rows are one batch. The separate evaluation row supplies a validation loss after the update. The returned state also contains the sampler URI on successful export. Use this URI with the original base model to generate from the trained weights. For local files or Hub data, define the source lists under the data config and construct the trainer with SFTTrainer.from_config. [Generate from a checkpoint](../get-started/quickstart.md#generate-with-the-exported-checkpoint) · [Load datasets from Python](../guides/datasets.md#python-api-usage)
+The two training rows are one batch. The separate evaluation row supplies a validation loss after the update. The returned state also contains the sampler URI on successful export. Use this URI with the original base model to [generate from the checkpoint](../get-started/quickstart.md#generate-with-the-exported-checkpoint). For local files or Hub data, follow the [Python dataset guide](../guides/datasets.md#python-api-usage) and construct the trainer with SFTTrainer.from_config.
 
 ## Choose how to connect
 
@@ -91,7 +91,7 @@ asyncio.run(main())
 
 `PPOTrainer.train()` manages initialization, sampling, scoring, updates, and reporter cleanup. For custom trajectory collection, call `initialize()`, use `step()` with validated trajectories, and close the trainer when the custom lifecycle is complete. See the [AgentRL training-data guide](../services/agentrl/rewards-and-trajectories.md) for this pattern in multi-turn workflows.
 
-Install the PPO extra before running this script. Each of the two responses receives one point for the exact answer and zero otherwise. If both responses receive the same reward, this prompt provides no group-relative preference. Use varied prompts and inspect rewards before scaling up. [PPO-family setup](../get-started/installation.md) · [GRPO walkthrough](../tutorials/grpo-gsm8k.md)
+Before running this script, install the PPO extra as described in [PPO-family setup](../get-started/installation.md). Each of the two responses receives one point for the exact answer and zero otherwise. If both responses receive the same reward, this prompt provides no group-relative preference. Use varied prompts and inspect rewards before scaling up with the [GRPO walkthrough](../tutorials/grpo-gsm8k.md).
 
 ## Other trainers
 

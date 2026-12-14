@@ -20,6 +20,18 @@ import yaml
 from ..api.cli_args import SFTConfig
 from ..utils.config import load_yaml_config
 
+
+def _boolean(value: str) -> bool:
+    """Parse an explicit true/false CLI value without Python truthiness traps."""
+
+    normalized = value.strip().lower()
+    if normalized == "true":
+        return True
+    if normalized == "false":
+        return False
+    raise argparse.ArgumentTypeError("value must be true or false")
+
+
 SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "base_model": ("model", "name"),
     "lora_rank": ("model", "lora_rank"),
@@ -62,17 +74,19 @@ SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "eval_batch_size": ("evaluation", "batch_size"),
     "eval_max_batches": ("evaluation", "max_batches"),
     "save_steps": ("checkpoint", "save_every"),
+    "sampler_enabled": ("checkpoint", "sampler", "enabled"),
+    "sampler_save_steps": ("checkpoint", "sampler", "save_every"),
     "state_dir": ("checkpoint", "state_dir"),
     "resume_from": ("checkpoint", "resume_from"),
     "weights_from": ("checkpoint", "weights_from"),
+    "display_name": ("checkpoint", "display_name"),
+    "description": ("checkpoint", "description"),
     "report_to": ("reporting", "report_to"),
     "run_name": ("reporting", "run_name"),
     "log_dir": ("reporting", "log_dir"),
     "logging_steps": ("reporting", "logging_steps"),
     "record_histograms": ("reporting", "record_histograms"),
     "output_dir": ("output", "output_dir"),
-    "output_root": ("output", "root_dir"),
-    "output_enabled": ("output", "enabled"),
 }
 
 _DATASET_ROLE_OVERRIDES: dict[str, dict[str, str]] = {
@@ -349,6 +363,10 @@ def render_config(config, **sections: Any) -> str:
         return value
 
     payload = public(asdict(config))
+    checkpoint = payload.get("checkpoint", {})
+    for name in ("display_name", "description"):
+        if checkpoint.get(name) is None:
+            checkpoint.pop(name, None)
     payload.pop("train_dataset", None)
     payload.pop("valid_dataset", None)
     payload.update(public({

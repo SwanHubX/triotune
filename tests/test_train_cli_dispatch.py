@@ -6,6 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import yaml
+
 from test_policy_cli import invoke
 from triotune.api.cli_args import DPOConfig, OPDConfig
 
@@ -75,11 +77,47 @@ class TrainDispatchTests(unittest.TestCase):
             patch("triotune.cli.agent.AgentOPDTrainingLoop") as loop,
         ):
             loop.return_value.train = AsyncMock()
-            status, _, error = invoke(*options, "--train-dataset", self.write_row(prompt="hi"))
+            status, _, error = invoke(
+                *options, "--train-dataset", self.write_row(prompt="hi"),
+                "--sampler-enabled", "true", "--sampler-save-steps", "0",
+            )
             self.assertEqual(status, 0, error)
-            self.assertIsInstance(trainer.call_args.kwargs["args"], OPDConfig)
+            config = trainer.call_args.kwargs["args"]
+            self.assertIsInstance(config, OPDConfig)
+            self.assertTrue(config.checkpoint.sampler.enabled)
+            self.assertEqual(config.checkpoint.sampler.save_every, 0)
             self.assertTrue(trainer.call_args.kwargs["defer_checkpoint_loop_binding"])
             loop.return_value.train.assert_awaited_once()
+
+    def test_sampler_options_preserve_and_override_settings(self):
+        self.path.write_text(
+            "model: {name: base}\ncheckpoint: {sampler: {enabled: false, save_every: 5}}\n",
+            encoding="utf-8",
+        )
+        for command, options in (
+            ("rl", ("--reward", "grpo_demo_reward:make_reward")),
+            ("agent", ("--workflow", "examples.agent.calculator.agent:calculator_workflow")),
+        ):
+            with self.subTest(command=command):
+                args = (command, "train", "--config", str(self.path), "--print-config", *options)
+                status, output, error = invoke(*args)
+                self.assertEqual(status, 0, error)
+                sampler = yaml.safe_load(output)["checkpoint"]["sampler"]
+                self.assertFalse(sampler["enabled"])
+                self.assertEqual(sampler["save_every"], 5)
+
+                status, output, error = invoke(
+                    *args, "--set", "checkpoint.sampler.save_every=3",
+                    "--sampler-enabled", "true", "--sampler-save-steps", "0",
+                )
+                self.assertEqual(status, 0, error)
+                sampler = yaml.safe_load(output)["checkpoint"]["sampler"]
+                self.assertTrue(sampler["enabled"])
+                self.assertEqual(sampler["save_every"], 0)
+
+                status, _, error = invoke(*args, "--sampler-save-steps", "-1")
+                self.assertEqual(status, 1)
+                self.assertIn("checkpoint.sampler.save_every", error)
 
     def test_algorithm_specific_help_and_yaml_selection(self):
         self.path.write_text("algorithm: dpo\nmodel: {name: base}\n")

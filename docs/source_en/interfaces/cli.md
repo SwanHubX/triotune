@@ -3,22 +3,17 @@
 [中文](../../source_cn/interfaces/cli.md)
 [Documentation index](../index.md)
 
-Use this page to look up flags while running a recipe. If you are starting from an empty directory, create sample files first, then preview the settings or try a scored prediction. [Train on your own data](../guides/datasets.md#train-on-your-own-data) · [Understand configuration overrides](./configuration.md#save-and-preview-a-recipe) · [Run a text evaluation](../guides/training-and-evaluation.md#text-evaluation)
+Use this page to look up command flags. If you are starting from an empty directory, first [create and train on sample data](../guides/datasets.md#train-on-your-own-data), then [preview configuration overrides](./configuration.md#save-and-preview-a-recipe) or [run a text evaluation](../guides/training-and-evaluation.md#text-evaluation).
 
-The help output reflects the commands available in your installed version.
+Add `--help` to a command to see the options available in your installed version.
 
-```bash
-triotune --help
-triotune sft --help
-triotune rl train --help
-triotune rl train --algorithm dpo --help
-triotune rl train --algorithm opd --help
-triotune agent train --help
-triotune agent train --algorithm opd --help
-triotune agent probe --help
-triotune eval --help
-triotune infer --help
-```
+- triotune – Show available subcommands and global options.
+- triotune sft – Run supervised fine-tuning on a model.
+- triotune rl train – Train text models with one of 13 algorithms selected using --algorithm, including 11 PPO-family algorithms (ppo, grpo, drgrpo, liteppo, rloo, reinforce, reinforce_baseline, gspo, sapo, cispo, dapo), DPO (dpo), and Prompt OPD (opd).
+- triotune agent train – Train a model with an Agent workflow and use --algorithm to choose from 12 algorithms, including the 11 PPO-family algorithms listed above and synchronous Agent OPD (opd).
+- triotune agent probe – Inspect the tokenizer and chat template or run a live Agent workflow probe.
+- triotune eval – Evaluate text generation results or Agent episodes scored by the workflow.
+- triotune infer – Generate text or run unscored Agent episodes.
 
 ## Contents
 
@@ -106,12 +101,14 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --max-length, --completion-only-loss, --assistant-only-loss, --add-eos-token | Sequence truncation, supervision masks, and EOS behavior. Truncation must leave at least one supervised token. |
 | --max-in-flight | Maximum number of queued batches; this does not mean concurrent optimizer updates. |
 | --eval-steps, --eval-before-train, --eval-after-train, --eval-batch-size, --eval-max-batches | Evaluation frequency, evaluation before/after training, rows per evaluation request, and maximum batches per evaluation pass. Periodic evaluation requires validation data. |
-| --save-steps, --state-dir, --resume-from, --weights-from | Training checkpoint frequency and directory, resume manifest or PyTRIO Train URI, and sampler-weight initialization URI. A Train URI restores optimizer state and estimates data position from step and batch size. |
+| --save-steps, --state-dir | Set the interval for periodic Train checkpoints and the local directory for training-state manifests. |
+| --resume-from, --weights-from | Use --resume-from to resume training from a local training-state manifest or a PyTRIO Train URI. A Train URI restores optimizer state and estimates data position from step and batch size. Use --weights-from to load existing sampler weights and start training with a fresh optimizer. |
+| --sampler-enabled, --sampler-save-steps | Enable or disable sampler weight exports and set the interval. When enabled, 0 exports only at successful completion. A positive interval also exports every N updates. |
 | --report-to, --run-name, --log-dir, --logging-steps, --record-histograms | SwanLab/TensorBoard/disabled reporting, run name, log directory, logging frequency, and TensorBoard input-length histograms. Boolean options use true/false. |
 | --stop-after-step | End the current training call after the specified global step. Resuming later requires a compatible full training-state checkpoint. |
 | --print-config | Print the effective SFT configuration without constructing a trainer. |
 | --output-format, --result-path | Print text or JSON results; optionally write the final SFTState to a JSON file. |
-| --output-dir, --output-root, --no-output | Use an exact artifact directory, create a new run directory under a root, or disable automatic run artifacts. |
+| --output-dir | Use an exact artifact directory. Without this option, run artifacts are created under `output/<algorithm>/<run-id>` relative to the current working directory. |
 
 --dataset is a hidden legacy alias for the training dataset. Other hidden compatibility aliases are --dataset-split, --dataset-max-examples, --dataset-shuffle, --eval-dataset, --eval-dataset-split, and --eval-max-examples. They map to the training data split/sample limit/shuffle and validation data path/split/sample limit, respectively. New scripts should use the train/valid options listed above.
 
@@ -166,13 +163,14 @@ See how to prepare prompt-only rows, choose the token budget, and read validatio
 | --dataset-info, --dataset-split | Repeatable registry paths; override the split for all training sources. |
 | --base-model, --lora-rank | Student/policy base model and LoRA rank. |
 | --batch-size, --max-steps, --seed, --learning-rate | Training batch, update limit, seed, and learning rate. |
-| --eval-steps, --save-steps, --sampler-save-steps | Evaluation, full training-state checkpoint, and sampleable sampler checkpoint intervals. |
+| --eval-steps, --save-steps | Intervals for evaluation and periodic Train checkpoints. |
+| --sampler-enabled, --sampler-save-steps | Use `--sampler-enabled true` to export sampler weights. An interval of 0 exports only at successful completion. A positive interval also exports every N updates. |
 | --state-dir, --resume-from, --weights-from | Training checkpoint directory, resume manifest or PyTRIO Train URI, and sampler-weight initialization URI. Agent loop resume requires a local manifest. |
 | --output-dir, --run-name, --report-to | Run artifact directory, run name, and reporting target. |
 | --stop-after-step | End the current run after the specified update count. Resuming requires a compatible full training-state checkpoint; an asynchronous PPO pause requires one. |
-| --async-rollouts, --no-async-rollouts | Enable/disable rollout prefetch for PPO-family algorithms. DPO and OPD do not support it. Configure capacity and staleness as rollout.rollout_prefetch_capacity and rollout.max_policy_staleness. |
+| --async-rollouts | Enable rollout prefetch. |
 
-PPO-family-specific options are --num-generations, --max-tokens, --eps-clip, --update-epochs, --kl-coef, --critic-enabled/--no-critic-enabled, and --reward module:callable. The reward factory must return a reward callable.
+PPO-family-specific options are --num-generations, --max-tokens, --eps-clip, --update-epochs, --kl-coef, --critic-enabled true/false, and --reward module:callable. The reward factory must return a reward callable.
 
 The report target is validated by the reporting configuration; supported values are generally swanlab, tensorboard, and none. More detailed actor, optimizer, rollout, evaluation, and checkpoint fields can be set in the corresponding YAML sections or with --set.
 
@@ -182,7 +180,8 @@ The report target is validated by the reporting configuration; supported values 
 triotune agent train --algorithm grpo --base-model Qwen/Qwen3.5-4B \
   --train-dataset data/tasks.jsonl \
   --workflow examples.agent.calculator.agent:calculator_workflow \
-  --max-turns 8 --max-generated-tokens 2048 --max-steps 100
+  --max-turns 8 --max-generated-tokens 2048 --max-steps 100 \
+  --sampler-enabled true --sampler-save-steps 0
 
 # Define the Agent workflow and tools in YAML
 triotune agent train --config examples/agent/calculator/config.yaml --print-config
@@ -190,6 +189,8 @@ triotune agent train --config examples/agent/calculator/config.yaml
 ```
 
 Agent rows follow the workflow's schema and commonly contain task_id and a task payload. --workflow uses module:callable syntax. The factory accepts config and tokenizer and returns an AgentRolloutWorkflow.
+
+The command above exports sampler weights when training completes successfully. Both Agent PPO-family and Agent OPD support these two options.
 
 Agent PPO-family uses the PPO-family and common training options above, plus:
 
@@ -203,7 +204,7 @@ Agent PPO-family uses the PPO-family and common training options above, plus:
 | --max-generated-tokens | Maximum generated tokens per episode. |
 | --max-context-tokens | Maximum context tokens per request. |
 | --sampling-timeout, --tool-timeout, --episode-timeout | Time limits in seconds for sampling, an individual tool call, and a complete episode. |
-| --async-rollouts, --no-async-rollouts | PPO-family rollout pipeline. Complete-checkpoint mode allows at most one prefetch slot; an async pause requires a complete checkpoint. |
+| --async-rollouts | Enable rollout prefetch. |
 
 Set other Agent scheduling values in YAML or with --set: agent.rollout_prefetch_capacity and agent.max_policy_staleness. For resume, the workflow factory/settings, algorithm, and async schedule must match the saved manifest.
 
@@ -230,12 +231,12 @@ triotune agent probe --base-model Qwen/Qwen3.5-4B --tokenizer local/tokenizer --
 Only an explicit live probe loads task data, a sampling policy, and a workflow. It is limited to 10 tasks:
 
 ```bash
-triotune agent probe --live --base-model Qwen/Qwen3.5-4B \
+triotune agent probe --live true --base-model Qwen/Qwen3.5-4B \
   --dataset data/tasks.jsonl --dataset-split test --limit 2 \
   --workflow examples.agent.calculator.agent:calculator_workflow
 ```
 
-Available options: --config, --set, --print-config, --base-model, --checkpoint, --dataset, --dataset-split, --dataset-info, --seed, --workflow, --max-concurrency, --trace, Agent turn/token/context/timeout options, --live/--no-live, --limit, and --tokenizer. --checkpoint must be a sampler URI and is only used in live mode. Live probes use the sampling policy tokenizer, so --tokenizer cannot be supplied with --live. Probe does not perform optimizer updates.
+Available options: --config, --set, --print-config, --base-model, --checkpoint, --dataset, --dataset-split, --dataset-info, --seed, --workflow, --max-concurrency, --trace, Agent turn/token/context/timeout options, --live true/false, --limit, and --tokenizer. Live mode defaults to false. --checkpoint must be a sampler URI and is only used in live mode. Live probes use the sampling policy tokenizer, so --tokenizer cannot be supplied with --live true. Probe does not perform optimizer updates.
 
 ## infer: text generation and unscored Agent runs
 
@@ -328,6 +329,7 @@ Agent evaluation requires a workflow scorer/verifier and reports task/episode su
 
 ## Data, checkpoints, and output notes
 
+- All algorithms under `sft`, `rl train`, and `agent train` accept `--display-name TEXT` and `--description TEXT` with PyTRIO 0.2.12 or newer. The same values label the PyTRIO service session, Train checkpoints, and persistent sampler weights when saved. You can also set `checkpoint.display_name` and `checkpoint.description` in YAML. PyTRIO handles omitted fields with its defaults.
 - Dataset sources support local files, Hugging Face, ModelScope, and registered aliases. See the [dataset guide](../guides/datasets.md) for SFT/RL data options. Column mappings always mean source_column to target_column.
 - For SFT and RL trainer runs, --resume-from accepts a local full-state manifest or a PyTRIO Train URI. Agent resume requires a manifest with loop state. For eval, infer, and live probe, --checkpoint refers to a trio:// sampler checkpoint. These checkpoint types serve different purposes.
 - Agent rows must follow the workflow's task schema. Text prompt rows and DPO preference rows cannot substitute for Agent task payloads. RL/Agent commands validate basic data contracts before creating a training client.

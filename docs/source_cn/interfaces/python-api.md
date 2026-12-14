@@ -46,7 +46,7 @@ if __name__ == "__main__":
 uv run python train_sft.py
 ```
 
-两条训练样本组成一批，单独的验证样本在更新后计算验证损失。成功导出后，返回状态还包含 sampler URI，可配合原基础模型生成回答。需要读文件或 Hub 数据时，在 data 配置中声明数据源，再用 SFTTrainer.from_config 创建训练器。[用 checkpoint 生成回答](../get-started/quickstart.md#使用导出的-checkpoint-生成文本) · [用 Python 加载数据](../guides/datasets.md#python-api-用法)
+两条训练样本组成一批，单独的验证样本在更新后计算验证损失。成功导出后，返回状态还包含 sampler URI，可配合原基础模型[从 checkpoint 生成回答](../get-started/quickstart.md#使用导出的-checkpoint-生成文本)。需要读取文件或 Hub 数据时，按[Python 数据集指南](../guides/datasets.md#python-api-用法)在 data 配置中声明数据源，再用 SFTTrainer.from_config 创建训练器。
 
 ## 选择 API 接入方式
 
@@ -91,7 +91,7 @@ asyncio.run(main())
 
 `PPOTrainer.train()` 负责初始化、采样、评分、更新和 reporter 清理。若要自行组织轨迹采集，可调用 `initialize()`，用经过校验的轨迹调用 `step()`，并在自定义流程结束时关闭 trainer。多轮 workflow 的相关模式见 [AgentRL 训练数据指南](../services/agentrl/rewards-and-trajectories.md)。
 
-运行脚本前安装 PPO extra。两个采样回答分别评分，完全匹配参考答案得一分，其余得零分。如果两条回答奖励相同，这道题就没有组内相对偏好信号。扩大规模前，先用多样的题目检查奖励。[PPO 系列安装](../get-started/installation.md) · [GRPO 教程](../tutorials/grpo-gsm8k.md)
+运行脚本前，按 [PPO 系列安装说明](../get-started/installation.md)安装 PPO extra。两个采样回答分别评分，完全匹配参考答案得一分，其余得零分。如果两条回答奖励相同，这道题就没有组内相对偏好信号。扩大规模前，可先参考 [GRPO 教程](../tutorials/grpo-gsm8k.md)，用多样的题目检查奖励。
 
 ## 其他 trainer
 

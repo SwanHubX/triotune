@@ -18,7 +18,7 @@ from typing import Any
 from ..dataset.sources import load_dataset_bundle, load_dataset_source
 from ..trainer import SFTTrainer
 from ..trainer.sft.state import SFTState
-from .config import build_sft_config, render_config
+from .config import _boolean, build_sft_config, render_config
 
 # ---------------------------------------------------------------------------
 # Parser construction
@@ -51,17 +51,6 @@ def _json_mapping(value: str) -> dict[str, str]:
     ):
         raise argparse.ArgumentTypeError("dataset columns must map strings to strings")
     return parsed
-
-
-def _boolean(value: str) -> bool:
-    """Parse an explicit true/false CLI value without Python truthiness traps."""
-
-    normalized = value.strip().lower()
-    if normalized == "true":
-        return True
-    if normalized == "false":
-        return False
-    raise argparse.ArgumentTypeError("value must be true or false")
 
 
 def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
@@ -97,7 +86,8 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--dataset-shuffle",
-        action=argparse.BooleanOptionalAction,
+        type=_boolean,
+        metavar="{true,false}",
         default=argparse.SUPPRESS,
         help=argparse.SUPPRESS,
     )
@@ -224,9 +214,31 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
         help="Maximum validation batches per pass; omitted means the full validation set.",
     )
     parser.add_argument("--save-steps", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--sampler-enabled",
+        type=_boolean,
+        metavar="{true,false}",
+        default=argparse.SUPPRESS,
+        help="Enable or disable persistent sampler weight exports.",
+    )
+    parser.add_argument(
+        "--sampler-save-steps",
+        type=int,
+        default=argparse.SUPPRESS,
+        help="Export sampler weights every N updates and at successful completion. "
+        "Use 0 to export only at completion when sampler exports are enabled.",
+    )
     parser.add_argument("--state-dir", default=argparse.SUPPRESS)
     parser.add_argument("--resume-from", default=argparse.SUPPRESS)
     parser.add_argument("--weights-from", default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--display-name", default=argparse.SUPPRESS, metavar="TEXT",
+        help="Display name for the PyTRIO session and saved checkpoints.",
+    )
+    parser.add_argument(
+        "--description", default=argparse.SUPPRESS, metavar="TEXT",
+        help="Description for the PyTRIO session and saved checkpoints.",
+    )
     parser.add_argument(
         "--report-to",
         type=_report_target,
@@ -254,18 +266,6 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
         "--output-dir",
         default=argparse.SUPPRESS,
         help="Use this exact directory for run artifacts.",
-    )
-    parser.add_argument(
-        "--output-root",
-        default=argparse.SUPPRESS,
-        help="Create a new <algorithm>/<run-id> directory under this root.",
-    )
-    parser.add_argument(
-        "--no-output",
-        action="store_false",
-        dest="output_enabled",
-        default=argparse.SUPPRESS,
-        help="Disable automatic run artifacts and default metric history.",
     )
     parser.add_argument("--debug", action="store_true", default=argparse.SUPPRESS)
     parser.set_defaults(command_handler=run)

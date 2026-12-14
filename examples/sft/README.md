@@ -117,9 +117,8 @@ bash examples/sft/run_cli.sh \
 
 The explicit result path replaces the run-local result destination and is
 recorded as an external artifact. `--output-dir` selects one exact run
-directory, while `--output-root` or `TRIOTUNE_OUTPUT_DIR` selects a root below
-which a new SFT run is allocated. `--no-output` disables automatic run
-artifacts; an explicit `--result-path` continues to work in that mode.
+directory. By default, a new SFT run is allocated below `output/sft/` in the
+current working directory.
 
 ## Python API Usage
 

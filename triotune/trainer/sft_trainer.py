@@ -12,11 +12,17 @@ import pytrio as trio
 from tqdm import tqdm
 
 from ..api.cli_args import SFTConfig
-from ..api.client_api import call_async, optimizer_params, submit_async, wait_async
+from ..api.client_api import optimizer_params, submit_async, wait_async
 from ..api.loss_api import BuiltinPyTrioObjective, LossSpec, SupervisedLossInput
 from ..dataset import SupervisedExample, dataset_provenance_metadata, prepare_sft
 from ..utils.artifacts import RunArtifacts
-from ..utils.checkpoint import TrainingCheckpoint, checkpoint_path, training_limit
+from ..utils.checkpoint import (
+    TrainingCheckpoint,
+    checkpoint_path,
+    save_checkpoint_async,
+    train_checkpoint_kwargs,
+    training_limit,
+)
 from ..utils.dataloader import iter_batches, num_batches
 from ..utils.lifecycle import RunReporter
 from ..utils.metrics import MetricsAPI
@@ -100,13 +106,17 @@ class SFTTrainer:
             identity={"model": self.model, "lora_rank": lora_rank},
         )
         self._checkpoint.bind_loop()
-        self._client = self._checkpoint.create_client(trio.ServiceClient(),
-            base_model=self.model, rank=lora_rank, seed=self.args.seed
+        metadata = self.args.checkpoint.metadata_kwargs()
+        self._client = self._checkpoint.create_client(
+            trio.ServiceClient(**metadata),
+            base_model=self.model, rank=lora_rank, seed=self.args.seed,
         )
         self._tokenizer = self._client.get_tokenizer()
         self._objective = BuiltinPyTrioObjective(LossSpec("cross_entropy"))
         self.state = SFTState()
-        self._sampler_checkpoint = SamplerCheckpoint(self.args.checkpoint.sampler, "sft")
+        self._sampler_checkpoint = SamplerCheckpoint(
+            self.args.checkpoint.sampler, "sft", metadata=metadata
+        )
         self._last_eval_step: int | None = None
         self._train_tokens = 0
         dataset_provenance = dataset_provenance_metadata(train_dataset, eval_dataset)
@@ -350,7 +360,7 @@ class SFTTrainer:
             save_future = await submit_async(
                 self._client,
                 "save_state",
-                name=f"sft-step-{step:08d}",
+                **train_checkpoint_kwargs("sft", step, config=self.args.checkpoint),
             )
         sampler_future = None
         sampler_error = None
@@ -481,12 +491,10 @@ class SFTTrainer:
     async def _save_state(self) -> None:
         """Save weights and optimizer state at the current completed step."""
 
-        saved = await call_async(
-            self._client,
-            "save_state",
-            name=f"sft-step-{self.state.global_step:08d}",
+        self.state.checkpoint_path = await save_checkpoint_async(
+            self._client, "sft", self.state.global_step,
+            config=self.args.checkpoint, error_method="save_state",
         )
-        self.state.checkpoint_path = checkpoint_path(saved)
         self._checkpoint.remote_saved(self)
 
     # ------------------------------------------------------------------
