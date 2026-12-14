@@ -99,8 +99,6 @@ evaluation:
 | evaluation.steps、before_train、after_train | 按训练更新步数设置评估间隔，0 表示关闭周期评估。两个布尔开关分别控制训练前、训练后的验证。 |
 | evaluation.batch_size、max_batches | 正整数或 null。设为 null 时分别表示沿用训练批大小及不限批次数。 |
 
-[学习率调度](../guides/learning-rate-schedules.md)
-
 ### 数据集来源
 
 此处用 GSM8K 的问答数据举例。请按训练器需要的样本格式设置 source、format 和 columns。

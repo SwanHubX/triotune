@@ -3,16 +3,16 @@
 [中文](../../source_cn/guides/checkpoint-resume.md)
 [Documentation index](../index.md)
 
-PyTRIO saves training checkpoints and sampler weights in the cloud. `checkpoint.resume_from` accepts either a local JSON manifest or a PyTRIO Train checkpoint URI such as `trio://run-id/weights/ppo-step-00000020`. A manifest restores the complete local runtime state. A Train URI restores model and optimizer state and derives the step and data cursor from the URI and batch size. Use `checkpoint.weights_from` to initialize from sampler weights without restoring optimizer state.
+PyTRIO saves training checkpoints and sampler weights in the cloud. checkpoint.resume_from accepts either a local JSON manifest or a PyTRIO Train checkpoint URI such as trio://run-id/weights/ppo-step-00000020. A manifest restores the complete local runtime state. A Train URI restores model and optimizer state and derives the step and data cursor from the URI and batch size. Use checkpoint.weights_from to initialize from sampler weights without restoring optimizer state.
 
 ## 1. Prepare the environment and data
 
 Install the dependencies and log in to PyTRIO from the repository root:
 
-```bash
+~~~bash
 uv sync --locked
 uv run --no-sync trio login
-```
+~~~
 
 Use the same data in the same order for the initial run and the resumed run. You can use a list, a tuple, or a Hugging Face Dataset with a fixed order; both training and evaluation data must support repeated reads by index.
 
@@ -20,7 +20,7 @@ Use the same data in the same order for the initial run and the resumed run. You
 
 Set the following fields in your experiment YAML:
 
-```yaml
+~~~yaml
 training:
   max_steps: 4
   seed: 42
@@ -28,18 +28,20 @@ training:
 checkpoint:
   save_every: 2
   state_dir: output/checkpoints/sft-demo
+  display_name: SFT resume demo
+  description: Four updates on fixed samples
   resume_from: null # A manifest path or trio:// Train checkpoint URI
   weights_from: null
   sampler:
     enabled: true
     save_every: 2
     ttl_seconds: null
-```
+~~~
 
-By default, paths are relative to the working directory where you run the command. In calculator experiment YAML files, paths are relative to the directory containing that YAML file.
+The CLI resolves local state_dir and resume_from values in YAML relative to that file. Relative paths supplied directly through the CLI or Python are relative to the working directory.
 
-`checkpoint.save_every` saves model and optimizer state for continuation. The
-nested `checkpoint.sampler` block independently exports inference weights:
+checkpoint.save_every saves model and optimizer state for continuation. The
+nested checkpoint.sampler block independently exports inference weights:
 
 - enabled: true enables sampler exports.
 - A positive save_every exports every N completed global steps and also at
@@ -51,41 +53,79 @@ nested `checkpoint.sampler` block independently exports inference weights:
 Sampler-weight initialization requires PyTRIO 0.2.12 or newer. Sampler exports
 contain only inference weights: PPO-family trainers export the actor, and OPD
 exports the student. They do not contain optimizer or critic state. Set
-`checkpoint.resume_from` to a Train checkpoint URI to restore the
+checkpoint.resume_from to a Train checkpoint URI to restore the
 optimizer directly from PyTRIO. This restores the step encoded in the URI and
-estimates the data cursor as `step * batch_size`; use the same ordered dataset
+estimates the data cursor as step * batch_size; use the same ordered dataset
 and batch size. A PPO Train URI restores the actor; its critic starts a fresh
 client. URI resume does not restore local RNG or reporting history. Dynamic
 sampling and Agent loop state require a local manifest. Set
-`checkpoint.weights_from` to a sampler URI to initialize a new training client
+checkpoint.weights_from to a sampler URI to initialize a new training client
 from model weights only. The step, cursor, RNG, and optimizer start at zero.
 With PPO critic training, the sampler initializes the actor while the critic
-starts a fresh client. `weights_from` and `resume_from` cannot be used together.
-Use `--resume-from` or `--weights-from` on SFT, RL, or Agent training commands,
+starts a fresh client. weights_from and resume_from cannot be used together.
+Use --resume-from or --weights-from on SFT, RL, or Agent training commands,
 or set the corresponding field in YAML.
 
 For an SFT Train checkpoint URI, pass the URI directly:
 
-```bash
+~~~bash
 uv run triotune sft --config sft-demo.yaml \
-  --resume-from 'trio://run-id/weights/sft-step-00000020'
-```
+  --resume-from 'trio://run-id/weights/sft-step-00000020' --max-steps 40
+~~~
 
 For example, start a new SFT run from an exported sampler checkpoint:
 
-```yaml
+~~~yaml
 checkpoint:
   weights_from: trio://run_17sazsvt3aqy/sampler_weights/sft-sampler-step-00000020
-```
+~~~
 
 This is weight initialization, not optimizer continuation. Use a local manifest
 when all runtime state, including exact data position and RNG, must be restored.
+
+### Export sampler weights and set display metadata from the CLI
+
+This SFT example runs one update, saves the final Train checkpoint, and exports sampler weights once at successful completion. Every algorithm under sft, rl train, and agent train supports these export and naming flags. See the [training CLI guide](../interfaces/cli.md) for options.
+
+~~~bash
+uv run triotune sft \
+  --base-model Qwen/Qwen3.5-4B \
+  --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
+  --batch-size 3 --max-steps 1 \
+  --save-steps 0 --sampler-enabled true --sampler-save-steps 0 \
+  --display-name "SFT sampler demo" --description "One update on sample data" \
+  --output-format json
+~~~
+
+--save-steps sets the periodic Train checkpoint interval. Zero saves the final training state at successful completion. --sampler-save-steps controls the sampler export interval separately. Pass the returned sampler_checkpoint_path to --checkpoint for [inference and evaluation](./training-and-evaluation.md). To start a new training run with those weights, pass the URI to --weights-from.
+
+Setting display_name or description requires PyTRIO 0.2.12 or newer. The CLI flags map to checkpoint.display_name and checkpoint.description in YAML. Set the same keys in the Python checkpoint dictionary, as in the script below. Triotune passes these values to the PyTRIO service session, Train checkpoints, and persistent sampler exports. Omitted values use PyTRIO defaults. Set reporting.run_name separately for SwanLab or TensorBoard.
+
+### Pause and resume training from the CLI
+
+The bundled sample contains three rows. These commands consume one row per update, write a local manifest at step 2, and resume to finish step 3.
+
+~~~bash
+uv run triotune sft \
+  --base-model Qwen/Qwen3.5-4B \
+  --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
+  --batch-size 1 --max-steps 3 --stop-after-step 2 \
+  --state-dir output/checkpoints/sft-cli-demo
+
+uv run triotune sft \
+  --base-model Qwen/Qwen3.5-4B \
+  --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
+  --batch-size 1 --max-steps 3 \
+  --resume-from output/checkpoints/sft-cli-demo/sft-step-00000002.json
+~~~
+
+Both commands use the same data order, batch size, and total step limit. For recurring use, put shared parameters in one YAML file and pass it to both commands with --config. Save manifests for a separate experiment in a new directory.
 
 ## 3. Run a complete SFT example
 
 Save the following script as train_resume.py in the repository root. It uses 4 fixed examples, targets 4 training steps, and accepts pause and resume arguments.
 
-```python
+~~~python
 import argparse
 import asyncio
 
@@ -124,6 +164,8 @@ async def main():
             "save_every": 2,
             "state_dir": "output/checkpoints/sft-demo",
             "resume_from": args.resume_from,
+            "display_name": "SFT resume demo",
+            "description": "Four updates on fixed samples",
             "sampler": {
                 "enabled": True,
                 "save_every": 2,
@@ -135,17 +177,18 @@ async def main():
     state = await trainer.train(stop_after_step=args.stop_after_step)
     print(f"global_step={state.global_step}")
     print(f"resume_from={state.checkpoint_manifest_path}")
+    print(f"sampler_uri={state.sampler_checkpoint_path}")
 
 
 if __name__ == "__main__":
     asyncio.run(main())
-```
+~~~
 
 ### Train through step 2 and exit
 
-```bash
+~~~bash
 uv run --no-sync python train_resume.py --stop-after-step 2
-```
+~~~
 
 After completing step 2, the script saves progress and exits, printing global_step=2 and the manifest path. The manifest is at output/checkpoints/sft-demo/sft-step-00000002.json; you can also copy the full path printed by the script.
 
@@ -155,10 +198,10 @@ stop_after_step takes a global step number. Pausing saves progress; evaluations 
 
 Run the following in a new process:
 
-```bash
+~~~bash
 uv run --no-sync python train_resume.py \
   --resume-from output/checkpoints/sft-demo/sft-step-00000002.json
-```
+~~~
 
 The script loads the cloud model and optimizer states, restores the data position and training progress, and completes steps 3 and 4. It then prints global_step=4 and the new manifest path.
 
@@ -177,16 +220,17 @@ PPO, DPO, OPD, and agents use the same checkpoint configuration. To resume, recr
 | OPDTrainer async | await trainer.train_async(stop_after_step=K) | await trainer.train_async() |
 | OPDTrainer sync | trainer.train(stop_after_step=K) | trainer.train() |
 | AgentTrainingLoop | await loop.train(stop_after_step=K) | await loop.train() |
+| AgentOPDTrainingLoop | await loop.train(stop_after_step=K) | await loop.train() |
 
-To resume an agent, create a new AgentTrainingLoop with the same agent configuration and workflow. Use synchronous rollouts and the trainer's default snapshot factory; keep async_rollouts=False.
+To resume Agent training, use a local manifest and recreate the matching loop with the same Agent configuration and workflow. Complete Agent PPO-family checkpoints support synchronous or single-slot asynchronous rollouts with the trainer's default snapshot factory. Agent OPD uses synchronous rollouts.
 
-Dataset-driven PPO supports complete checkpoints and `stop_after_step` with
+Dataset-driven PPO supports complete checkpoints and stop_after_step with
 asynchronous rollouts. The manifest records the effective mode. Resume inherits
-it when the setting is omitted or `null`, and rejects a conflicting explicit
+it when the setting is omitted or null, and rejects a conflicting explicit
 value before creating a remote client. A paused run commits its consumed rows
 before saving, then resumes with an empty rollout slot. Keep the same fixed,
 indexed dataset for complete resume. Agent rollouts continue to use their own
-`AgentConfig.async_rollouts` setting.
+AgentConfig.async_rollouts setting.
 
 ## 5. Everyday usage
 
@@ -195,4 +239,4 @@ indexed dataset for complete resume. Agent rollouts continue to use their own
 - Set stop_after_step above the current completed step count and no higher than max_steps. Keep the original total target when planning a pause.
 - Give each training task its own state_dir. A manifest resume continues writing beside the manifest unless state_dir is set. A Train URI resume writes new manifests under output/checkpoints unless state_dir is set.
 - When moving to another machine, bring the JSON manifest, prepare the same data and configuration, and log in with a PyTRIO account that can access the corresponding cloud checkpoint.
-- Pass a JSON manifest path or a PyTRIO Train checkpoint URI to `resume_from`. Sampler URIs belong in `weights_from`.
+- Pass a JSON manifest path or a PyTRIO Train checkpoint URI to resume_from. Sampler URIs belong in weights_from.

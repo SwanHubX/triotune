@@ -52,6 +52,59 @@ uv run python train_sft.py
 
 Python 训练器使用 PyTRIO 服务和当前 PyTRIO 凭据。若应用要通过外部服务调用 Chat Completions 或 Responses 并执行本地工具，可以使用 AgentRL 的 OpenAI 接入。接入指南还介绍如何复用已有 SDK client，以及如何将 PyTRIO 采样快照用于训练。[接入 OpenAI 兼容客户端](../services/agentrl/openai-integration.md#注入自己的服务客户端)
 
+## 在 Python 中配置训练
+
+SFTConfig、PPOConfig、DPOConfig 和 OPDConfig 都接受嵌套字典。下表列出代码中常用的配置入口，完整字段和 YAML 结构可查阅[配置指南](./configuration.md)。
+
+| 配置段 | 在 Python 中如何使用 |
+| --- | --- |
+| model、training | 用 model.name 和 lora_rank 选择模型与 LoRA rank，用 training.batch_size、max_steps 和 seed 设置批大小、总步数与随机种子。 |
+| data | 在 data.train_dataset 和 data.valid_dataset 声明数据源。SFT 可用 SFTTrainer.from_config 加载，其他训练器可用 load_dataset_bundle 后传入数据。 |
+| optimizer、evaluation | 在 optimizer.scheduler 设置学习率调度。在 evaluation 设置 before_train、after_train、steps、batch_size 和 max_batches，训练器从 eval_dataset 读取验证数据。 |
+| checkpoint | save_every 控制 Train checkpoint 的周期保存。sampler.enabled、sampler.save_every 和 sampler.ttl_seconds 控制 sampler 导出。display_name、description 设置 PyTRIO 会话及检查点元数据。 |
+| reporting、output | 用 reporting.report_to 选择 SwanLab 或 TensorBoard，用 reporting.run_name 设置实验名，用 output.output_dir 或 output.root_dir 设置产物路径。 |
+
+下面用 Python 字典配置 SFT。checkpoint 配置同样适用于 PPO、DPO 和 OPD。display_name、description 以及从 sampler 权重初始化所用的 weights_from 均需要 PyTRIO 0.2.12 或更新版本。
+
+~~~python
+from triotune.trainer import SFTConfig
+
+config = SFTConfig(
+    model={"name": "Qwen/Qwen3.5-4B", "lora_rank": 8},
+    checkpoint={
+        "display_name": "SFT demo",
+        "description": "Train on sample data",
+        "sampler": {"enabled": True, "save_every": 0, "ttl_seconds": None},
+    },
+)
+~~~
+
+沿用上例的数据创建训练器后，训练结束可从返回状态读取 sampler_checkpoint_path。恢复已有训练时设置 checkpoint.resume_from，开启一轮新训练时可以用 checkpoint.weights_from 初始化模型。两种入口分别使用 Train checkpoint 或 manifest，以及 sampler URI，具体流程见[保存进度与断点续训](../guides/checkpoint-resume.md)。
+
+当应用已经读入 YAML 时，可将映射交给对应配置类的 from_modules 方法。对于配置文件中的相对数据路径，先从预期的目录运行 Python，或在构造配置前把路径转成绝对路径。PPO 也可直接用 PPOConfig.for_algorithm(name, **overrides) 选择算法预设。
+
+~~~python
+from pathlib import Path
+
+import yaml
+from triotune.dataset import load_dataset_bundle
+from triotune import PPOConfig, PPOTrainer
+
+
+def build_trainer(reward_fn):
+    settings = yaml.safe_load(Path("grpo.yaml").read_text(encoding="utf-8"))
+    config = PPOConfig.from_modules(settings)
+    datasets = load_dataset_bundle(config.data, seed=config.training.seed)
+    return PPOTrainer(
+        args=config,
+        train_dataset=datasets.train,
+        eval_dataset=datasets.validation,
+        reward_fn=reward_fn,
+    )
+~~~
+
+这段代码读取训练器字段。通过 Python 组合训练时，把奖励函数或 Agent workflow 作为对象交给对应入口。下面的 GRPO 示例给出了最小奖励函数。[GRPO 数据与奖励函数](../tutorials/grpo-gsm8k.md#准备数据)
+
 ## 最小 PPO 系列示例
 
 下面的代码使用内联 prompt 运行一次 GRPO 更新。真实训练需要 PyTRIO 凭据和配置模型的访问权限。
@@ -100,6 +153,10 @@ asyncio.run(main())
 | 监督微调 | SFTConfig、SFTTrainer | [SFT 算法与案例](../algorithms/sft.md) |
 | 偏好优化 | DPOConfig、DPOTrainer | [DPO 算法与案例](../algorithms/dpo.md) |
 | 在线蒸馏 | OPDConfig、OPDTrainer | [OPD 算法与案例](../algorithms/opd.md) |
-| 工具调用 Agent | AgentConfig、AgentTrainingLoop | [AgentRL 指南](../services/agentrl/index.md) |
+| 工具调用 Agent | AgentConfig、AgentTrainingLoop、AgentOPDTrainingLoop | [AgentRL 指南](../services/agentrl/index.md) |
+
+在 DPOConfig 中，用 reference.name 选择参考模型，用 objective.beta 设置偏好目标。在 OPDConfig 中，用 teacher.name 和可选的 teacher.model_path 指定单教师，并在 rollout、execution 和 objective 中配置采样和蒸馏。多教师通过 OPDTrainer 的 teachers、teacher_groups 和 teacher_group_key 参数传入，前两项分别接受 OPDTeacherSpec 和 OPDTeacherGroup 对象列表。
+
+Agent PPO 系列把 PPOTrainer 和工作流交给 AgentTrainingLoop，Agent OPD 把 OPDTrainer 和工作流交给 AgentOPDTrainingLoop。可用 AgentConfig.from_dict 加载 limits、retry 和 evaluation 等设置。Agent PPO 系列的异步预取在 AgentConfig 中配置，Agent OPD 同步采集。[Agent OPD 迁移与接入](../services/agentrl/opd-migration.md)
 
 数据行格式和规范化方式见[数据集指南](../guides/datasets.md)，预设配置和显式配置的选择见[配置指南](./configuration.md)。实现细节见[训练器参考](../../../triotune/trainer/README_CN.md)。

@@ -33,7 +33,7 @@ Use the [Python API guide](./interfaces/python-api.md) to build training into an
 - Check supported flags in the [CLI reference](./interfaces/cli.md) and learn how overrides work in the [configuration guide](./interfaces/configuration.md).
 - Look up file formats, column mapping, and Hugging Face or ModelScope sources. [Dataset guide](./guides/datasets.md)
 - Read the [algorithm guides](./algorithms/index.md) and browse the [example catalog](../../examples/README.md).
-- Use the [checkpoint guide](./guides/checkpoint-resume.md) to save and resume training state, and the [learning-rate schedule guide](./guides/learning-rate-schedules.md) to change how the learning rate evolves.
+- Use the [checkpoint guide](./guides/checkpoint-resume.md) to save and resume training state.
 - Diagnose a setup or runtime failure. [Troubleshooting](./how-to/debug-common-errors.md)
 - Read the [architecture overview](./concepts/architecture.md) to understand local and remote responsibilities, then see how trajectories enter updates in the [Agent training-data guide](./services/agentrl/rewards-and-trajectories.md).
 - Find the [package overview](../../triotune/README.md), [trainer internals](../../triotune/trainer/README.md), and [AgentRL module notes](../../triotune/agentrl/README.md). For local verification commands, use the [training script checks](../../tests/scripts/README.md).
