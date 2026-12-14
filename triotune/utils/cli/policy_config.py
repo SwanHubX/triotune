@@ -128,10 +128,8 @@ def add_common_arguments(parser, *, dataset_options=None, output_options=None):
                            choices=choices.get(option))
 
 
-def load_policy_settings(namespace, *, options=None, file_routes=()):
-    """Merge file settings, ordered dotted overrides, and explicit flags."""
-    path = _config_path(namespace)
-    settings = {} if path is None else load_settings(path)
+def normalize_policy_settings(settings):
+    """Normalize aliases shared by file and Python policy requests in place."""
     model = settings.get("model")
     if isinstance(model, dict) and "name" in model:
         name = model.pop("name")
@@ -152,6 +150,13 @@ def load_policy_settings(namespace, *, options=None, file_routes=()):
         settings["dataset_info"] = [settings["dataset_info"]]
     if isinstance(settings.get("dataset"), str):
         settings["dataset"] = {"source": settings["dataset"]}
+
+
+def load_policy_settings(namespace, *, options=None, file_routes=()):
+    """Merge file settings, ordered dotted overrides, and explicit flags."""
+    path = _config_path(namespace)
+    settings = {} if path is None else load_settings(path)
+    normalize_policy_settings(settings)
     if path is not None:
         info = settings.get("dataset_info", [])
         if isinstance(info, list):
@@ -190,12 +195,17 @@ def load_policy_settings(namespace, *, options=None, file_routes=()):
     if isinstance(settings.get("dataset_info"), str):
         settings["dataset_info"] = [settings["dataset_info"]]
 
+    reject_training_resume(settings)
+    return settings
+
+
+def reject_training_resume(settings):
+    """Reject training checkpoint settings on standalone policy requests."""
     checkpoint = settings.get("checkpoint")
     if "resume_from" in settings or (
         isinstance(checkpoint, dict) and checkpoint.get("resume_from") is not None
     ):
         raise ValueError("Use a sampler checkpoint; --resume-from is only for training.")
-    return settings
 
 
 def resolve_policy_fields(settings, *, require_split=False):
@@ -254,11 +264,12 @@ def resolve_policy_fields(settings, *, require_split=False):
     return dict(model=ModelSource(**model), sampling=sampling_config, **settings)
 
 
-def effective_config(config):
+def effective_config(config, *, registry=None, **sections):
     """Render the effective config, resolving registry metadata without data loading."""
     dataset = config.dataset
     if dataset is not None:
         dataset, _, _, _ = _resolve_config(
-            dataset, registry=load_dataset_registry(config.dataset_info), default_hub="huggingface"
+            dataset, registry=registry or load_dataset_registry(config.dataset_info),
+            default_hub="huggingface",
         )
-    return render_config(config, dataset=dataset)
+    return render_config(config, dataset=dataset, **sections)

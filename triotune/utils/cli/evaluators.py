@@ -81,6 +81,72 @@ class ExactMatchEvaluator:
         }
 
 
+class MultipleChoiceEvaluator:
+    """Score generated option labels and report accuracy by subject."""
+
+    version = "multiple_choice_v1"
+    _answer = re.compile(r"(?:([A-D])[.)]?|\(([A-D])\)\.?)", re.IGNORECASE)
+    _explicit = re.compile(r"(?:final\s+)?answer\s*:\s*(.*)", re.IGNORECASE)
+
+    def __init__(self, rows, *, reference_key="reference"):
+        self.reference_key = reference_key
+        self.subjects = {}
+        for item in rows:
+            reference = item.row.get(reference_key)
+            if reference not in ("A", "B", "C", "D"):
+                raise ValueError(f"{item.location}.{reference_key} requires an option label A, B, C or D.")
+
+    @classmethod
+    def _extract(cls, text):
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        explicit = [match[1] for line in lines if (match := cls._explicit.fullmatch(line))]
+        answers = explicit or lines[-1:]
+        matches = [cls._answer.fullmatch(answer) for answer in answers]
+        if not matches or any(match is None for match in matches):
+            return None
+        labels = {(match[1] or match[2]).upper() for match in matches}
+        return next(iter(labels)) if len(labels) == 1 else None
+
+    def score(self, item, generations):
+        reference = item.row[self.reference_key]
+        subject = item.row["subject"]
+        counts = self.subjects.setdefault(subject, dict(samples=0, generations=0, correct=0, parse_failures=0))
+        counts["samples"] += 1
+        scores = []
+        for generation in generations:
+            actual = self._extract(generation.text)
+            counts["generations"] += 1
+            counts["correct"] += actual == reference
+            counts["parse_failures"] += actual is None
+            scores.append({
+                "exact_match": actual == reference,
+                "parsed": actual,
+                "reference": reference,
+                "prediction": generation.text,
+                "subject": subject,
+            })
+        return scores
+
+    def metrics(self):
+        def with_accuracy(counts):
+            return counts | {"accuracy": counts["correct"] / max(1, counts["generations"])}
+
+        subjects = {subject: with_accuracy(counts) for subject, counts in self.subjects.items()}
+        totals = {
+            key: sum(counts[key] for counts in self.subjects.values())
+            for key in ("samples", "generations", "correct", "parse_failures")
+        }
+        return {
+            "evaluator": self.version,
+            "protocol": "generative_option_accuracy",
+            **with_accuracy(totals),
+            "subjects": subjects,
+            "subject_macro_accuracy": (
+                sum(counts["accuracy"] for counts in subjects.values()) / max(1, len(subjects))
+            ),
+        }
+
+
 class GSM8KEvaluator(ExactMatchEvaluator):
     """Score GSM8K numeric answers while recording unparseable generations."""
 
@@ -128,6 +194,8 @@ def build_evaluator(name: str, rows, *, settings: dict[str, Any] | None = None):
         return ExactMatchEvaluator(rows, **settings)
     if name == "gsm8k":
         return GSM8KEvaluator(rows, **settings)
+    if name == "multiple_choice":
+        return MultipleChoiceEvaluator(rows, **settings)
     module, separator, symbol = name.partition(":")
     if not separator or not module or not symbol:
         raise ValueError("Custom evaluator must use module:callable syntax.")

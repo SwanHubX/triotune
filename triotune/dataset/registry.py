@@ -23,6 +23,7 @@ _ALLOWED_KEYS = {
     "tags",
     "help",
     "huge_dataset",
+    "eval_only",
 }
 
 
@@ -45,6 +46,7 @@ class DatasetRegistration:
     help: str | None = None
     huge_dataset: bool = False
     registry_path: str | None = None
+    eval_only: bool = False
 
     def for_subset(self, subset: str | None) -> DatasetRegistration:
         """Apply exact subset-level format, columns and split defaults."""
@@ -118,6 +120,9 @@ def _registration(record: Any, *, path: Path) -> DatasetRegistration:
     unknown = sorted(set(record).difference(_ALLOWED_KEYS))
     if unknown:
         raise ValueError(f"Unknown dataset registration fields in {path}: {', '.join(unknown)}.")
+    eval_only = record.get("eval_only", False)
+    if type(eval_only) is not bool:
+        raise ValueError(f"eval_only in {path} must be a boolean.")
     identities = [record.get(key) for key in ("dataset_path", "hf_dataset_id", "ms_dataset_id")]
     if not any(identities):
         raise ValueError(
@@ -160,11 +165,17 @@ def _registration(record: Any, *, path: Path) -> DatasetRegistration:
         help=_string(record.get("help"), field_name="help"),
         huge_dataset=bool(record.get("huge_dataset", False)),
         registry_path=str(path),
+        eval_only=eval_only,
     )
 
 
-def register_dataset_info(path: str | Path, registry: DatasetRegistry | None = None) -> DatasetRegistry:
-    """Validate and add every record from one ``dataset_info.json`` file."""
+def register_dataset_info(
+    path: str | Path,
+    registry: DatasetRegistry | None = None,
+    *,
+    include_eval_only: bool = False,
+) -> DatasetRegistry:
+    """Validate a registry file and index the records visible to the caller."""
 
     registry = registry or DatasetRegistry()
     source = Path(path).expanduser().resolve()
@@ -176,18 +187,21 @@ def register_dataset_info(path: str | Path, registry: DatasetRegistry | None = N
         raise ValueError(f"Dataset registry {source} must contain a JSON list.")
     registrations = [_registration(record, path=source) for record in document]
     for item in registrations:
-        registry.add(item)
+        if include_eval_only or not item.eval_only:
+            registry.add(item)
     registry.loaded_files.append(str(source))
     return registry
 
 
-def load_dataset_registry(paths: list[str] | tuple[str, ...] = ()) -> DatasetRegistry:
+def load_dataset_registry(
+    paths: list[str] | tuple[str, ...] = (), *, include_eval_only: bool = False,
+) -> DatasetRegistry:
     """Load the built-in registry followed by explicitly supplied registries."""
 
     registry = DatasetRegistry()
     built_in = Path(__file__).with_name("data") / "dataset_info.json"
     if built_in.is_file():
-        register_dataset_info(built_in, registry)
+        register_dataset_info(built_in, registry, include_eval_only=include_eval_only)
     for path in paths:
         register_dataset_info(path, registry)
     return registry

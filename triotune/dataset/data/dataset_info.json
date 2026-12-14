@@ -13,6 +13,15 @@
     "tags": ["sft", "math", "reasoning", "en"]
   },
   {
+    "dataset_name": "mmlu",
+    "hf_dataset_id": "cais/mmlu",
+    "default_subset": "all",
+    "default_split": "test",
+    "format": "native",
+    "tags": ["eval", "knowledge", "en"],
+    "eval_only": true
+  },
+  {
     "dataset_name": "alpaca_gpt4_zh",
     "hf_dataset_id": "llamafactory/alpaca_gpt4_zh",
     "ms_dataset_id": "AI-ModelScope/alpaca-gpt4-data-zh",

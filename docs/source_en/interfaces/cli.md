@@ -293,14 +293,21 @@ triotune eval --base-model Qwen/Qwen3.5-4B --dataset eval.jsonl \
 
 Load a custom evaluator with --evaluator package.module:callable and pass its settings as a YAML mapping through --evaluator-config. Generic text evaluation requires an explicit split, a prompt/messages field, and the string reference field required by the evaluator.
 
-### GSM8K
+### Built-in text benchmarks
 
 ```bash
 triotune eval --base-model Qwen/Qwen3.5-4B --benchmark gsm8k \
   --output-dir output/eval/gsm8k
 ```
 
-GSM8K is fixed to the Hugging Face openai/gsm8k dataset, main subset, and official test split. The CLI handles answer mapping and scoring; do not override its split, subset, or column mapping with generic dataset options.
+The built-in text benchmarks are GSM8K (`openai/gsm8k`, `main/test`) and MMLU (`cais/mmlu`, `all/test`). MMLU uses zero-shot generation and scores the selected option letter. Its metrics include accuracy and counts by subject.
+
+```bash
+triotune eval --base-model Qwen/Qwen3.5-4B --benchmark gsm8k mmlu \
+  --max-examples 10 --output-dir output/eval/basic-suite
+```
+
+The example takes up to 10 questions per benchmark and uses one sampler. Use a fresh output directory for a suite. Each benchmark writes its predictions and metrics to a named subdirectory. The root `run.json` tracks both runs and `metrics.json` summarizes a completed suite. Add `--print-config` to inspect the resolved datasets before running.
 
 ### WebShop Agent benchmark
 
@@ -319,7 +326,7 @@ Eval supports the policy, dataset, sampling, and Agent options described for inf
 
 | Option | Description |
 | --- | --- |
-| --benchmark | Currently gsm8k (text) or webshop (Agent workflow). |
+| --benchmark | Select `gsm8k`, `mmlu`, or both for text. Select `webshop` alone for Agent workflows. |
 | --evaluator | exact_match, gsm8k, or module:callable; text tasks only. |
 | --reference-key | Reference field, such as answer or response. |
 | --evaluator-config | YAML mapping of evaluator settings. |

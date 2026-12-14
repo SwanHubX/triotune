@@ -6,12 +6,15 @@ import asyncio
 import hashlib
 import inspect
 import json
+from contextlib import AsyncExitStack
 from dataclasses import asdict
 from pathlib import Path
 
 from ...dataset.prompt import render_prompt
 from .policy_data import load_policy_rows
-from .policy_output import PolicyOutput
+from .eval_benchmarks import TEXT_BENCHMARKS
+from .evaluators import build_evaluator
+from .policy_output import PolicyOutput, SuiteOutput
 from .policy_runtime import open_policy
 
 
@@ -199,8 +202,7 @@ async def _run_agent(config, rows, policy, output, *, evaluate):
     output.position = None
 
 
-async def _execute(config, output, prompt, evaluator_factory, evaluate):
-    rows, provenance = load_policy_rows(config, prompt=prompt)
+def _prepare(config, output, rows, provenance, evaluator_factory):
     if provenance is not None:
         dataset_metadata = asdict(provenance)
         source_path = Path(provenance.dataset_id).expanduser()
@@ -224,14 +226,75 @@ async def _execute(config, output, prompt, evaluator_factory, evaluate):
         from .policy_data import validate_agent_prompts
 
         validate_agent_prompts(rows, config.agent)
+    return rows, evaluator
+
+
+async def _run_with_policy(config, output, policy, rows, evaluator, *, evaluate):
+    output.meta["snapshot_id"] = policy.snapshot_id
+    output.meta["tokenizer"] = policy.tokenizer_identity()
+    output.meta["model"] = vars(config.model)
+    if config.task_type == "agent":
+        await _run_agent(config, rows, policy, output, evaluate=evaluate)
+    else:
+        await _run_text(config, rows, policy, output, evaluator)
+
+
+async def _execute(config, output, prompt, evaluator_factory, evaluate):
+    rows, provenance = load_policy_rows(config, prompt=prompt)
+    rows, evaluator = _prepare(config, output, rows, provenance, evaluator_factory)
     async with open_policy(config.model, config.sampling) as policy:
-        output.meta["snapshot_id"] = policy.snapshot_id
-        output.meta["tokenizer"] = policy.tokenizer_identity()
-        output.meta["model"] = vars(config.model)
-        if config.task_type == "agent":
-            await _run_agent(config, rows, policy, output, evaluate=evaluate)
-        else:
-            await _run_text(config, rows, policy, output, evaluator)
+        await _run_with_policy(config, output, policy, rows, evaluator, evaluate=evaluate)
+
+
+async def _prepare_evaluation(item, writer):
+    config = item.config
+    spec = TEXT_BENCHMARKS.get(config.benchmark)
+    if spec is not None and spec.prompt_version is not None:
+        writer.meta["prompt_version"] = spec.prompt_version
+
+    def evaluator_factory(rows, _):
+        options = dict(config.evaluation.settings)
+        if config.evaluation.reference_key is not None:
+            options["reference_key"] = config.evaluation.reference_key
+        return build_evaluator(config.evaluation.evaluator, rows, settings=options)
+
+    preparation = asyncio.create_task(asyncio.to_thread(
+        load_policy_rows, config,
+        registry=item.registry, adapt_row=spec.adapt_row if spec is not None else None,
+    ))
+    try:
+        rows, provenance = await asyncio.shield(preparation)
+    except asyncio.CancelledError:
+        # Let the background dataset load finish before unwinding the run.
+        await asyncio.gather(preparation, return_exceptions=True)
+        raise
+    factory = evaluator_factory if config.evaluation is not None else None
+    return _prepare(config, writer, rows, provenance, factory)
+
+
+async def run_evaluation(items, rendered):
+    """Run each evaluation with its own output and one shared sampling session."""
+    first = items[0].config
+    if len(items) == 1:
+        item = items[0]
+        with PolicyOutput(first, item.rendered, evaluate=True).open() as writer:
+            rows, evaluator = await _prepare_evaluation(item, writer)
+            async with open_policy(first.model, first.sampling) as policy:
+                await _run_with_policy(first, writer, policy, rows, evaluator, evaluate=True)
+        metrics = {item.name: writer.metrics} if writer.metrics is not None else {}
+        return writer.meta["status"], {item.name: writer.summary()}, metrics
+
+    suite = SuiteOutput(Path(first.output_dir).parent, first, items, rendered)
+    with suite.open():
+        async with AsyncExitStack() as resources:
+            policy = None
+            for item in items:
+                with suite.item(item) as writer:
+                    rows, evaluator = await _prepare_evaluation(item, writer)
+                    if policy is None:
+                        policy = await resources.enter_async_context(open_policy(first.model, first.sampling))
+                    await _run_with_policy(item.config, writer, policy, rows, evaluator, evaluate=True)
+    return "completed", suite.results, suite.metrics
 
 
 def run_policy_command(config, rendered, *, evaluate=False, prompt=None, output=None,
