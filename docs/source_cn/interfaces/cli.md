@@ -5,20 +5,15 @@
 
 本页介绍 CLI 命令参数。第一次使用时，可以先[创建样本数据并训练](../guides/datasets.md#用自己的数据训练)，再[预览配置覆盖](./configuration.md#保存并预览配方)或[运行文本评测](../guides/training-and-evaluation.md#文本评测)。
 
-帮助输出会列出当前安装版本实际支持的命令。
+在命令后加上 `--help`，即可查看当前安装版本提供的选项。
 
-```bash
-triotune --help
-triotune sft --help
-triotune rl train --help
-triotune rl train --algorithm dpo --help
-triotune rl train --algorithm opd --help
-triotune agent train --help
-triotune agent train --algorithm opd --help
-triotune agent probe --help
-triotune eval --help
-triotune infer --help
-```
+- `triotune`：查看可用的子命令和全局选项。
+- `triotune sft`：对模型进行监督微调。
+- `triotune rl train`：训练文本模型，可用 `--algorithm` 选择 13 种算法，包括 11 种 PPO-family 算法（`ppo`、`grpo`、`drgrpo`、`liteppo`、`rloo`、`reinforce`、`reinforce_baseline`、`gspo`、`sapo`、`cispo`、`dapo`）、DPO（`dpo`）和 Prompt OPD（`opd`）。
+- `triotune agent train`：使用 Agent workflow 训练模型，可用 `--algorithm` 选择 12 种算法，包括上面列出的 11 种 PPO-family 算法和同步 Agent OPD（`opd`）。
+- `triotune agent probe`：检查 tokenizer 和聊天模板，也可试运行 Agent workflow。
+- `triotune eval`：评测文本生成结果或由 workflow 评分的 Agent episode。
+- `triotune infer`：生成文本或运行无评分的 Agent episode。
 
 ## 目录
 
