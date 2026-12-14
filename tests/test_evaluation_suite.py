@@ -200,8 +200,14 @@ class EvaluationSuiteTests(unittest.TestCase):
                 root = self.root / state
                 run = self.read(root / "run.json")
                 self.assertEqual(run["status"], state)
+                for artifact in root.rglob("run.json"):
+                    self.assertNotIn("sampling failed", artifact.read_text())
                 self.assertEqual(run["results"]["gsm8k"]["status"], "completed")
                 self.assertEqual(run["results"]["mmlu"]["status"], state)
+                self.assertEqual(
+                    run["results"]["mmlu"]["error"],
+                    "RuntimeError" if state == "failed" else "CancelledError",
+                )
                 self.assertEqual(run["results"]["mmlu"]["completed"], 1)
                 self.assertTrue((root / "gsm8k" / "metrics.json").is_file())
                 self.assertFalse((root / "mmlu" / "metrics.json").exists())
@@ -220,3 +226,49 @@ class EvaluationSuiteTests(unittest.TestCase):
                 evaluate(EvalRequest.from_dict(self.settings("nested", "mmlu")))
 
         asyncio.run(call())
+
+    def test_suite_progress_metrics_and_omit_fields_match_disk(self):
+        settings = self.settings("progress", "gsm8k", "mmlu")
+        settings["omit_fields"] = [
+            "accuracy", "input.answer", "scores.reference", "reference",
+        ]
+        progress_during_sampling = []
+
+        async def inspect_progress(**kwargs):
+            prompt = bytes(kwargs["prompt"].to_ints()).decode()
+            run = self.read(self.root / "progress" / "run.json")
+            progress_during_sampling.append((prompt, run["progress"].copy()))
+            return await self.sample(**kwargs)
+
+        self.service.sampler.sample_async.side_effect = inspect_progress
+        result = evaluate(EvalRequest.from_dict(settings))
+        root = self.read(self.root / "progress" / "run.json")
+        self.assertEqual(root["progress"], {
+            "completed_benchmarks": 2,
+            "total_benchmarks": 2,
+            "current_benchmark": None,
+        })
+        self.assertEqual(progress_during_sampling[0][1]["current_benchmark"], "gsm8k")
+        self.assertEqual(progress_during_sampling[0][1]["completed_benchmarks"], 0)
+        mmlu_progress = next(
+            progress for prompt, progress in progress_during_sampling if "Choice" in prompt
+        )
+        self.assertEqual(mmlu_progress["current_benchmark"], "mmlu")
+        self.assertEqual(mmlu_progress["completed_benchmarks"], 1)
+
+        for name in ("gsm8k", "mmlu"):
+            metrics = result.metrics[name]
+            persisted = self.read(self.root / "progress" / name / "metrics.json")
+            self.assertEqual(metrics, persisted)
+            self.assertNotIn("accuracy", metrics)
+        self.assertEqual(
+            self.read(self.root / "progress" / "metrics.json")["metrics"],
+            result.metrics,
+        )
+        for name in ("gsm8k", "mmlu"):
+            records = [json.loads(line) for line in (
+                self.root / "progress" / name / "predictions.jsonl"
+            ).read_text().splitlines()]
+            self.assertNotIn("answer", records[0]["input"])
+            self.assertNotIn("reference", records[0])
+            self.assertNotIn("reference", records[0]["scores"][0])

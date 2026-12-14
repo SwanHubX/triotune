@@ -71,6 +71,23 @@ class PolicyRuntimeTests(unittest.IsolatedAsyncioTestCase):
         service.close.assert_awaited_once()
         service.sampler.close.assert_awaited_once()
 
+    async def test_checkpoint_load_failure_does_not_fallback_to_base_model(self):
+        service = Service()
+        service.create_sampling_client_async.side_effect = ValueError(
+            "checkpoint token must stay private"
+        )
+        model = ModelSource("base", checkpoint="trio://sampler/missing")
+
+        with self.assertRaisesRegex(ValueError, "checkpoint token"):
+            async with open_policy(model, SamplingConfig(), service_factory=lambda: service):
+                self.fail("A failed sampler checkpoint load must not start a base-model session.")
+
+        service.create_sampling_client_async.assert_awaited_once_with(
+            base_model="base", model_path="trio://sampler/missing"
+        )
+        service.close.assert_awaited_once()
+        service.sampler.close.assert_not_awaited()
+
     async def test_failure_and_cancellation_close_all_acquired_resources(self):
         for failure in (RuntimeError("sampling failed"), asyncio.CancelledError()):
             with self.subTest(failure=failure):

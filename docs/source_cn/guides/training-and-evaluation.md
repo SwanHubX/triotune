@@ -117,7 +117,9 @@ import pytrio
 from triotune.dataset import render_prompt
 
 
-def evaluate_answers(rows, sampler_uri=None):
+def evaluate_answers(rows, sampler_uri):
+    if not sampler_uri:
+        raise ValueError("sampler_uri is required for trained-weight evaluation")
     service = pytrio.ServiceClient()
     sampler = service.create_sampling_client("Qwen/Qwen3.5-4B", model_path=sampler_uri)
     tokenizer = sampler.get_tokenizer()

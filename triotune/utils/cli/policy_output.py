@@ -23,6 +23,10 @@ def _failure_status(error):
     return "interrupted" if isinstance(error, (KeyboardInterrupt, asyncio.CancelledError)) else "failed"
 
 
+def _error_type(error):
+    return type(error.__cause__).__name__ if error.__cause__ is not None else type(error).__name__
+
+
 class PolicyOutput:
     """Track streamed records and write aggregate metrics after a successful run."""
 
@@ -114,7 +118,7 @@ class PolicyOutput:
             status = "completed_with_errors" if self.meta["failed"] else "completed"
             self.meta.update(status=status, finished_at=_now())
             if self.evaluate and self.metrics is not None:
-                metrics = dict(self.metrics)
+                metrics = self._sanitize(_redact(dict(self.metrics)), protected=("status",))
                 metrics.update(
                     status=status,
                     completed=self.meta["completed"],
@@ -127,7 +131,7 @@ class PolicyOutput:
         except BaseException as error:
             self.meta.update(
                 status=_failure_status(error), finished_at=_now(),
-                error=str(error) or type(error).__name__, failed_at=self.position,
+                error=_error_type(error), failed_at=self.position,
                 failed=max(self.meta["failed"], self.meta["attempted"] - self.meta["completed"], 1),
             )
             try:
@@ -156,6 +160,11 @@ class SuiteOutput:
             "started_at": _now(),
             "benchmark": list(self.results),
             "results": self.results,
+            "progress": {
+                "completed_benchmarks": 0,
+                "total_benchmarks": len(items),
+                "current_benchmark": None,
+            },
         }
 
     def _write_run(self):
@@ -194,8 +203,9 @@ class SuiteOutput:
             self.run.update(status=status, finished_at=_now())
             self._write_run()
         except BaseException as error:
+            self.run["progress"]["current_benchmark"] = None
             self.run.update(
-                status=_failure_status(error), finished_at=_now(), error=type(error).__name__,
+                status=_failure_status(error), finished_at=_now(), error=_error_type(error),
             )
             try:
                 if published_metrics:
@@ -208,18 +218,23 @@ class SuiteOutput:
     @contextmanager
     def item(self, item, *, recoverable=()):
         writer = PolicyOutput(item.config, item.rendered, evaluate=True)
+        self.run["progress"]["current_benchmark"] = item.name
+        self._write_run()
         try:
             with writer.open():
                 yield writer
         except BaseException as error:
             self.results[item.name] = writer.summary(relative_to=self.root) | {
-                "status": _failure_status(error), "error": type(error).__name__,
+                "status": _failure_status(error), "error": _error_type(error),
             }
+            self.run["progress"]["completed_benchmarks"] += 1
+            self.run["progress"]["current_benchmark"] = None
             if not isinstance(error, recoverable) or not writer.failure_persisted:
                 raise
-            self.results[item.name]["error"] = str(error)
             self._write_run()
         else:
             self.results[item.name] = writer.summary(relative_to=self.root)
             self.metrics[item.name] = writer.metrics
+            self.run["progress"]["completed_benchmarks"] += 1
+            self.run["progress"]["current_benchmark"] = None
             self._write_run()

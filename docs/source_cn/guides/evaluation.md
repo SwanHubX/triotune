@@ -18,7 +18,7 @@
 | truthful_qa | Hugging Face 的 truthfulqa/truthful_qa | multiple_choice / validation | 真实性知识单选题 | 生成式 MC1 单正确选项准确率 |
 | webshop | 本地准备的 WebShop 官方评测任务 | eval | 多轮购物任务 | 由工作流评分，统计任务成功率和 pass@k |
 
-使用 --benchmark 选择内置基准。除 webshop 外，文本基准可以单独或组合运行，--max-examples 限制每项题数。--benchmark-args 接受逐项 YAML mapping，可配置 subsets、few_shot、max_examples、hub、revision 和受限的 loader_options。C-Eval 与 ARC 默认按注册顺序遍历子集，样本额度耗尽后停止加载。few_shot 目前适用于 MMLU、C-Eval 和 MGSM，示例从对应的 dev 或 train 分片读取，并写入结果 metadata。--continue-on-error true 仅在组合运行中继续可归属到单项的数据、适配或评分错误；采样和写盘错误仍会终止运行。组合评测使用新的输出目录，各项预测和指标写入同名子目录，根目录的 run.json 记录状态，metrics.json 汇总成功项。用 --print-config 查看实际数据来源和分片。
+使用 --benchmark 选择内置基准。除 webshop 外，文本基准可以单独或组合运行，--max-examples 限制每项题数。--benchmark-args 接受逐项 YAML mapping，可配置 subsets、few_shot、max_examples、hub、revision 和受限的 loader_options。C-Eval 与 ARC 默认按注册顺序遍历子集，样本额度耗尽后停止加载。few_shot 目前适用于 MMLU、C-Eval 和 MGSM，示例从对应的 dev 或 train 分片读取，并写入结果 metadata。--continue-on-error true 仅在组合运行中继续可归属到单项的数据、适配或评分错误；采样和写盘错误仍会终止运行。组合评测使用新的输出目录，各项预测和指标写入同名子目录，根目录的 run.json 记录状态和 completed_benchmarks、total_benchmarks、current_benchmark 进度，metrics.json 汇总成功项。用 --print-config 查看实际数据来源和分片。
 
 ~~~bash
 triotune eval --base-model Qwen/Qwen3.5-4B \
