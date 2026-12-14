@@ -9,6 +9,40 @@ from triotune.cli.main import build_parser
 
 
 class CLIConfigTests(unittest.TestCase):
+    def test_sampler_export_options_enable_final_only_export(self) -> None:
+        parser = build_parser()
+        default = build_sft_config(parser.parse_args(["sft"])).checkpoint.sampler
+        self.assertFalse(default.enabled)
+
+        config = build_sft_config(
+            parser.parse_args(
+                ["sft", "--sampler-enabled", "true", "--sampler-save-steps", "0"]
+            )
+        )
+        self.assertTrue(config.checkpoint.sampler.enabled)
+        self.assertEqual(config.checkpoint.sampler.save_every, 0)
+
+        with self.assertRaisesRegex(ValueError, "checkpoint.sampler.save_every"):
+            build_sft_config(parser.parse_args(["sft", "--sampler-save-steps", "-1"]))
+
+    def test_sampler_export_options_override_config_file(self) -> None:
+        parser = build_parser()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            path.write_text(
+                "checkpoint: {sampler: {enabled: true, save_every: 5}}\n",
+                encoding="utf-8",
+            )
+            args = ["sft", "--config", str(path)]
+            saved = build_sft_config(parser.parse_args(args)).checkpoint.sampler
+            self.assertTrue(saved.enabled)
+            self.assertEqual(saved.save_every, 5)
+
+            args += ["--sampler-enabled", "false", "--sampler-save-steps", "0"]
+            overridden = build_sft_config(parser.parse_args(args)).checkpoint.sampler
+            self.assertFalse(overridden.enabled)
+            self.assertEqual(overridden.save_every, 0)
+
     def test_sft_training_evaluation_and_optimizer_options_are_routed(self) -> None:
         config = build_sft_config(
             build_parser().parse_args(

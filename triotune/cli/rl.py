@@ -42,6 +42,7 @@ TRAIN_OPTIONS = {
     "learning_rate": (float, ("optimizer", "learning_rate")),
     "eval_steps": (int, ("evaluation", "steps")),
     "save_steps": (int, ("checkpoint", "save_every")),
+    "sampler_enabled": (bool, ("checkpoint", "sampler", "enabled")),
     "sampler_save_steps": (int, ("checkpoint", "sampler", "save_every")),
     "state_dir": (str, ("checkpoint", "state_dir")),
     "resume_from": (str, ("checkpoint", "resume_from")),
@@ -159,6 +160,13 @@ def add_train_parser(actions, handler, *, agent=False, options=None, algorithm="
             arguments.update(
                 metavar="TEXT",
                 help=f"{name.replace('_', ' ').capitalize()} for the PyTRIO session and saved checkpoints.",
+            )
+        elif name == "sampler_enabled":
+            arguments["help"] = "Enable or disable persistent sampler weight exports."
+        elif name == "sampler_save_steps":
+            arguments["help"] = (
+                "Export sampler weights every N updates and at successful completion. "
+                "Use 0 to export only at completion when sampler exports are enabled."
             )
         train.add_argument("--" + name.replace("_", "-"), default=argparse.SUPPRESS,
                            **arguments)

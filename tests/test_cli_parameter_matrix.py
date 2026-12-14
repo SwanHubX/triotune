@@ -229,6 +229,10 @@ class CLIParameterMatrixTests(unittest.TestCase):
                             )
                             if action.dest in {"display_name", "description"}:
                                 self.assertEqual(config.checkpoint.metadata_kwargs(), {action.dest: value})
+                            elif action.dest == "sampler_enabled":
+                                self.assertTrue(config.checkpoint.sampler.enabled)
+                            elif action.dest == "sampler_save_steps":
+                                self.assertEqual(config.checkpoint.sampler.save_every, int(value))
 
     def test_training_metadata_defaults_and_overrides(self):
         parser = build_parser()

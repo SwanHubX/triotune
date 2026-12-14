@@ -7,13 +7,13 @@
 
 在命令后加上 `--help`，即可查看当前安装版本提供的选项。
 
-- `triotune`：查看可用的子命令和全局选项。
-- `triotune sft`：对模型进行监督微调。
-- `triotune rl train`：训练文本模型，可用 `--algorithm` 选择 13 种算法，包括 11 种 PPO-family 算法（`ppo`、`grpo`、`drgrpo`、`liteppo`、`rloo`、`reinforce`、`reinforce_baseline`、`gspo`、`sapo`、`cispo`、`dapo`）、DPO（`dpo`）和 Prompt OPD（`opd`）。
-- `triotune agent train`：使用 Agent workflow 训练模型，可用 `--algorithm` 选择 12 种算法，包括上面列出的 11 种 PPO-family 算法和同步 Agent OPD（`opd`）。
-- `triotune agent probe`：检查 tokenizer 和聊天模板，也可试运行 Agent workflow。
-- `triotune eval`：评测文本生成结果或由 workflow 评分的 Agent episode。
-- `triotune infer`：生成文本或运行无评分的 Agent episode。
+- triotune：查看可用的子命令和全局选项。
+- triotune sft：对模型进行监督微调。
+- triotune rl train：训练文本模型，可用 --algorithm 选择 13 种算法，包括 11 种 PPO-family 算法（ppo、grpo、drgrpo、liteppo、rloo、reinforce、reinforce_baseline、gspo、sapo、cispo、dapo）、DPO（dpo）和 Prompt OPD（opd）。
+- triotune agent train：使用 Agent workflow 训练模型，可用 --algorithm 选择 12 种算法，包括上面列出的 11 种 PPO-family 算法和同步 Agent OPD（opd）。
+- triotune agent probe：检查 tokenizer 和聊天模板，也可试运行 Agent workflow。
+- triotune eval：评测文本生成结果或由 workflow 评分的 Agent episode。
+- triotune infer：生成文本或运行无评分的 Agent episode。
 
 ## 目录
 
@@ -101,7 +101,9 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --max-length、--completion-only-loss、--assistant-only-loss、--add-eos-token | 序列截断、监督 mask 和 EOS 行为。截断后至少要留下一个监督 token。 |
 | --max-in-flight | 限制排队中的 batch 数，不代表 optimizer 并发更新。 |
 | --eval-steps、--eval-before-train、--eval-after-train、--eval-batch-size、--eval-max-batches | 验证频率、训练前/后验证、每个验证请求的行数和每次验证最多 batch 数。周期验证需要验证数据。 |
-| --save-steps、--state-dir、--resume-from、--weights-from | 训练 checkpoint 保存频率与目录、续训 manifest 或 PyTRIO Train URI，以及 sampler 权重初始化 URI。Train URI 会恢复优化器，并根据 step 和 batch size 推算数据位置。 |
+| --save-steps、--state-dir | 设置 Train checkpoint 的周期保存间隔和训练状态 manifest 的本地保存目录。 |
+| --resume-from、--weights-from | 用 --resume-from 从本地训练状态 manifest 或 PyTRIO Train URI 续训。Train URI 会恢复优化器状态，并根据 step 和 batch size 推算数据位置。用 --weights-from 加载已有的 sampler 权重，并使用新的优化器开始训练。 |
+| --sampler-enabled、--sampler-save-steps | 开启或关闭 sampler 权重导出，并设置保存间隔。开启后，间隔为 0 时只在训练成功结束时导出，为正数时也会每隔指定步数导出。 |
 | --report-to、--run-name、--log-dir、--logging-steps、--record-histograms | SwanLab/TensorBoard/关闭 reporting、运行名、日志目录、写入周期和 TensorBoard 输入长度 histogram。布尔参数使用 true/false。 |
 | --stop-after-step | 在指定 global step 后结束本次训练调用。要从该状态继续训练，需配置并使用兼容的完整训练状态 checkpoint。 |
 | --print-config | 打印有效 SFT 配置，不创建 trainer。 |
@@ -161,7 +163,8 @@ OPD 数据行需要 prompt，且需要有效 teacher 配置。除公共参数外
 | --dataset-info、--dataset-split | 可重复 registry 路径；split 覆盖所有训练数据来源。 |
 | --base-model、--lora-rank | 学生/策略基础模型和 LoRA rank。 |
 | --batch-size、--max-steps、--seed、--learning-rate | 训练 batch、更新步数、seed 和学习率。 |
-| --eval-steps、--save-steps、--sampler-save-steps | 验证、训练状态 checkpoint 和可采样 sampler checkpoint 的保存频率。 |
+| --eval-steps、--save-steps | 验证和 Train checkpoint 的周期保存间隔。 |
+| --sampler-enabled、--sampler-save-steps | 用 `--sampler-enabled true` 开启 sampler 权重导出。间隔为 0 时只在训练成功结束时导出，设为正整数时也会每隔指定步数导出。 |
 | --state-dir、--resume-from、--weights-from | 训练 checkpoint 目录、续训 manifest 或 PyTRIO Train URI，以及 sampler 权重初始化 URI。Agent loop 恢复需要本地 manifest。 |
 | --output-dir、--run-name、--report-to | 运行产物目录、运行名和 reporting 目标。 |
 | --stop-after-step | 在指定更新数后暂停；异步训练暂停须配置完整 checkpoint。 |
@@ -177,7 +180,8 @@ PPO-family 专属 flags：--num-generations、--max-tokens、--eps-clip、--upda
 triotune agent train --algorithm grpo --base-model Qwen/Qwen3.5-4B \
   --train-dataset data/tasks.jsonl \
   --workflow examples.agent.calculator.agent:calculator_workflow \
-  --max-turns 8 --max-generated-tokens 2048 --max-steps 100
+  --max-turns 8 --max-generated-tokens 2048 --max-steps 100 \
+  --sampler-enabled true --sampler-save-steps 0
 
 # YAML 配置完整 Agent workflow 和工具
 triotune agent train --config examples/agent/calculator/config.yaml --print-config
@@ -185,6 +189,8 @@ triotune agent train --config examples/agent/calculator/config.yaml
 ```
 
 Agent 数据行由 workflow 定义，通常包含 task_id 和任务 payload。--workflow 必须是 module:callable，factory 接受 config 与 tokenizer，并返回 AgentRolloutWorkflow。
+
+上面的命令在训练成功结束时导出 sampler 权重。Agent PPO-family 和 Agent OPD 均支持这两个参数。
 
 Agent PPO-family 使用 agent train 的 PPO-family flags 和公共训练参数，另有：
 

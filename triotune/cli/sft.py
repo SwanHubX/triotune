@@ -214,6 +214,20 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
         help="Maximum validation batches per pass; omitted means the full validation set.",
     )
     parser.add_argument("--save-steps", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--sampler-enabled",
+        type=_boolean,
+        metavar="{true,false}",
+        default=argparse.SUPPRESS,
+        help="Enable or disable persistent sampler weight exports.",
+    )
+    parser.add_argument(
+        "--sampler-save-steps",
+        type=int,
+        default=argparse.SUPPRESS,
+        help="Export sampler weights every N updates and at successful completion. "
+        "Use 0 to export only at completion when sampler exports are enabled.",
+    )
     parser.add_argument("--state-dir", default=argparse.SUPPRESS)
     parser.add_argument("--resume-from", default=argparse.SUPPRESS)
     parser.add_argument("--weights-from", default=argparse.SUPPRESS)

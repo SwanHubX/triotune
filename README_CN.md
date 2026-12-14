@@ -170,6 +170,25 @@ uv run triotune sft \
 
 如果要换成自己的数据，可将 --train-dataset 指向本地 JSONL 文件、Hugging Face 数据集 ID，或加上 `ms::` 前缀的 ModelScope 数据集 ID，如果想知道数据集如何构建，可以参考[数据集指南](./docs/source_cn/guides/datasets.md) 。
 
+训练正常完成后，Train 默认保存一次最终权重和优化器状态。checkpoint.save_every: 0 表示关闭周期保存，设为正整数才会在训练中每隔指定步数保存。
+
+用 `--sampler-enabled true` 开启 sampler 权重导出，再用 `--sampler-save-steps 0` 只在训练成功结束时导出一次。
+
+```bash
+uv run triotune sft \
+  --base-model Qwen/Qwen3.5-4B \
+  --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
+  --lora-rank 8 \
+  --batch-size 3 \
+  --max-steps 1 \
+  --eval-before-train false \
+  --eval-after-train false \
+  --save-steps 0 \
+  --sampler-enabled true \
+  --sampler-save-steps 0 \
+  --output-format json
+```
+
 直接使用 PyTRIO Python SDK 创建训练客户端时，可为对应的 TrainingRun 设置显示名称和描述。下面的 `service` 使用方式也适用于其他 PyTRIO 训练流程。
 
 ```python
@@ -183,15 +202,15 @@ training_client = service.create_lora_training_client(
 )
 ```
 
-训练完成后，可在导出 sampler 权重时设置名称和描述。`name` 用于权重标识，`display_name` 和 `description` 用于 PyTRIO 中展示与说明。保存训练状态时，`save_state` 也支持这两个参数。
+从 PyTRIO 0.2.12 起，`sft`、`rl train` 和 `agent train` 的所有训练算法都可以用 `--display-name` 和 `--description` 设置 Session 的显示名称和描述。省略时沿用 PyTRIO 的默认行为。
 
-```python
-saved = training_client.save_weights_for_sampler(
-    name="gsm8k-sft-final",
-    display_name="GSM8K SFT final weights",
-    description="Sampler weights after the final SFT update",
-)
-print(saved.result().path)
+```bash
+uv run triotune sft \
+  --base-model Qwen/Qwen3.5-4B \
+  --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
+  --max-steps 1 \
+  --display-name "SFT demo" \
+  --description "One update on sample data"
 ```
 
 ### 强化学习

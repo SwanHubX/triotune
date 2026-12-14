@@ -74,6 +74,8 @@ SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "eval_batch_size": ("evaluation", "batch_size"),
     "eval_max_batches": ("evaluation", "max_batches"),
     "save_steps": ("checkpoint", "save_every"),
+    "sampler_enabled": ("checkpoint", "sampler", "enabled"),
+    "sampler_save_steps": ("checkpoint", "sampler", "save_every"),
     "state_dir": ("checkpoint", "state_dir"),
     "resume_from": ("checkpoint", "resume_from"),
     "weights_from": ("checkpoint", "weights_from"),

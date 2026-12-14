@@ -166,6 +166,25 @@ uv run triotune sft \
 
 To use your own data, pass a local JSONL file, a Hugging Face dataset ID, or a ModelScope dataset ID prefixed with `ms::` to `--train-dataset`. See the [dataset guide](./docs/source_en/guides/datasets.md) for how to build a dataset.
 
+When training completes successfully, Triotune saves a final training checkpoint with model weights and optimizer state. Set `checkpoint.save_every` to 0 to disable periodic saves, or to a positive integer to save at that update interval.
+
+Use `--sampler-enabled true` to enable sampler weight export and `--sampler-save-steps 0` to export once at successful completion.
+
+```bash
+uv run triotune sft \
+  --base-model Qwen/Qwen3.5-4B \
+  --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
+  --lora-rank 8 \
+  --batch-size 3 \
+  --max-steps 1 \
+  --eval-before-train false \
+  --eval-after-train false \
+  --save-steps 0 \
+  --sampler-enabled true \
+  --sampler-save-steps 0 \
+  --output-format json
+```
+
 When you create a training client with the PyTRIO Python SDK, set the display name and description for its TrainingRun. The same pattern applies to other PyTRIO training workflows.
 
 ```python
@@ -179,15 +198,15 @@ training_client = service.create_lora_training_client(
 )
 ```
 
-After training, set a name and description when exporting sampler weights. `name` identifies the weight artifact, while `display_name` and `description` provide its label and details in PyTRIO. The `save_state` method also accepts `display_name` and `description` when saving training state.
+With PyTRIO 0.2.12 or newer, every training algorithm available through `sft`, `rl train`, and `agent train` supports `--display-name` and `--description` for the PyTRIO service session. Omit these flags to use PyTRIO's defaults.
 
-```python
-saved = training_client.save_weights_for_sampler(
-    name="gsm8k-sft-final",
-    display_name="GSM8K SFT final weights",
-    description="Sampler weights after the final SFT update",
-)
-print(saved.result().path)
+```bash
+uv run triotune sft \
+  --base-model Qwen/Qwen3.5-4B \
+  --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
+  --max-steps 1 \
+  --display-name "SFT demo" \
+  --description "One update on sample data"
 ```
 
 ### Reinforcement learning
