@@ -1,3 +1,4 @@
+# Fixed prompt/completion supervision; no dataset download or network reporter.
 model:
   name: Qwen/Qwen3.5-4B
   lora_rank: 8
@@ -12,12 +13,22 @@ data:
   completion_only_loss: true
   chat_template_kwargs: {enable_thinking: false}
 execution:
+  # Keep requests serialized to make this acceptance baseline easy to inspect.
   max_in_flight: 1
+evaluation:
+  before_train: true
+  after_train: true
+  steps: 0
+  batch_size: 2
+  max_batches: 1
 checkpoint:
   save_every: 0
+  # Keep the minimal baseline to one sampler export after successful training.
   sampler:
     enabled: true
     save_every: 0
+    # Null delegates the exported checkpoint lifetime to PyTRIO.
+    ttl_seconds: null
 reporting:
-  report_to: swanlab
+  report_to: null
   logging_steps: 1
