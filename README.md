@@ -59,7 +59,7 @@ pip install triotune
 trio login
 ```
 
-When using PyTRIO for the first time, get an API key from the [dashboard](https://pytrio.com/dashboard) and set it in your shell with export PYTRIO_API_KEY="YOUR_API_KEY". See [Environment variable configuration](https://docs.pytrio.com/guide/advanced/configuration) for details.
+When setting up PyTRIO for the first time, get an API key and set it in your shell with export PYTRIO_API_KEY="YOUR_API_KEY". [PyTRIO dashboard](https://pytrio.com/dashboard) · [Environment variable configuration](https://docs.pytrio.com/guide/advanced/configuration)
 
 ### Install from source
 
@@ -164,7 +164,7 @@ uv run triotune sft \
   --output-format json
 ```
 
-To use your own data, pass a local JSONL file, a Hugging Face dataset ID, or a ModelScope dataset ID prefixed with ms:: to --train-dataset. See the [dataset guide](./docs/source_en/guides/datasets.md) for how to build a dataset.
+To use your own data, pass a local JSONL file, a Hugging Face dataset ID, or a ModelScope dataset ID prefixed with ms:: to --train-dataset. [Dataset preparation guide](./docs/source_en/guides/datasets.md)
 
 When training completes successfully, Triotune saves a final training checkpoint with model weights and optimizer state. Set checkpoint.save_every to 0 to disable periodic saves, or to a positive integer to save at that update interval.
 
@@ -185,7 +185,7 @@ uv run triotune sft \
   --output-format json
 ```
 
-When you create a training client with the PyTRIO Python SDK, set the display name and description for its TrainingRun. The same pattern applies to other PyTRIO training workflows.
+When you create a training client directly with the PyTRIO Python SDK, you can set the display name and description for its TrainingRun. The same ServiceClient pattern applies to other PyTRIO training workflows.
 
 ```python
 import pytrio
@@ -256,7 +256,7 @@ agent.async_rollouts=false in its configuration to collect each batch before upd
 | Direct preference optimization (DPO) | dpo | [Preference training](./docs/source_en/tutorials/dpo-preference-training.md) |
 | On-policy distillation (OPD) | opd | [Prompt distillation](./docs/source_en/tutorials/opd-distillation.md) |
 | AgentRL | PPO-family selectors or synchronous Agent OPD | [AgentRL CLI](./docs/source_en/interfaces/cli.md#agent-train-agentrl-training) |
-| GiGPO | WebShop recipe | [GiGPO training](./examples/gigpo/README.md) |
+| GiGPO | WebShop | [GiGPO training](./examples/gigpo/README.md) |
 
 ## 🧩 Asynchronous training flow diagram
 
@@ -307,7 +307,7 @@ uv run triotune infer \
 
 To run unscored agent episodes, set the task type to agent and supply a task dataset and a workflow. The CLI records tool interactions and generated responses. See 👉 the [inference CLI and agent example](./docs/source_en/interfaces/cli.md#infer-text-generation-and-unscored-agent-runs).
 
-When creating a service client with the PyTRIO Python SDK, set the display name and description for its service session. The session is created when the client makes a request.
+When you create a service client with the PyTRIO Python SDK, you can set the display name and description for its service session. The client creates the session when it makes a request that needs one.
 
 ```python
 import pytrio
