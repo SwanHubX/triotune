@@ -20,6 +20,18 @@ import yaml
 from ..api.cli_args import SFTConfig
 from ..utils.config import load_yaml_config
 
+
+def _boolean(value: str) -> bool:
+    """Parse an explicit true/false CLI value without Python truthiness traps."""
+
+    normalized = value.strip().lower()
+    if normalized == "true":
+        return True
+    if normalized == "false":
+        return False
+    raise argparse.ArgumentTypeError("value must be true or false")
+
+
 SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "base_model": ("model", "name"),
     "lora_rank": ("model", "lora_rank"),
@@ -73,8 +85,6 @@ SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "logging_steps": ("reporting", "logging_steps"),
     "record_histograms": ("reporting", "record_histograms"),
     "output_dir": ("output", "output_dir"),
-    "output_root": ("output", "root_dir"),
-    "output_enabled": ("output", "enabled"),
 }
 
 _DATASET_ROLE_OVERRIDES: dict[str, dict[str, str]] = {

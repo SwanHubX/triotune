@@ -217,6 +217,10 @@ PYTHONPATH=. uv run --extra ppo triotune agent train \
   --set checkpoint.sampler.enabled=true
 ```
 
+The recipe enables asynchronous rollout prefetch. Set
+`agent.async_rollouts=false` in its configuration to collect each batch before updating the policy.
+[Calculator tutorial](./docs/source_en/services/agentrl/index.md#minimal-runnable-recipe)
+
 - **[WebShop](./examples/agent/webshop-tcod/README.md)** covers shopping agents, GRPO teacher model training, and Agent OPD.
 - **[GiGPO](./examples/gigpo/README.md)** uses the GiGPO algorithm to compute advantages separately for each group in the WebShop environment.
 - **[ReViSQL](./examples/agent/revisql/README.md)** trains and evaluates text-to-SQL agents using query execution results as rewards.

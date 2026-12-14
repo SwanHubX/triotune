@@ -221,6 +221,7 @@ PYTHONPATH=. uv run --extra ppo triotune agent train \
   --set checkpoint.sampler.enabled=true
 ```
 
+配方默认开启异步 rollout 预取。在配置中设置 `agent.async_rollouts=false`，即可在每次策略更新前先采集该批数据。[Calculator 教程](./docs/source_cn/services/agentrl/index.md#可运行示例)
 
 - **[WebShop](./examples/agent/webshop-tcod/README.md)** 涵盖购物 Agent、GRPO 教师模型训练和 Agent OPD。 
 - **[GiGPO](./examples/gigpo/README.md)** 使用 GiGPO 算法在 WebShop 环境中按组隔离计算优势。 

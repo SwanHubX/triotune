@@ -55,7 +55,8 @@ class AsyncTrainCLITests(unittest.TestCase):
                 "--print-config",
                 "--set",
                 "agent.max_policy_staleness=2",
-                "--no-async-rollouts",
+                "--set",
+                "agent.async_rollouts=false",
             )
             self.assertEqual(code, 0, error)
             config = yaml.safe_load(output)
@@ -144,7 +145,9 @@ class AsyncTrainCLITests(unittest.TestCase):
             self.assertEqual(
                 yaml.safe_load(output)["rollout_schedule"]["mode"], "async"
             )
-            code, _, error = self.invoke(*resumed, "--no-async-rollouts")
+            code, _, error = self.invoke(
+                *resumed, "--set", "agent.async_rollouts=false"
+            )
             self.assertEqual(code, 1)
             self.assertIn("schedule does not match", error)
             code, _, error = self.invoke(*resumed)

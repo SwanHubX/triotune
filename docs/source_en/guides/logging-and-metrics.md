@@ -6,7 +6,7 @@ Start with the run directory to see which settings took effect, where the run st
 
 ## Training runs
 
-With automatic output enabled, Triotune creates a directory under `output/<algorithm>/<run-id>/`, relative to the working directory. Use `output.root_dir` or `TRIOTUNE_OUTPUT_DIR` to change the root. An explicit `output.output_dir` selects the exact run directory and requires it to be empty. [CLI reference](../interfaces/cli.md)
+Triotune creates a directory under `output/<algorithm>/<run-id>/`, relative to the working directory. An explicit `output.output_dir` selects the exact run directory and requires it to be empty. [CLI reference](../interfaces/cli.md)
 
 | File | What to look for |
 | --- | --- |

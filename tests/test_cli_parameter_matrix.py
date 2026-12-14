@@ -406,7 +406,7 @@ class CLIParameterMatrixTests(unittest.TestCase):
                         args = ["agent", "probe", "--base-model", "model"]
                         if live:
                             args.extend([
-                                "--live", "--dataset", "tasks.jsonl",
+                                "--live", "true", "--dataset", "tasks.jsonl",
                                 "--workflow", WORKFLOW,
                             ])
                         if action.dest == "config":
@@ -415,6 +415,8 @@ class CLIParameterMatrixTests(unittest.TestCase):
                             value = "agent.max_concurrency=2"
                         if action.dest == "checkpoint" and live:
                             value = "trio://sampler/example"
+                        if action.dest == "live":
+                            value = "true"
                         args.append(option)
                         if value is not None:
                             args.append(value)

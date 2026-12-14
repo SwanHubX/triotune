@@ -169,7 +169,7 @@ class ProbeConfigTests(unittest.TestCase):
             client.assert_not_called()
 
     def test_live_probe_requires_tasks_and_caps_limit(self):
-        for args in (("--live",), ("--live", "--limit", "11")):
+        for args in (("--live", "true"), ("--live", "true", "--limit", "11")):
             code, _, error = invoke("agent", "probe", "--base-model", "test", *args)
             self.assertEqual(code, 1)
             self.assertTrue("requires --dataset" in error or "at most" in error)

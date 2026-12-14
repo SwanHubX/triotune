@@ -18,7 +18,7 @@ from typing import Any
 from ..dataset.sources import load_dataset_bundle, load_dataset_source
 from ..trainer import SFTTrainer
 from ..trainer.sft.state import SFTState
-from .config import build_sft_config, render_config
+from .config import _boolean, build_sft_config, render_config
 
 # ---------------------------------------------------------------------------
 # Parser construction
@@ -51,17 +51,6 @@ def _json_mapping(value: str) -> dict[str, str]:
     ):
         raise argparse.ArgumentTypeError("dataset columns must map strings to strings")
     return parsed
-
-
-def _boolean(value: str) -> bool:
-    """Parse an explicit true/false CLI value without Python truthiness traps."""
-
-    normalized = value.strip().lower()
-    if normalized == "true":
-        return True
-    if normalized == "false":
-        return False
-    raise argparse.ArgumentTypeError("value must be true or false")
 
 
 def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
@@ -97,7 +86,8 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--dataset-shuffle",
-        action=argparse.BooleanOptionalAction,
+        type=_boolean,
+        metavar="{true,false}",
         default=argparse.SUPPRESS,
         help=argparse.SUPPRESS,
     )
@@ -262,18 +252,6 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
         "--output-dir",
         default=argparse.SUPPRESS,
         help="Use this exact directory for run artifacts.",
-    )
-    parser.add_argument(
-        "--output-root",
-        default=argparse.SUPPRESS,
-        help="Create a new <algorithm>/<run-id> directory under this root.",
-    )
-    parser.add_argument(
-        "--no-output",
-        action="store_false",
-        dest="output_enabled",
-        default=argparse.SUPPRESS,
-        help="Disable automatic run artifacts and default metric history.",
     )
     parser.add_argument("--debug", action="store_true", default=argparse.SUPPRESS)
     parser.set_defaults(command_handler=run)

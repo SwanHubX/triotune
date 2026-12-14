@@ -111,7 +111,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --stop-after-step | 在指定 global step 后结束本次训练调用。要从该状态继续训练，需配置并使用兼容的完整训练状态 checkpoint。 |
 | --print-config | 打印有效 SFT 配置，不创建 trainer。 |
 | --output-format、--result-path | 终端结果格式为 text 或 json；可将最终 SFTState 写到 JSON 文件。 |
-| --output-dir、--output-root、--no-output | 使用精确产物目录、在 root 下新建运行目录，或关闭自动 run artifacts。 |
+| --output-dir | 指定精确产物目录。省略时，run artifacts 写入当前工作目录下的 `output/<algorithm>/<run-id>`。 |
 
 --dataset 是隐藏的旧式训练数据别名；--dataset-split、--dataset-max-examples、--dataset-shuffle、--eval-dataset、--eval-dataset-split、--eval-max-examples 也是隐藏的兼容别名，分别映射到训练数据 split/样本数/shuffle 和验证数据路径/split/样本数。新脚本建议使用上表中的 train/valid 参数。
 
@@ -170,9 +170,9 @@ OPD 数据行需要 prompt，且需要有效 teacher 配置。除公共参数外
 | --state-dir、--resume-from、--weights-from | 训练 checkpoint 目录、续训 manifest 或 PyTRIO Train URI，以及 sampler 权重初始化 URI。Agent loop 恢复需要本地 manifest。 |
 | --output-dir、--run-name、--report-to | 运行产物目录、运行名和 reporting 目标。 |
 | --stop-after-step | 在指定更新数后暂停；异步训练暂停须配置完整 checkpoint。 |
-| --async-rollouts、--no-async-rollouts | PPO-family 开启/关闭 rollout prefetch；DPO、OPD 不支持。capacity 和 staleness 在配置中设为 rollout.rollout_prefetch_capacity、rollout.max_policy_staleness。 |
+| --async-rollouts | 开启 rollout prefetch。 |
 
-PPO-family 专属 flags：--num-generations、--max-tokens、--eps-clip、--update-epochs、--kl-coef、--critic-enabled/--no-critic-enabled、--reward module:callable。reward factory 使用 module:callable 形式，并返回 reward callable。
+PPO-family 专属 flags：--num-generations、--max-tokens、--eps-clip、--update-epochs、--kl-coef、--critic-enabled true/false、--reward module:callable。reward factory 使用 module:callable 形式，并返回 reward callable。
 
 --report-to 的可用值由 reporting 配置支持范围决定；通常为 swanlab、tensorboard 或 none。更细粒度的 actor、optimizer、rollout、evaluation 和 checkpoint 字段可放在配置文件对应 section，或通过 --set 传入。
 
@@ -203,7 +203,7 @@ Agent PPO-family 使用 agent train 的 PPO-family flags 和公共训练参数�
 | --max-generated-tokens | 每个 episode 累计生成 token 上限。 |
 | --max-context-tokens | 每次请求允许的上下文 token 上限。 |
 | --sampling-timeout、--tool-timeout、--episode-timeout | 采样、单次工具调用和整个 episode 的超时秒数。 |
-| --async-rollouts、--no-async-rollouts | PPO-family 可用的采样流水线。complete checkpoint 模式最多允许一个预取槽；异步暂停需要完整 checkpoint。 |
+| --async-rollouts | 开启 rollout prefetch。 |
 
 其他 Agent 异步设置通过 YAML 或 --set：agent.rollout_prefetch_capacity 和 agent.max_policy_staleness。为了恢复一致性，resume 时 workflow factory/settings、训练算法和 async schedule 必须匹配保存的 manifest。
 
@@ -230,12 +230,12 @@ triotune agent probe --base-model Qwen/Qwen3.5-4B --tokenizer local/tokenizer --
 显式 live probe 才会加载 task 数据、sampling policy 和 workflow；任务数最多 10：
 
 ```bash
-triotune agent probe --live --base-model Qwen/Qwen3.5-4B \
+triotune agent probe --live true --base-model Qwen/Qwen3.5-4B \
   --dataset data/tasks.jsonl --dataset-split test --limit 2 \
   --workflow examples.agent.calculator.agent:calculator_workflow
 ```
 
-可用参数：--config、--set、--print-config、--base-model、--checkpoint、--dataset、--dataset-split、--dataset-info、--seed、--workflow、--max-concurrency、--trace、Agent 的 turn/token/context/timeout 参数、--live/--no-live、--limit 和 --tokenizer。--checkpoint 只能是 sampler URI，且只适用于 live 模式；live probe 使用策略 tokenizer，不能同时传 --tokenizer。Probe 不做 optimizer update。
+可用参数：--config、--set、--print-config、--base-model、--checkpoint、--dataset、--dataset-split、--dataset-info、--seed、--workflow、--max-concurrency、--trace、Agent 的 turn/token/context/timeout 参数、--live true/false、--limit 和 --tokenizer。live 默认 false。--checkpoint 只能是 sampler URI，且只适用于 --live true；live probe 使用策略 tokenizer，不能同时传 --tokenizer。Probe 不做 optimizer update。
 
 ## 文本推理与无评分 Agent 运行
 

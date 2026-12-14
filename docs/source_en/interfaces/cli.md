@@ -111,7 +111,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --stop-after-step | End the current training call after the specified global step. Resuming later requires a compatible full training-state checkpoint. |
 | --print-config | Print the effective SFT configuration without constructing a trainer. |
 | --output-format, --result-path | Print text or JSON results; optionally write the final SFTState to a JSON file. |
-| --output-dir, --output-root, --no-output | Use an exact artifact directory, create a new run directory under a root, or disable automatic run artifacts. |
+| --output-dir | Use an exact artifact directory. Without this option, run artifacts are created under `output/<algorithm>/<run-id>` relative to the current working directory. |
 
 --dataset is a hidden legacy alias for the training dataset. Other hidden compatibility aliases are --dataset-split, --dataset-max-examples, --dataset-shuffle, --eval-dataset, --eval-dataset-split, and --eval-max-examples. They map to the training data split/sample limit/shuffle and validation data path/split/sample limit, respectively. New scripts should use the train/valid options listed above.
 
@@ -170,9 +170,9 @@ See how to prepare prompt-only rows, choose the token budget, and read validatio
 | --state-dir, --resume-from, --weights-from | Training checkpoint directory, resume manifest or PyTRIO Train URI, and sampler-weight initialization URI. Agent loop resume requires a local manifest. |
 | --output-dir, --run-name, --report-to | Run artifact directory, run name, and reporting target. |
 | --stop-after-step | End the current run after the specified update count. Resuming requires a compatible full training-state checkpoint; an asynchronous PPO pause requires one. |
-| --async-rollouts, --no-async-rollouts | Enable/disable rollout prefetch for PPO-family algorithms. DPO and OPD do not support it. Configure capacity and staleness as rollout.rollout_prefetch_capacity and rollout.max_policy_staleness. |
+| --async-rollouts | Enable rollout prefetch. |
 
-PPO-family-specific options are --num-generations, --max-tokens, --eps-clip, --update-epochs, --kl-coef, --critic-enabled/--no-critic-enabled, and --reward module:callable. The reward factory must return a reward callable.
+PPO-family-specific options are --num-generations, --max-tokens, --eps-clip, --update-epochs, --kl-coef, --critic-enabled true/false, and --reward module:callable. The reward factory must return a reward callable.
 
 The report target is validated by the reporting configuration; supported values are generally swanlab, tensorboard, and none. More detailed actor, optimizer, rollout, evaluation, and checkpoint fields can be set in the corresponding YAML sections or with --set.
 
@@ -203,7 +203,7 @@ Agent PPO-family uses the PPO-family and common training options above, plus:
 | --max-generated-tokens | Maximum generated tokens per episode. |
 | --max-context-tokens | Maximum context tokens per request. |
 | --sampling-timeout, --tool-timeout, --episode-timeout | Time limits in seconds for sampling, an individual tool call, and a complete episode. |
-| --async-rollouts, --no-async-rollouts | PPO-family rollout pipeline. Complete-checkpoint mode allows at most one prefetch slot; an async pause requires a complete checkpoint. |
+| --async-rollouts | Enable rollout prefetch. |
 
 Set other Agent scheduling values in YAML or with --set: agent.rollout_prefetch_capacity and agent.max_policy_staleness. For resume, the workflow factory/settings, algorithm, and async schedule must match the saved manifest.
 
@@ -230,12 +230,12 @@ triotune agent probe --base-model Qwen/Qwen3.5-4B --tokenizer local/tokenizer --
 Only an explicit live probe loads task data, a sampling policy, and a workflow. It is limited to 10 tasks:
 
 ```bash
-triotune agent probe --live --base-model Qwen/Qwen3.5-4B \
+triotune agent probe --live true --base-model Qwen/Qwen3.5-4B \
   --dataset data/tasks.jsonl --dataset-split test --limit 2 \
   --workflow examples.agent.calculator.agent:calculator_workflow
 ```
 
-Available options: --config, --set, --print-config, --base-model, --checkpoint, --dataset, --dataset-split, --dataset-info, --seed, --workflow, --max-concurrency, --trace, Agent turn/token/context/timeout options, --live/--no-live, --limit, and --tokenizer. --checkpoint must be a sampler URI and is only used in live mode. Live probes use the sampling policy tokenizer, so --tokenizer cannot be supplied with --live. Probe does not perform optimizer updates.
+Available options: --config, --set, --print-config, --base-model, --checkpoint, --dataset, --dataset-split, --dataset-info, --seed, --workflow, --max-concurrency, --trace, Agent turn/token/context/timeout options, --live true/false, --limit, and --tokenizer. Live mode defaults to false. --checkpoint must be a sampler URI and is only used in live mode. Live probes use the sampling policy tokenizer, so --tokenizer cannot be supplied with --live true. Probe does not perform optimizer updates.
 
 ## infer: text generation and unscored Agent runs
 

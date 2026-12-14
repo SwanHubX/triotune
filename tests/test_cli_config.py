@@ -274,42 +274,30 @@ optimizer: {learning_rate: 0.0001}
         with self.assertRaises(SystemExit):
             build_parser().parse_args(["sft", "config.yaml"])
 
-    def test_output_options_override_automatic_defaults(self) -> None:
-        namespace = build_parser().parse_args(
-            [
-                "sft",
-                "--base-model",
-                "example/model",
-                "--dataset",
-                "data.jsonl",
-                "--output-dir",
-                "/workspace/run",
-                "--output-root",
-                "/workspace/runs",
-                "--no-output",
-            ]
-        )
-
-        with self.assertRaisesRegex(ValueError, "cannot both be set"):
-            build_sft_config(namespace)
-
-    def test_output_directory_and_root_have_distinct_routes(self) -> None:
+    def test_output_directory_selects_an_exact_run_directory(self) -> None:
         exact = build_sft_config(
             build_parser().parse_args(
                 ["sft", "--output-dir", "/workspace/run"]
             )
         )
-        automatic = build_sft_config(
-            build_parser().parse_args(
-                ["sft", "--output-root", "/workspace/runs", "--no-output"]
-            )
-        )
 
         self.assertEqual(exact.output.output_dir, "/workspace/run")
         self.assertIsNone(exact.output.root_dir)
-        self.assertEqual(automatic.output.root_dir, "/workspace/runs")
+        self.assertTrue(exact.output.enabled)
+
+    def test_output_root_and_output_toggle_are_not_cli_options(self) -> None:
+        parser = build_parser()
+
+        for option in ("--output-root", "--output-enabled", "--no-output"):
+            with self.subTest(option=option), self.assertRaises(SystemExit):
+                parser.parse_args(["sft", option, "false"])
+
+    def test_automatic_output_uses_default_root(self) -> None:
+        automatic = build_sft_config(build_parser().parse_args(["sft"]))
+
         self.assertIsNone(automatic.output.output_dir)
-        self.assertFalse(automatic.output.enabled)
+        self.assertIsNone(automatic.output.root_dir)
+        self.assertTrue(automatic.output.enabled)
 
 
 if __name__ == "__main__":

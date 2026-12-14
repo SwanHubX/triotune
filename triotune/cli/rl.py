@@ -21,6 +21,7 @@ from ..utils.checkpoint import (
     training_limit,
 )
 from .config import (
+    _boolean,
     _config_path,
     _resolve_file_paths,
     _set_nested,
@@ -146,14 +147,14 @@ def add_train_parser(actions, handler, *, agent=False, options=None, algorithm="
     train.add_argument("--stop-after-step", type=int)
     train.add_argument("--algorithm", choices=algorithms, default=argparse.SUPPRESS)
     if algorithm in PPOConfig.ALGORITHMS:
-        train.add_argument("--async-rollouts", action=argparse.BooleanOptionalAction,
-                           default=argparse.SUPPRESS, help="Enable or disable rollout prefetch.")
+        train.add_argument("--async-rollouts", action="store_true",
+                           default=argparse.SUPPRESS, help="Enable asynchronous rollout prefetch.")
     for name in DATA_OPTIONS:
         train.add_argument("--" + name.replace("_", "-"), action="append", default=argparse.SUPPRESS)
     train.add_argument("--dataset-split", default=argparse.SUPPRESS,
                        help="Split override for all training dataset sources.")
     for name, (kind, _) in (TRAIN_OPTIONS | _algorithm_options(algorithm, agent=agent) | (options or {})).items():
-        arguments = {"action": argparse.BooleanOptionalAction} if kind is bool else {"type": kind}
+        arguments = {"type": _boolean, "metavar": "{true,false}"} if kind is bool else {"type": kind}
         if name in {"display_name", "description"}:
             arguments.update(
                 metavar="TEXT",
