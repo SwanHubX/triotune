@@ -3,7 +3,7 @@
 [English](../../source_en/interfaces/cli.md)
 [文档目录](../index.md)
 
-运行配方时，可以用本页查找命令参数。第一次使用时，先创建样本文件，再预览配置或运行一次带评分的预测。[用自己的数据训练](../guides/datasets.md#用自己的数据训练) · [理解参数覆盖](./configuration.md#保存并预览配方) · [运行文本评测](../guides/training-and-evaluation.md#文本评测)
+本页介绍 CLI 命令参数。第一次使用时，可以先[创建样本数据并训练](../guides/datasets.md#用自己的数据训练)，再[预览配置覆盖](./configuration.md#保存并预览配方)或[运行文本评测](../guides/training-and-evaluation.md#文本评测)。
 
 帮助输出会列出当前安装版本实际支持的命令。
 

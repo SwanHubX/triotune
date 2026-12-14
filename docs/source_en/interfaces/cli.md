@@ -3,7 +3,7 @@
 [中文](../../source_cn/interfaces/cli.md)
 [Documentation index](../index.md)
 
-Use this page to look up flags while running a recipe. If you are starting from an empty directory, create sample files first, then preview the settings or try a scored prediction. [Train on your own data](../guides/datasets.md#train-on-your-own-data) · [Understand configuration overrides](./configuration.md#save-and-preview-a-recipe) · [Run a text evaluation](../guides/training-and-evaluation.md#text-evaluation)
+Use this page to look up command flags. If you are starting from an empty directory, first [create and train on sample data](../guides/datasets.md#train-on-your-own-data), then [preview configuration overrides](./configuration.md#save-and-preview-a-recipe) or [run a text evaluation](../guides/training-and-evaluation.md#text-evaluation).
 
 The help output reflects the commands available in your installed version.
 

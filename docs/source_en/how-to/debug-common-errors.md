@@ -2,9 +2,9 @@
 
 [中文](../../source_cn/how-to/debug-common-errors.md) · [Documentation index](../index.md)
 
-When a run fails, check the stage where it stopped. A configuration preview checks how options are parsed. A local dataset preflight checks the file and row formats. A short remote run then exercises credentials, model access, and the tokenizer. [Preview a recipe](../interfaces/configuration.md#save-and-preview-a-recipe) · [Validate local rows](../guides/datasets.md#train-on-your-own-data)
+When a run fails, check the stage where it stopped. Use the [configuration preview](../interfaces/configuration.md#save-and-preview-a-recipe) to check how options are parsed, then [validate local data rows](../guides/datasets.md#train-on-your-own-data) before a short remote run exercises credentials, model access, and the tokenizer.
 
-If the preview and local data checks pass, run the PyTRIO status and model-list commands in the same environment as the trainer. For a failed run with artifacts, open the run record and training log to find the last completed step and the first reported error. [Check service access](../get-started/installation.md#check-the-service-and-model-access) · [Inspect run artifacts](../guides/logging-and-metrics.md#training-runs)
+If the preview and local data checks pass, run the PyTRIO status and model-list commands in the same environment as the trainer, as described in [service access](../get-started/installation.md#check-the-service-and-model-access). For a failed run with artifacts, use the [run artifact guide](../guides/logging-and-metrics.md#training-runs) to find the last completed step and first reported error.
 
 | Symptom | Check |
 | --- | --- |

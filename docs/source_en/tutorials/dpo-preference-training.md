@@ -89,7 +89,7 @@ uv run python dpo_demo.py
 
 ## Check the result
 
-Check for one optimizer update and a sampler URI in the run artifacts. The validation metrics eval/reward_accuracy and eval/reward_margin describe how the trained policy ranks the supplied pairs relative to the reference. Score generated answers with standalone evaluation to measure task accuracy. [Find metrics and outputs](../guides/logging-and-metrics.md) · [Standalone evaluation](../guides/training-and-evaluation.md)
+Check the run artifacts for one optimizer update and a sampler URI. The validation metrics eval/reward_accuracy and eval/reward_margin describe how the trained policy ranks the supplied pairs relative to the reference. To measure task accuracy, score generated answers with [standalone evaluation](../guides/training-and-evaluation.md).
 
 ## Try a registered dataset
 
@@ -104,9 +104,9 @@ uv run triotune rl train --algorithm dpo \
   --output-dir output/dpo-orca-demo
 ```
 
-## Use the full GSM8K recipe
+## Run the full GSM8K DPO script
 
-The GSM8K preparation code builds synthetic pairs by changing the final number in a reference answer. It writes data/gsm8k_dpo_train.jsonl and data/gsm8k_dpo_test.jsonl. These pairs exercise the preference pipeline. For an application, use pairs that represent the behavior you want the model to learn. The repository YAML enables SwanLab, which you can configure or turn off with reporting.report_to set to null. [Prepare GSM8K preference pairs](../algorithms/dpo.md#prepare-gsm8k-data) · [Reference model and objective](../algorithms/dpo.md#reference-and-preference-objective)
+The [GSM8K data preparation section](../algorithms/dpo.md#prepare-gsm8k-data) builds synthetic pairs by changing the final number in a reference answer and writes data/gsm8k_dpo_train.jsonl and data/gsm8k_dpo_test.jsonl. These pairs exercise the preference pipeline. For an application, use pairs that represent the behavior you want the model to learn. The repository YAML enables SwanLab, which you can configure or turn off with reporting.report_to set to null. The [reference model and objective section](../algorithms/dpo.md#reference-and-preference-objective) explains how DPO uses those pairs.
 
 ```bash
 uv run python examples/dpo/gsm8k_dpo.py \

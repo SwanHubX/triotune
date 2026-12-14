@@ -66,7 +66,7 @@ Check that optimizer.learning_rate is 0.00005 and training.max_steps is 1. Remov
 | checkpoint.resume_from | Restore from a local manifest or PyTRIO Train checkpoint URI. Train URIs restore optimizer state and infer step/data position from URI and batch size. |
 | checkpoint.weights_from | Requires PyTRIO >=0.2.12. Initialize a new training client from a `trio://` sampler-weight URI. Optimizer and runtime state start from zero; it cannot be combined with checkpoint.resume_from. |
 
-To find the complete set of flags and defaults for a command, use its help and check the effective configuration for your recipe. [CLI reference](./cli.md) · [Weight exports and training state](../guides/checkpoint-resume.md)
+To find all flags and defaults, check the command's [CLI reference](./cli.md) and compare them with the effective configuration. For sampler exports and resumable training state, see [weight exports and training state](../guides/checkpoint-resume.md).
 
 ## Python configuration
 
@@ -75,7 +75,7 @@ PPO-family configuration supports two patterns:
 - Start with PPOConfig.for_algorithm("grpo", ...) when you want preset defaults and then selected overrides.
 - Use PPOConfig(...) when you want a complete explicit configuration. In this form, choose behavior through module fields such as actor and critic settings; do not assume the algorithm selector from a recipe YAML is applied automatically.
 
-DPO and OPD use their corresponding config classes. See [PPO-family selection](../algorithms/ppo-family.md), [DPO](../algorithms/dpo.md), and [OPD](../algorithms/opd.md) for behavior-specific fields.
+DPO and OPD use their corresponding config classes. The [algorithm guides](../algorithms/index.md) explain the behavior-specific fields for each method.
 
 ## Configuration paths
 

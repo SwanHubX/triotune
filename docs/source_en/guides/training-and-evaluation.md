@@ -52,7 +52,7 @@ PYTHONPATH=. uv run triotune eval \
   --output-dir output/eval/calculator
 ```
 
-The scorer requires a successful calculator call and a correct final answer. Open the prediction records to inspect the tool calls. In the aggregate metrics, pass@1 estimates success on one attempt, and pass@2 estimates success within two attempts. The number of attempts per task must cover the largest requested k. When benchmarking a trained agent, use tasks held out from training. [Calculator workflow and scorer](../../../examples/agent/calculator/agent.py) · [WebShop evaluation](../../../examples/agent/webshop-tcod/eval/README.md)
+The scorer requires a successful calculator call and a correct final answer. Open the prediction records to inspect the tool calls. In the aggregate metrics, pass@1 estimates success on one attempt, and pass@2 estimates success within two attempts. The number of attempts per task must cover the largest requested k. When benchmarking a trained agent, use tasks held out from training. See the [Calculator workflow and scorer](../../../examples/agent/calculator/agent.py) for its implementation, and the [WebShop evaluation script](../../../examples/agent/webshop-tcod/eval/README.md) for a larger example.
 
 ## Results
 

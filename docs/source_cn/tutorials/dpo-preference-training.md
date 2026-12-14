@@ -89,7 +89,7 @@ uv run python dpo_demo.py
 
 ## 检查结果
 
-在运行产物中确认完成一次优化更新并生成 sampler URI。验证指标 eval/reward_accuracy 和 eval/reward_margin 描述策略相对于参考模型对给定偏好对的排序。要衡量生成回答的任务正确率，再运行一次独立评测。 [检查指标和运行产物](../guides/logging-and-metrics.md) · [独立评测](../guides/training-and-evaluation.md)
+在运行产物中确认完成一次优化更新并生成 sampler URI。验证指标 eval/reward_accuracy 和 eval/reward_margin 描述策略相对于参考模型对给定偏好对的排序。要衡量生成回答的任务正确率，请再运行一次[独立评测](../guides/training-and-evaluation.md)。
 
 ## 试用已注册的数据集
 
@@ -104,9 +104,9 @@ uv run triotune rl train --algorithm dpo \
   --output-dir output/dpo-orca-demo
 ```
 
-## 运行完整 GSM8K 配方
+## 运行完整 GSM8K DPO 脚本
 
-GSM8K 数据准备代码通过改动标准回答的最终数值构造合成偏好对，写入 data/gsm8k_dpo_train.jsonl 和 data/gsm8k_dpo_test.jsonl。应用中可以换成反映实际偏好的数据。仓库 YAML 默认使用 SwanLab，可先配置账号，或将 reporting.report_to 设为 null。 [准备 GSM8K 偏好对](../algorithms/dpo.md#准备-gsm8k-数据) · [参考模型与偏好目标](../algorithms/dpo.md#reference-与偏好目标)
+按 [GSM8K 数据准备说明](../algorithms/dpo.md#准备-gsm8k-数据)改动标准回答的最终数值，即可构造合成偏好对并写入 data/gsm8k_dpo_train.jsonl 和 data/gsm8k_dpo_test.jsonl。这些样本用于演示偏好训练流程；实际应用应使用能体现目标行为的数据。仓库 YAML 默认启用 SwanLab，请先配置账号或将 reporting.report_to 设为 null。[参考模型与偏好目标说明](../algorithms/dpo.md#reference-与偏好目标)介绍了 DPO 如何使用这些偏好对。
 
 ```bash
 uv run python examples/dpo/gsm8k_dpo.py \

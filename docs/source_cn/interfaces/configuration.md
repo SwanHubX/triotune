@@ -66,7 +66,7 @@ uv run triotune sft --config sft-demo.yaml --learning-rate 5e-5 --print-config
 | checkpoint.resume_from | 从本地 manifest 或 PyTRIO Train checkpoint URI 恢复。Train URI 恢复优化器，并根据 URI 和 batch size 推算 step/数据位置。 |
 | checkpoint.weights_from | 需要 PyTRIO >=0.2.12。使用 `trio://` sampler 权重 URI 初始化新的训练 client。优化器和运行状态从零开始，不能与 checkpoint.resume_from 同时使用。 |
 
-要查询某个命令的完整参数和默认值，结合命令帮助与配方的生效配置一起看。[CLI 参考](./cli.md) · [权重导出与续训状态](../guides/checkpoint-resume.md)
+要查询某个命令的完整参数和默认值，可查看对应的 [CLI 参考](./cli.md)，再与生效配置对照。sampler 权重导出和训练状态续训方式见[权重导出与续训状态](../guides/checkpoint-resume.md)。
 
 ## Python 配置
 
@@ -75,7 +75,7 @@ PPO 系列支持两种主要方式：
 - 使用 PPOConfig.for_algorithm("grpo", ...)，先加载算法预设，再按需覆盖字段。
 - 使用 PPOConfig(...) 提供完整配置。此时通过 actor、critic 等模块字段明确选择行为；不要假设配方 YAML 中的 algorithm 选择器会自动生效。
 
-DPO 和 OPD 使用各自的配置类。算法行为相关字段见 [PPO 系列选择](../algorithms/ppo-family.md)、[DPO](../algorithms/dpo.md)和 [OPD](../algorithms/opd.md)。
+DPO 和 OPD 使用各自的配置类。各算法指南介绍了对应的行为配置字段，详见[算法指南目录](../algorithms/index.md)。
 
 ## 配置路径
 
@@ -90,7 +90,7 @@ CLI 加载配置文件时，本地数据和输出路径相对于该配置文件�
 | DPO 如何给偏好对打分 | 查看参考模型和偏好目标。[DPO 指南](../algorithms/dpo.md#reference-与偏好目标) |
 | OPD 如何给学生回答打分 | 查看教师模型和蒸馏目标。[OPD 指南](../algorithms/opd.md#teacher-与蒸馏目标) |
 | 哪些样本进入训练和验证 | 查看数据源角色、split、列映射和样本上限。[数据集指南](../guides/datasets.md) |
-| 何时保存进度或调整学习率 | 核对步数单位及续训行为。[断点续训](../guides/checkpoint-resume.md) · [学习率调度](../guides/learning-rate-schedules.md) |
+| 何时保存进度或调整学习率 | 用[断点续训指南](../guides/checkpoint-resume.md)核对步数单位和恢复行为，用[学习率调度指南](../guides/learning-rate-schedules.md)调整学习率。 |
 
 查看 CLI 参数时先指定算法。例如，同一个训练命令也接受 GRPO 和 OPD 配方，指定 DPO 后，帮助输出会列出偏好训练参数。
 

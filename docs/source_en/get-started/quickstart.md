@@ -51,4 +51,4 @@ uv run triotune infer \
 
 The command writes a JSONL record to stdout. Read the text in the first item of generations. This short run checks the training and export workflow. To measure model quality, score responses on held-out examples. [Evaluate generated answers](../guides/training-and-evaluation.md#text-evaluation)
 
-Next, replace the sample with your own training and validation files, then make your settings repeatable with a YAML recipe. [Train on your own data](../guides/datasets.md#train-on-your-own-data) · [Save a recipe](../interfaces/configuration.md#save-and-preview-a-recipe)
+Next, [train on your own data](../guides/datasets.md#train-on-your-own-data) and save the settings in a [repeatable YAML configuration](../interfaces/configuration.md#save-and-preview-a-recipe).

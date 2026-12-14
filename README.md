@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/SwanHubX/triotune/releases"><img alt="Latest GitHub release" src="https://badgen.net/github/release/SwanHubX/triotune"></a>
-  <a href="https://pypi.org/project/triotune/"><img alt="Triotune on PyPI" src="https://badge.fury.io/py/triotune.svg"></a>
+  <a href="https://pypi.org/project/triotune/"><img alt="PyPI version" src="https://badge.fury.io/py/triotune.svg"></a>
   <a href="./pyproject.toml"><img alt="Python 3.10 and newer" src="https://badgen.net/badge/python/3.10%2B/blue"></a>
   <a href="https://github.com/SwanHubX/triotune/stargazers"><img alt="GitHub stars" src="https://badgen.net/github/stars/SwanHubX/triotune"></a>
 </p>
@@ -21,56 +21,49 @@
 - [Overview](#-overview)
 - [News](#-news)
 - [Installation](#-installation)
-  - [Install from PyPI](#install-from-pypi)
+  - [Install](#install)
   - [Install from source](#install-from-source)
   - [Running environment](#running-environment)
   - [Supported models](#supported-models)
 - [Quick start](#-quick-start)
-  - [Command line](#command-line-interface)
+  - [CLI](#command-line)
   - [Python](#using-python)
 - [Training examples](#-training)
   - [Supervised fine-tuning](#supervised-fine-tuning)
   - [Reinforcement learning](#reinforcement-learning)
-  - [Agentic reinforcement learning](#agentic-reinforcement-learning)
+  - [Agent reinforcement learning](#agent-reinforcement-learning)
   - [Supported algorithms](#supported-algorithms)
-- [Components and data flow](#-components-and-data-flow)
+- [Components and data flow](#-asynchronous-training-flow-diagram)
 - [Inference](#-inference)
 - [Evaluation](#-evaluation)
 - [Documentation and tutorials](#-documentation)
 
 ## 👋 Overview
 
-Triotune provides Python trainers and CLI recipes for supervised fine-tuning,
-reinforcement learning, preference optimization, and on-policy distillation.
-Bring your own examples, reward function, or agent tools. Triotune prepares
-the data and orchestrates training. PyTRIO runs model sampling and optimization
-and stores the checkpoints. You can run the examples without a local GPU.
+Triotune provides Python trainers and CLI recipes for SFT, RLVF, RLHF, on-policy distillation, and agentic RL. Bring your own training data, reward functions, or agent tools, and Triotune prepares the data and orchestrates training. PyTRIO handles model sampling, optimization, and checkpoint storage, so you can run these examples without a local GPU.
 
 ## 📰 News
 
 - **0.1.5 · 2026-12-11** added CLI commands for RL and AgentRL training, inference, and evaluation, plus asynchronous rollout scheduling for PPO and AgentRL, TensorBoard reporting, and support for starting training from sampler weights. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.5)
-- **0.1.4 · 2026-12-07** added the SFT CLI and Python 3.10 support, as well as ReViSQL, WebShop OPD, sampler checkpoints, and GiGPO examples.
-- **0.1.3 · 2026-10-27** introduced multi-turn AgentRL, tool execution, trajectory alignment, and OpenAI integration.
+- **0.1.4 · 2026-12-07** added the SFT CLI and Python 3.10 support, as well as ReViSQL, WebShop OPD, sampler checkpoints, and GiGPO examples. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.4)
+- **0.1.3 · 2026-10-27** introduced multi-turn AgentRL, tool execution, trajectory alignment, and OpenAI integration. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.3)
 
 [Release history](https://github.com/SwanHubX/triotune/releases)
 
 ## 📦 Installation
 
-### Install from PyPI
-
-The PyPI package includes CLI commands for SFT, RL and AgentRL training,
-inference, and evaluation. You need Python 3.10+ and a PyTRIO account with
-access to the model you plan to train.
+### Install
 
 ```bash
-python -m pip install triotune
+pip install triotune
 trio login
 ```
 
+When using PyTRIO for the first time, get an API key from the [dashboard](https://pytrio.com/dashboard) and set it in your shell with `export PYTRIO_API_KEY=<your key>`. See [Environment variable configuration](https://docs.pytrio.com/guide/advanced/configuration) for details.
+
 ### Install from source
 
-Use a source checkout to run the bundled recipes and examples with uv.
-[Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+Use uv to set up the source checkout so you can run the bundled recipes and examples. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```bash
 git clone https://github.com/SwanHubX/triotune.git
@@ -90,64 +83,42 @@ uv run trio login
 | NumPy | 2.2.6 on Python 3.10<br>2.4.2 on Python 3.11<br>2.5.3 on Python 3.12+ | Selected by Python version | Installed automatically. |
 | PyYAML | 6.0.3 | 6.0.3 | Reads YAML recipes. |
 | PyTorch | ≥ 2.3, optional | 2.14.1 in the lockfile | The PPO and DPO extras provide local loss computation. |
-| CUDA | Optional locally | — | PyTRIO runs model execution and optimization. |
 
-TensorBoard, OpenAI integrations, and the ReViSQL environment have their own
-extras. [Installation and optional dependencies](./docs/source_en/get-started/installation.md)
+TensorBoard, OpenAI integration, and the ReViSQL environment each have their own extras. [Installation and optional dependencies](./docs/source_en/get-started/installation.md)
 
 ### Supported models
 
-The recipes below use these model IDs. Your connected PyTRIO service and account
-determine which models you can use.
+The table below lists the models used by the bundled recipes. Model availability depends on the PyTRIO service you connect to and your account permissions.
 
-| Model ID | Use in this repository |
-| --- | --- |
-| Qwen/Qwen3.5-4B | Base model for SFT, PPO/GRPO, DPO, and AgentRL. Also used as the OPD student. |
-| Qwen/Qwen3.8-27B | Fixed teacher in the [GSM8K OPD recipe](./examples/opd/gsm8k_opd_args.yaml). |
+| Model | Model ID | Context length | Input types |
+| --- | --- | --- | --- |
+| Qwen/Qwen3.5-4B | Qwen/Qwen3.5-4B | 64k | 📖 Text/ 🖼️ Image |
+| Qwen/Qwen3.5-4B(256k) | Qwen/Qwen3.5-4B:peft:256k | 256k | 📖 Text/ 🖼️ Image |
+| Qwen/Qwen3.8-27B | Qwen/Qwen3.8-27B | 64k | 📖 Text/ 🖼️ Image |
 
 ## 🚀 Quick start
 
-Run a single supervised fine-tuning update on Qwen/Qwen3.5-4B with LoRA. Both
-examples submit the update to PyTRIO. Use the command for your installation.
+The example below runs one supervised fine-tuning (SFT) update on Qwen/Qwen3.5-4B with LoRA. Use the command for your installation method. The training job runs on the PyTRIO service.
 
-### Command Line Interface
+### Command line
 
-With PyPI, download the [sample dataset](./examples/sft/samples/tiny_prompt_completion.jsonl),
-save it as `triotune-demo.jsonl` in your working directory, and run SFT.
+Download the [sample dataset](./examples/sft/samples/tiny_prompt_completion.jsonl) and save it as `triotune-demo.jsonl` in your working directory to run SFT.
 
-```bash
-triotune sft \
-  --base-model Qwen/Qwen3.5-4B \
-  --dataset triotune-demo.jsonl \
-  --lora-rank 8 \
-  --batch-size 2 \
-  --max-steps 1 \
-  --output-format json
-```
-
-With a source checkout, run the bundled SFT recipe from the repository root.
-It also exports sampler weights for the inference example below.
+Start SFT with the command below. Put more detailed settings in a separate configuration file.
 
 ```bash
 uv run triotune sft \
   --config examples/sft/baseline.yaml \
   --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
-  --max-steps 1 \
-  --eval-before-train false \
-  --eval-after-train false \
+  --max-steps 3 \
   --output-format json
 ```
 
-Look for `global_step` equal to 1 in the result. The source recipe writes run
-artifacts under `output/sft/` and returns the sampler URI in
-`sampler_checkpoint_path`. Use that URI to generate with the trained weights.
-[Inference](#-inference) · [SFT tutorial](./docs/source_en/get-started/quickstart.md)
+Training writes its results to `output/sft/` and returns the sampler URI in `sampler_checkpoint_path`. Use that URI to load the trained weights for [inference](#-inference).
 
 ### Using Python
 
-Use the trainer directly when your training data comes from application code.
-Save this example as `train_sft.py` and run it with Python in your Triotune
-environment.
+Use the trainer directly when your training data comes from application code. Save the code below as `train_sft.py` and run it in a Python environment with Triotune installed.
 
 ```python
 import asyncio
@@ -170,18 +141,15 @@ state = asyncio.run(trainer.train())
 print(state.global_step)
 ```
 
-The Python API also supports custom rewards and tool workflows.
-[Python API guide](./docs/source_en/interfaces/python-api.md)
+For more complex reinforcement learning and agent training, the Python API also supports custom reward functions and tool workflows. See 👉 the [Python API guide](./docs/source_en/interfaces/python-api.md).
 
 ## 🔧 Training
 
-Run the commands in this section from a source checkout.
+Run the commands in this section from the root of the source repository.
 
 ### Supervised fine-tuning
 
-Fine-tune Qwen3.5-4B with LoRA on the bundled prompt/completion dataset. After
-signing in to PyTRIO, run this from the repository root.
-[Sample dataset](./examples/sft/samples/tiny_prompt_completion.jsonl)
+After signing in to PyTRIO, use the three bundled prompt and completion examples to run one LoRA update on Qwen3.5-4B.
 
 ```bash
 uv run triotune sft \
@@ -191,20 +159,14 @@ uv run triotune sft \
   --batch-size 3 \
   --max-steps 1 \
   --completion-only-loss true \
-  --report-to none \
   --output-format json
 ```
 
-All three rows go into one update, and the loss is computed on the target responses.
-On success, the JSON result reports `global_step` as 1. To use your own data,
-pass a JSONL file, a Hugging Face dataset ID, or a ModelScope ID prefixed with
-`ms::` to `--train-dataset`. [Dataset guide](./docs/source_en/guides/datasets.md) · [GSM8K SFT recipe](./examples/sft/README.md)
+To use your own data, pass a local JSONL file, a Hugging Face dataset ID, or a ModelScope dataset ID prefixed with `ms::` to `--train-dataset`. See the [dataset guide](./docs/source_en/guides/datasets.md) for how to build a dataset.
 
 ### Reinforcement learning
 
-Prepare the training data and reward factory using the GRPO tutorial. The
-command runs one update with four responses to a single question, using the
-tutorial's boxed-answer scorer. [Prepare GRPO data and reward factory](./docs/source_en/tutorials/grpo-gsm8k.md#prepare-data)
+Follow the GRPO tutorial to [prepare the GRPO data and reward function](./docs/source_en/tutorials/grpo-gsm8k.md#prepare-data). The command below samples four responses to one question, uses the tutorial's scorer to compare the answers in boxes, and runs one update.
 
 ```bash
 PYTHONPATH=. uv run triotune rl train \
@@ -215,66 +177,55 @@ PYTHONPATH=. uv run triotune rl train \
   --batch-size 1 \
   --num-generations 4 \
   --max-tokens 128 \
-  --max-steps 1 \
-  --report-to none
+  --max-steps 1
 ```
 
-The full GSM8K recipe includes data preparation and numeric answer scoring.
-[GSM8K GRPO tutorial](./docs/source_en/tutorials/grpo-gsm8k.md)
+### Agent reinforcement learning
 
-### Agentic reinforcement learning
-
-Train the Calculator agent with two sampled episodes per task. Its bundled
-workflow runs calculator calls, feeds tool results back to the model, and
-scores completed episodes.
+The [Calculator example](./docs/source_en/services/agentrl/index.md#minimal-runnable-recipe) samples two episodes per task. Its bundled workflow runs calculator calls, feeds tool results back to the model, and scores completed episodes.
 
 ```bash
 uv sync --locked --extra ppo
 PYTHONPATH=. uv run --extra ppo triotune agent train \
   --config examples/agent/calculator/async_cli.yaml \
-  --report-to none \
   --set checkpoint.sampler.enabled=true
 ```
 
-The recipe enables asynchronous rollout prefetch. Add `--no-async-rollouts`
-to collect each batch before updating the policy. [Calculator tutorial](./docs/source_en/services/agentrl/index.md#minimal-runnable-recipe)
-
-- **WebShop** covers shopping agents, GRPO teacher training, and Agent OPD. [WebShop recipe](./examples/agent/webshop-tcod/README.md)
-- **GiGPO** uses group-isolated advantages in the WebShop environment. [GiGPO recipe](./examples/gigpo/README.md)
-- **ReViSQL** trains and evaluates text-to-SQL agents with execution rewards. [ReViSQL recipe](./examples/agent/revisql/README.md)
+- **[WebShop](./examples/agent/webshop-tcod/README.md)** covers shopping agents, GRPO teacher model training, and Agent OPD.
+- **[GiGPO](./examples/gigpo/README.md)** uses the GiGPO algorithm to compute advantages separately for each group in the WebShop environment.
+- **[ReViSQL](./examples/agent/revisql/README.md)** trains and evaluates text-to-SQL agents using query execution results as rewards.
 
 ### Supported algorithms
 
-The text RL command is `triotune rl train`. Use the selectors below with its
-`--algorithm` option. AgentRL uses `triotune agent train` with a tool workflow.
-
-| Method | Command or algorithm selector | Guide or recipe |
+| Method | Command or algorithm name | Guide or recipe |
 | --- | --- | --- |
 | Supervised fine-tuning (SFT) | triotune sft | [SFT](./docs/source_en/algorithms/sft.md) |
 | PPO with a critic | ppo | [GSM8K PPO](./examples/ppo/README.md) |
 | Group-relative policy optimization | grpo, drgrpo, liteppo | [GRPO and variants](./docs/source_en/algorithms/grpo.md) |
-| Leave-one-out and REINFORCE estimators | rloo, reinforce, reinforce_baseline | [PPO-family presets](./docs/source_en/algorithms/ppo-family.md) |
+| REINFORCE estimators | rloo, reinforce, reinforce_baseline | [PPO-family presets](./docs/source_en/algorithms/ppo-family.md) |
 | Alternative policy objectives | gspo, sapo, cispo, dapo | [PPO-family presets](./docs/source_en/algorithms/ppo-family.md) |
 | Direct preference optimization (DPO) | dpo | [Preference training](./docs/source_en/tutorials/dpo-preference-training.md) |
 | On-policy distillation (OPD) | opd | [Prompt distillation](./docs/source_en/tutorials/opd-distillation.md) |
 | AgentRL | PPO-family selectors or synchronous Agent OPD | [AgentRL CLI](./docs/source_en/interfaces/cli.md#agent-train-agentrl-training) |
 | GiGPO | WebShop recipe | [GiGPO training](./examples/gigpo/README.md) |
 
-## 🧩 Components and data flow
+## 🧩 Asynchronous training flow diagram
 
 ![Triotune and PyTRIO data flow, with timelines for synchronous and asynchronous rollout scheduling](./assets/training-flow.svg)
 
-- **Training and sampling.** Triotune passes policy snapshots to a PyTRIO sampler and sends prepared batches to a PyTRIO training client. Agent workflows can call tools and score whole episodes before building training trajectories.
+- **Training and sampling.** Triotune samples in PyTRIO using policy snapshots, then sends the prepared batches to the training client. Agent workflows can also call tools and score whole episodes before building training trajectories.
 - **Synchronous rollouts.** Collect and score a batch, update the policy, then collect the next batch using the updated weights.
 - **Asynchronous rollouts.** PPO-family training can prefetch the next batch from a fixed policy snapshot while the current batch updates. Prefetch is bounded by capacity and policy age, and optimizer updates stay serialized.
 
-[Architecture](./docs/source_en/concepts/architecture.md) ·
-[PPO rollout scheduling](./docs/source_en/algorithms/ppo-family.md#optional-asynchronous-rollouts) ·
-[Agent rollout scheduling](./docs/source_en/services/agentrl/rewards-and-trajectories.md#asynchronous-rollout-scheduling)
+Related reading 👇
+
+- [Full architecture](./docs/source_en/concepts/architecture.md)
+- [PPO rollout scheduling](./docs/source_en/algorithms/ppo-family.md#optional-asynchronous-rollouts)
+- [Agent rollout scheduling](./docs/source_en/services/agentrl/rewards-and-trajectories.md#asynchronous-rollout-scheduling)
 
 ## 💬 Inference
 
-Run the source checkout CLI to generate a response from the base model.
+Run the following command from the root of the source repository to generate one response from the base model.
 
 ```bash
 uv run triotune infer \
@@ -283,8 +234,7 @@ uv run triotune infer \
   --max-tokens 64
 ```
 
-To sample from trained weights, use the matching base model and the sampler
-URI returned by training.
+To use the trained sampler weights, set the variable to the sampler URI returned by training and specify the same base model used during training.
 
 ```bash
 SAMPLER_CHECKPOINT="trio://replace-with-your-sampler-uri"
@@ -296,9 +246,7 @@ uv run triotune infer \
   --max-tokens 64
 ```
 
-Single-prompt inference prints JSONL, with the generated text in
-`generations[0].text`. For batch inference, use a JSONL file with a prompt
-or messages per row. The example below reuses the bundled text inputs.
+Single-prompt inference writes JSONL to standard output, with the generated text in `generations[0].text`. Batch inference accepts a JSONL file with a prompt or conversation messages on each row. The example below reuses the bundled text samples.
 
 ```bash
 uv run triotune infer \
@@ -308,20 +256,15 @@ uv run triotune infer \
   --output-dir output/infer/demo
 ```
 
-For unscored agent episodes, use the agent task type and supply a workflow
-and task dataset. The CLI records tool interactions and generated responses.
-[Inference CLI and agent example](./docs/source_en/interfaces/cli.md#infer-text-generation-and-unscored-agent-runs)
+To run unscored agent episodes, set the task type to agent and supply a task dataset and a workflow. The CLI records tool interactions and generated responses. See 👉 the [inference CLI and agent example](./docs/source_en/interfaces/cli.md#infer-text-generation-and-unscored-agent-runs).
 
 ## 📊 Evaluation
 
 | What to evaluate | How to score |
 | --- | --- |
-| Math reasoning on GSM8K | Use the built-in GSM8K benchmark on its official test split. |
+| Mathematical reasoning | Use a built-in benchmark such as GSM8K to score the model on the official test split. |
 | Your own text dataset | Supply a prompt and reference per row. Select exact match or a custom evaluator. |
 | Tool-using agents | Supply task rows and a workflow with a scorer. Metrics include task success and pass@k. |
-| WebShop agents | Use the WebShop benchmark with the prepared official evaluation split. [WebShop evaluation](./examples/agent/webshop-tcod/eval/README.md) |
-
-Try GSM8K on ten examples.
 
 ```bash
 uv run triotune eval \
@@ -331,8 +274,7 @@ uv run triotune eval \
   --output-dir output/eval/gsm8k-10
 ```
 
-Try exact match on the bundled prompt/completion dataset. Each row's
-`completion` is the reference answer. [Sample dataset](./examples/sft/samples/tiny_prompt_completion.jsonl)
+Run exact-match evaluation on custom prompt and completion examples. The `completion` field in each row serves as the reference answer.
 
 ```bash
 uv run triotune eval \
@@ -344,12 +286,12 @@ uv run triotune eval \
   --output-dir output/eval/exact-match
 ```
 
-Open `metrics.json` for aggregate scores and `predictions.jsonl` for individual
-results. Add the same checkpoint option used for inference to evaluate trained
-weights. Choose a fresh output directory for each run.
+- metrics.json stores aggregate metrics.
+- predictions.jsonl stores per-example results.
 
-To try agent evaluation, run the Calculator workflow on two demo tasks. Use
-held-out task rows when measuring a trained agent.
+Use the checkpoint option from the inference example to evaluate trained weights. Choose a fresh output directory for each run.
+
+The Calculator workflow below evaluates two demo tasks. To measure a trained agent's performance, use task data held out from training.
 
 ```bash
 PYTHONPATH=. uv run triotune eval \
@@ -364,20 +306,14 @@ PYTHONPATH=. uv run triotune eval \
   --output-dir output/eval/calculator
 ```
 
-The same task dataset and workflow can be passed to `triotune infer` to
-record episodes without scoring. Omit the evaluation-specific settings.
-[Evaluation guide](./docs/source_en/guides/training-and-evaluation.md)
-
 ## 📚 Documentation
 
 | Topic | Guide or tutorial |
 | --- | --- |
 | Environment and setup | [Installation and compatibility](./docs/source_en/get-started/installation.md) |
-| First text training run | [SFT tutorial](./docs/source_en/get-started/quickstart.md) · [GRPO on GSM8K](./docs/source_en/tutorials/grpo-gsm8k.md) |
+| First text training run | [SFT quick start](./docs/source_en/get-started/quickstart.md) · [Train GRPO on GSM8K](./docs/source_en/tutorials/grpo-gsm8k.md) |
 | Preference learning and distillation | [DPO tutorial](./docs/source_en/tutorials/dpo-preference-training.md) · [OPD tutorial](./docs/source_en/tutorials/opd-distillation.md) |
 | Tool-using agents | [Calculator tutorial](./docs/source_en/services/agentrl/index.md#minimal-runnable-recipe) · [Rewards and trajectories](./docs/source_en/services/agentrl/rewards-and-trajectories.md) · [OpenAI integration](./docs/source_en/services/agentrl/openai-integration.md) |
-| Commands, configurations, and custom data | [CLI](./docs/source_en/interfaces/cli.md) · [Configuration](./docs/source_en/interfaces/configuration.md) · [Dataset formats](./docs/source_en/guides/datasets.md#supported-dataset-formats) |
+| Commands, configurations, and custom data | [CLI](./docs/source_en/interfaces/cli.md) · [Configuration guide](./docs/source_en/interfaces/configuration.md) · [Dataset formats](./docs/source_en/guides/datasets.md#supported-dataset-formats) |
 | SDK and integration | [Python API](./docs/source_en/interfaces/python-api.md) · [Architecture](./docs/source_en/concepts/architecture.md) |
-| Inspect and resume a run | [Evaluation](./docs/source_en/guides/training-and-evaluation.md) · [Metrics and artifacts](./docs/source_en/guides/logging-and-metrics.md) · [Checkpoint and resume](./docs/source_en/guides/checkpoint-resume.md) · [Troubleshooting](./docs/source_en/how-to/debug-common-errors.md) |
-
-[Documentation index](./docs/source_en/index.md) · [中文文档](./docs/source_cn/index.md) · [All examples](./examples/README.md)
+| Inspect and resume a run | [Evaluation](./docs/source_en/guides/training-and-evaluation.md) · [Run artifacts and metrics](./docs/source_en/guides/logging-and-metrics.md) · [Checkpoints and resuming runs](./docs/source_en/guides/checkpoint-resume.md) · [Troubleshooting](./docs/source_en/how-to/debug-common-errors.md) |

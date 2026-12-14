@@ -82,7 +82,7 @@ uv run triotune sft \
   --output-format json
 ```
 
-The two training rows form one batch. The validation row measures how well the current model predicts the expected completion, and stays out of the update. Look for global step 1 and validation loss in the result. To experiment with repeatable settings and sampler export, save a YAML recipe. [Configure a repeatable run](../interfaces/configuration.md#save-and-preview-a-recipe) · [Read the results](./logging-and-metrics.md)
+The two training rows form one batch. The validation row measures how well the current model predicts the expected completion, and stays out of the update. Look for global step 1 and validation loss in the result. To experiment with repeatable settings and sampler export, save a YAML recipe. [Save a repeatable recipe](../interfaces/configuration.md#save-and-preview-a-recipe)
 
 Use separate files for different row formats. For example, a DPO row needs both the preferred and rejected responses, while a GRPO row can carry an answer that only the reward function reads. Here are two separate JSONL examples.
 
@@ -94,7 +94,7 @@ Use separate files for different row formats. For example, a DPO row needs both 
 {"messages":[{"role":"user","content":"What is 3 + 5? Reply with just the number."}],"answer":"8"}
 ```
 
-The key that selects the prompt and the fields the reward function reads depend on the recipe. [DPO tutorial](../tutorials/dpo-preference-training.md) · [GRPO tutorial](../tutorials/grpo-gsm8k.md)
+The configuration determines which fields select the prompt and which fields the reward function reads. Compare the [DPO tutorial](../tutorials/dpo-preference-training.md) with the [GRPO tutorial](../tutorials/grpo-gsm8k.md) for examples.
 
 ### Reuse a file with different column names
 

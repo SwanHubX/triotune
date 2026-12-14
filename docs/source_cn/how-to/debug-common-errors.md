@@ -2,9 +2,9 @@
 
 [English](../../source_en/how-to/debug-common-errors.md) · [文档目录](../index.md)
 
-先确认任务停在哪一步。配置预览可以检查参数解析，本地数据检查可以确认文件和行格式。两项通过后，再用一次短训练检查凭据、模型权限和 tokenizer。[预览配方](../interfaces/configuration.md#保存并预览配方) · [校验本地数据](../guides/datasets.md#用自己的数据训练)
+先确认任务停在哪一步。用[配置预览](../interfaces/configuration.md#保存并预览配方)检查参数解析，再[校验本地数据行](../guides/datasets.md#用自己的数据训练)检查文件和行格式。两项通过后，再用一次短训练检查凭据、模型权限和 tokenizer。
 
-若配置和数据都通过，在训练所在的环境中运行 PyTRIO 状态检查和模型列表命令。如果失败运行已经写出产物，先从运行记录和训练日志里找最后完成的步数和第一条报错。[检查服务权限](../get-started/installation.md#确认服务和模型权限) · [检查运行产物](../guides/logging-and-metrics.md#训练运行)
+若配置和数据都通过，在训练环境中运行 PyTRIO 状态检查和模型列表命令，并参考[服务权限说明](../get-started/installation.md#确认服务和模型权限)。如果失败运行已经写出产物，按[运行产物指南](../guides/logging-and-metrics.md#训练运行)查找最后完成的步数和第一条报错。
 
 | 现象 | 检查方法 |
 | --- | --- |

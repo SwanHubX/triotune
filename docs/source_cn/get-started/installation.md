@@ -28,6 +28,19 @@ uv run trio login
 
 该命令安装锁文件中的默认依赖。仓库的 `uv.lock` 也记录了可选依赖组；PPO 系列或 OPD 需要本地计算 PyTorch loss 时安装 `ppo` extra，DPO 则安装 `dpo` extra。TensorBoard、OpenAI、OpenAI proxy 和 ReViSQL 依赖只在使用对应集成时安装。
 
+在仓库根目录运行对应命令来安装可选依赖：
+
+```bash
+uv sync --locked --extra ppo             # PPO 系列或 OPD
+uv sync --locked --extra dpo             # DPO
+uv sync --locked --extra tensorboard     # TensorBoard 日志
+uv sync --locked --extra openai          # OpenAI SDK 集成
+uv sync --locked --extra openai-proxy    # OpenAI proxy 服务
+uv sync --locked --extra revisql         # ReViSQL 环境
+```
+
+需要多个可选依赖组时，在同一条命令中重复指定 `--extra`，例如 `uv sync --locked --extra ppo --extra openai-proxy`。
+
 ## 确认服务和模型权限
 
 当前 PyTRIO profile 决定 Triotune CLI 和 Python 训练器连接的服务与登录身份。登录后先检查当前身份，再查看模型列表。把支持所需训练或采样能力的完整模型 ID 填入配方。
@@ -56,7 +69,6 @@ uv run trio status
 | modelscope-hub | >=0.4.2,<0.5 | 用于 ModelScope 数据源。 |
 | NumPy | 按 Python 版本锁定 | Python 3.10 使用 2.2.6，3.11 使用 2.4.2，3.12 及以上使用 2.5.3。 |
 | PyTorch | 可选，2.3 或更高版本 | 本地计算 PPO/DPO loss 时需要。 |
-| CUDA | 无需安装 | 模型执行和优化由 PyTRIO 完成。 |
 
 在实际运行训练的环境中检查版本。使用源码环境时，在命令前加上 `uv run`。
 
