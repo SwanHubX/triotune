@@ -59,7 +59,7 @@ pip install triotune
 trio login
 ```
 
-When using PyTRIO for the first time, get an API key from the [dashboard](https://pytrio.com/dashboard) and set it in your shell with `export PYTRIO_API_KEY=<your key>`. See [Environment variable configuration](https://docs.pytrio.com/guide/advanced/configuration) for details.
+When setting up PyTRIO for the first time, get an API key and set it in your shell with export PYTRIO_API_KEY="YOUR_API_KEY". [PyTRIO dashboard](https://pytrio.com/dashboard) · [Environment variable configuration](https://docs.pytrio.com/guide/advanced/configuration)
 
 ### Install from source
 
@@ -86,7 +86,7 @@ uv run trio login
 
 TensorBoard, OpenAI integration, and the ReViSQL environment each have their own extras. [Installation and optional dependencies](./docs/source_en/get-started/installation.md)
 
-Starting with PyTRIO 0.2.12, you can set `display_name` and `description` when creating a service session, a TrainingRun, or sampler weights to make each resource easier to identify in PyTRIO.
+Starting with PyTRIO 0.2.12, you can set display_name and description when creating a service session, a TrainingRun, or sampler weights to make each resource easier to identify in PyTRIO.
 
 ### Supported models
 
@@ -104,7 +104,7 @@ The example below runs one supervised fine-tuning (SFT) update on Qwen/Qwen3.5-4
 
 ### Command line
 
-Download the [sample dataset](./examples/sft/samples/tiny_prompt_completion.jsonl) and save it as `triotune-demo.jsonl` in your working directory to run SFT.
+Download the [sample dataset](./examples/sft/samples/tiny_prompt_completion.jsonl) and save it as triotune-demo.jsonl in your working directory to run SFT.
 
 Start SFT with the command below. Put more detailed settings in a separate configuration file.
 
@@ -116,11 +116,11 @@ uv run triotune sft \
   --output-format json
 ```
 
-Training writes its results to `output/sft/` and returns the sampler URI in `sampler_checkpoint_path`. Use that URI to load the trained weights for [inference](#-inference).
+Training writes its results to output/sft/ and returns the sampler URI in sampler_checkpoint_path. Use that URI to load the trained weights for [inference](#-inference).
 
 ### Using Python
 
-Use the trainer directly when your training data comes from application code. Save the code below as `train_sft.py` and run it in a Python environment with Triotune installed.
+Use the trainer directly when your training data comes from application code. Save the code below as train_sft.py and run it in a Python environment with Triotune installed.
 
 ```python
 import asyncio
@@ -164,11 +164,11 @@ uv run triotune sft \
   --output-format json
 ```
 
-To use your own data, pass a local JSONL file, a Hugging Face dataset ID, or a ModelScope dataset ID prefixed with `ms::` to `--train-dataset`. See the [dataset guide](./docs/source_en/guides/datasets.md) for how to build a dataset.
+To use your own data, pass a local JSONL file, a Hugging Face dataset ID, or a ModelScope dataset ID prefixed with ms:: to --train-dataset. [Dataset preparation guide](./docs/source_en/guides/datasets.md)
 
-When training completes successfully, Triotune saves a final training checkpoint with model weights and optimizer state. Set `checkpoint.save_every` to 0 to disable periodic saves, or to a positive integer to save at that update interval.
+When training completes successfully, Triotune saves a final training checkpoint with model weights and optimizer state. Set checkpoint.save_every to 0 to disable periodic saves, or to a positive integer to save at that update interval.
 
-Use `--sampler-enabled true` to enable sampler weight export and `--sampler-save-steps 0` to export once at successful completion.
+Use --sampler-enabled true to enable sampler weight export and --sampler-save-steps 0 to export once at successful completion.
 
 ```bash
 uv run triotune sft \
@@ -185,7 +185,7 @@ uv run triotune sft \
   --output-format json
 ```
 
-When you create a training client with the PyTRIO Python SDK, set the display name and description for its TrainingRun. The same pattern applies to other PyTRIO training workflows.
+When you create a training client directly with the PyTRIO Python SDK, you can set the display name and description for its TrainingRun. The same ServiceClient pattern applies to other PyTRIO training workflows.
 
 ```python
 import pytrio
@@ -198,7 +198,7 @@ training_client = service.create_lora_training_client(
 )
 ```
 
-With PyTRIO 0.2.12 or newer, every training algorithm available through `sft`, `rl train`, and `agent train` supports `--display-name` and `--description` for the PyTRIO service session. Omit these flags to use PyTRIO's defaults.
+With PyTRIO 0.2.12 or newer, every training algorithm available through sft, rl train, and agent train supports --display-name and --description for the PyTRIO service session. Omit these flags to use PyTRIO's defaults.
 
 ```bash
 uv run triotune sft \
@@ -237,7 +237,7 @@ PYTHONPATH=. uv run --extra ppo triotune agent train \
 ```
 
 The recipe enables asynchronous rollout prefetch. Set
-`agent.async_rollouts=false` in its configuration to collect each batch before updating the policy.
+agent.async_rollouts=false in its configuration to collect each batch before updating the policy.
 [Calculator tutorial](./docs/source_en/services/agentrl/index.md#minimal-runnable-recipe)
 
 - **[WebShop](./examples/agent/webshop-tcod/README.md)** covers shopping agents, GRPO teacher model training, and Agent OPD.
@@ -256,7 +256,7 @@ The recipe enables asynchronous rollout prefetch. Set
 | Direct preference optimization (DPO) | dpo | [Preference training](./docs/source_en/tutorials/dpo-preference-training.md) |
 | On-policy distillation (OPD) | opd | [Prompt distillation](./docs/source_en/tutorials/opd-distillation.md) |
 | AgentRL | PPO-family selectors or synchronous Agent OPD | [AgentRL CLI](./docs/source_en/interfaces/cli.md#agent-train-agentrl-training) |
-| GiGPO | WebShop recipe | [GiGPO training](./examples/gigpo/README.md) |
+| GiGPO | WebShop | [GiGPO training](./examples/gigpo/README.md) |
 
 ## 🧩 Asynchronous training flow diagram
 
@@ -295,7 +295,7 @@ uv run triotune infer \
   --max-tokens 64
 ```
 
-Single-prompt inference writes JSONL to standard output, with the generated text in `generations[0].text`. Batch inference accepts a JSONL file with a prompt or conversation messages on each row. The example below reuses the bundled text samples.
+Single-prompt inference writes JSONL to standard output, with the generated text in generations[0].text. Batch inference accepts a JSONL file with a prompt or conversation messages on each row. The example below reuses the bundled text samples.
 
 ```bash
 uv run triotune infer \
@@ -307,7 +307,7 @@ uv run triotune infer \
 
 To run unscored agent episodes, set the task type to agent and supply a task dataset and a workflow. The CLI records tool interactions and generated responses. See 👉 the [inference CLI and agent example](./docs/source_en/interfaces/cli.md#infer-text-generation-and-unscored-agent-runs).
 
-When creating a service client with the PyTRIO Python SDK, set the display name and description for its service session. The session is created when the client makes a request.
+When you create a service client with the PyTRIO Python SDK, you can set the display name and description for its service session. The client creates the session when it makes a request that needs one.
 
 ```python
 import pytrio
@@ -335,7 +335,7 @@ uv run triotune eval \
   --output-dir output/eval/gsm8k-10
 ```
 
-Run exact-match evaluation on custom prompt and completion examples. The `completion` field in each row serves as the reference answer.
+Run exact-match evaluation on custom prompt and completion examples. The completion field in each row serves as the reference answer.
 
 ```bash
 uv run triotune eval \
