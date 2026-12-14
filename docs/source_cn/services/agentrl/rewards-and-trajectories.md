@@ -26,7 +26,7 @@
        → 轨迹导出 → 分组校验 → PPOTrainer.step
 ```
 
-trainer 负责采样快照和优化，workflow 负责工具、episode 执行、评分和轨迹导出。下面的函数使用已有 trainer 和 workflow 完成一次更新；调用方负责管理两者的生命周期。
+trainer 负责采样快照和优化，workflow 负责工具、episode 执行、评分和轨迹导出。下面的函数接收已构造的 PPOTrainer、AgentRolloutWorkflow 和任务行。手动调用 step 时，使用未启用完整训练状态保存或恢复的 trainer。需要断点续训时，使用 AgentTrainingLoop.train 管理采集和更新。可从 [Calculator 示例](./index.md#可运行示例)取得完整配置。[断点续训](../../guides/checkpoint-resume.md)
 
 ```python
 async def collect_and_update(trainer, workflow, rows):
@@ -37,10 +37,14 @@ async def collect_and_update(trainer, workflow, rows):
         n_samples=trainer.args.num_generations,
     )
     print(batch.metrics())
+    if not batch.trajectories:
+        raise ValueError("No trainable trajectories in the collected batch")
     return await trainer.step(batch.trajectories)
 ```
 
 整个采集过程使用同一个快照。导出时必须保留原始采样 token ID 及其行为策略 log probability，不能通过重新编码显示文本来构造训练 token。
+
+如果只需观察执行过程，可在 collect 中同时设置 score_episodes=False 和 export_trajectories=False。要保留任务评分、但省略轨迹导出，可以设置 is_eval=True 和 export_trajectories=False。评测入口和指标见[推理与评测指南](../../guides/training-and-evaluation.md#agent-评测)。
 
 ## 候选身份
 
@@ -245,7 +249,7 @@ RewardLedger.aggregate 返回 outcome、process 和 direct；trajectory advantag
 GiGPO 一类算法需要在完整轨迹之间比较步骤，逐轨迹 advantage estimator 无法完成这项工作。算法本身应保留在 AgentRL 插件中：每次动作前采集可信的原始环境 observation，并针对完整采集批次只返回额外的 token 对齐 advantage。
 
 ```python
-from triotune import PPOConfig
+from triotune import PPOConfig, PPOTrainer
 from triotune.agentrl import (
     AgentTrainingLoop,
     GiGPOAdvantageProvider,
@@ -255,44 +259,43 @@ from triotune.agentrl import (
 
 
 class EnvironmentAnchors:
+    def __init__(self, environment):
+        self.environment = environment
+
     async def observe(self, episode, interaction):
         context = current_execution_context()
-        return environment.raw_observation(context.rollout_id)
+        return self.environment.raw_observation(context.rollout_id)
 
 
-workflow = config.build_workflow(
-    tokenizer=tokenizer,
-    tools=tools,
-    scorer=scorer,
-    anchor_observer=EnvironmentAnchors(),
-)
-loop = AgentTrainingLoop(
-    trainer,
-    workflow,
-    config=config,
-    batch_advantage_provider=GiGPOAdvantageProvider(
-        GiGPOConfig(
-            step_advantage_weight=1.0,
-            discount=0.95,
-            mode="mean_norm",
-            episode_statistic_weighting="trajectory",
-        )
-    ),
-)
+async def build_gigpo_loop(model, rows, config, tools, scorer, environment):
+    ppo = PPOConfig.for_algorithm(
+        "grpo",
+        reward_norm=None,
+        adv_norm=None,
+        use_critic=False,
+        kl_ctl=0,
+        reference_kl_coef=0.01,
+    )
+    trainer = PPOTrainer(model=model, args=ppo, train_dataset=rows)
+    await trainer.initialize()
+    workflow = config.build_workflow(
+        tokenizer=trainer.tokenizer,
+        tools=tools,
+        scorer=scorer,
+        anchor_observer=EnvironmentAnchors(environment),
+    )
+    provider = GiGPOAdvantageProvider(GiGPOConfig(
+        step_advantage_weight=1.0,
+        discount=0.95,
+        mode="mean_norm",
+        episode_statistic_weighting="trajectory",
+    ))
+    return AgentTrainingLoop(
+        trainer, workflow, config=config, batch_advantage_provider=provider,
+    )
 ```
 
-trainer 仍以 GRPO preset 构造，但需要关闭独立的 reward 和最终 advantage 归一化，因为 GiGPO provider 会生成完整的联合 advantage：
-
-```python
-ppo = PPOConfig.for_algorithm(
-    "grpo",
-    reward_norm=None,
-    adv_norm=None,
-    use_critic=False,
-    kl_ctl=0,
-    reference_kl_coef=0.01,
-)
-```
+把应用的 AgentConfig、工具执行器、评分器和环境传给 build_gigpo_loop，然后调用 await loop.train()。环境需实现示例中的 raw_observation，用 rollout ID 读取当前候选的原始观察。示例关闭 GRPO 自带的归一化，让 GiGPO 计算联合 advantage。完整的环境接入可参考 [WebShop GiGPO 示例](../../../../examples/gigpo/README.md)。
 
 anchor observer 会在可信 interaction context 安装之后、策略采样之前运行。返回的可变 observation 会被深拷贝到以 interaction ID 为键的可选 episode export metadata，随后作为与 interaction_ids 对齐的 Trajectory.anchor_observations 导出。未安装 observer 的普通 episode 保持原有 Interaction 和 JSONL schema。anchor 只属于来源信息，不会进入 prompt、PyTRIO datum 或 loss input。启用 JSONL episode 日志时，provider 必须返回可 JSON 序列化的 observation（或由应用自行序列化的大型状态视图）。
 
@@ -460,9 +463,9 @@ async def train_with_overlap(trainer, tools, scorer):
         max_policy_staleness=1,
         max_concurrency=4,
     )
-    snapshot = await trainer.create_sampling_snapshot(stop=config.stop)
+    await trainer.initialize()
     workflow = config.build_workflow(
-        tokenizer=snapshot.tokenizer, tools=tools, scorer=scorer,
+        tokenizer=trainer.tokenizer, tools=tools, scorer=scorer,
     )
     return await AgentTrainingLoop(trainer, workflow, config=config).train()
 ```
@@ -480,13 +483,14 @@ Agent 单槽异步与普通 PPO 共用调度器，消费时的策略年龄为 0 
 计算器示例可先打印有效配置，再启动训练。
 
 ```bash
-triotune agent train --config examples/agent/calculator/async_cli.yaml --print-config
-triotune agent train --config examples/agent/calculator/async_cli.yaml
+uv sync --locked --extra ppo
+PYTHONPATH=. uv run triotune agent train --config examples/agent/calculator/async_cli.yaml --print-config
+PYTHONPATH=. uv run triotune agent train --config examples/agent/calculator/async_cli.yaml
 ```
 
-`agent train --async-rollouts` 启用 Agent 预取，省略预算时使用单槽和最大年龄 1。`rl train` 的同名参数配置普通 PPO 预取。Agent 支持 `--set agent.rollout_prefetch_capacity=...` 和 `--set agent.max_policy_staleness=...`。
+agent train 的 --async-rollouts 启用 Agent 预取，省略预算时使用单槽和最大年龄 1。rl train 的同名参数配置普通 PPO 预取。Agent 可用 --set 覆盖 agent.rollout_prefetch_capacity 和 agent.max_policy_staleness。异步模式下，普通损失要求 recompute_logprob=False。启用 use_decoupled_loss 时，至少配置 rejection_lower 和 rejection_upper 中的一个。
 
-单槽异步设置 `checkpoint.state_dir` 后，可以用 `--stop-after-step N` 保存并暂停，再用 `--resume-from PATH` 继续。恢复从已提交的原始任务行和 seed 位置开始，首个批次使用恢复后的策略采集。预取未消费的 episode 会重采，外部工具副作用可能再次发生。
+单槽异步设置 checkpoint.state_dir 后，可以用 --stop-after-step N 保存并暂停，再用 --resume-from PATH 继续。恢复从已提交的原始任务行和 seed 位置开始，首个批次使用恢复后的策略采集。预取未消费的 episode 会重采，外部工具副作用可能再次发生。
 
 增量采集时，collect_iter 会逐个返回已完成的 prompt 组批次，max_pending_groups 单独限制已调度的分组任务数。恢复时仅处理从未启动的任务行，并继续使用原始快照：
 
