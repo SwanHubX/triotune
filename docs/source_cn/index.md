@@ -37,4 +37,3 @@ Triotune 通过 PyTRIO 训练文本模型和使用工具的 Agent。先用仓库
 - 定位安装或运行错误。[常见问题排查](./how-to/debug-common-errors.md)
 - 在[架构说明](./concepts/architecture.md)中了解客户端职责，再查看 [Agent 执行与训练数据指南](./services/agentrl/rewards-and-trajectories.md)了解轨迹如何进入训练更新。
 - 查阅[包结构](../../triotune/README.md)、[训练器模块](../../triotune/trainer/README_CN.md)和 [AgentRL 模块](../../triotune/agentrl/README_CN.md)说明。本地验证命令见[训练脚本验收](../../tests/scripts/README.md)。
-- 更新旧的 WebShop Agent OPD 运行或核对迁移行为。[Agent OPD 迁移说明](./services/agentrl/opd-migration.md)

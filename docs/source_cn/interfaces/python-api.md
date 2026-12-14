@@ -157,6 +157,6 @@ asyncio.run(main())
 
 在 DPOConfig 中，用 reference.name 选择参考模型，用 objective.beta 设置偏好目标。在 OPDConfig 中，用 teacher.name 和可选的 teacher.model_path 指定单教师，并在 rollout、execution 和 objective 中配置采样和蒸馏。多教师通过 OPDTrainer 的 teachers、teacher_groups 和 teacher_group_key 参数传入，前两项分别接受 OPDTeacherSpec 和 OPDTeacherGroup 对象列表。
 
-Agent PPO 系列把 PPOTrainer 和工作流交给 AgentTrainingLoop，Agent OPD 把 OPDTrainer 和工作流交给 AgentOPDTrainingLoop。可用 AgentConfig.from_dict 加载 limits、retry 和 evaluation 等设置。Agent PPO 系列的异步预取在 AgentConfig 中配置，Agent OPD 同步采集。[Agent OPD 迁移与接入](../services/agentrl/opd-migration.md)
+Agent PPO 系列把 PPOTrainer 和工作流交给 AgentTrainingLoop，Agent OPD 把 OPDTrainer 和工作流交给 AgentOPDTrainingLoop。可用 AgentConfig.from_dict 加载 limits、retry 和 evaluation 等设置。Agent PPO 系列的异步预取在 AgentConfig 中配置，Agent OPD 同步采集。
 
 数据行格式和规范化方式见[数据集指南](../guides/datasets.md)，预设配置和显式配置的选择见[配置指南](./configuration.md)。实现细节见[训练器参考](../../../triotune/trainer/README_CN.md)。

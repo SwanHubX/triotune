@@ -37,4 +37,3 @@ Use the [Python API guide](./interfaces/python-api.md) to build training into an
 - Diagnose a setup or runtime failure. [Troubleshooting](./how-to/debug-common-errors.md)
 - Read the [architecture overview](./concepts/architecture.md) to understand local and remote responsibilities, then see how trajectories enter updates in the [Agent training-data guide](./services/agentrl/rewards-and-trajectories.md).
 - Find the [package overview](../../triotune/README.md), [trainer internals](../../triotune/trainer/README.md), and [AgentRL module notes](../../triotune/agentrl/README.md). For local verification commands, use the [training script checks](../../tests/scripts/README.md).
-- Update older WebShop Agent OPD runs or verify the migration. [Agent OPD migration notes (Chinese)](../source_cn/services/agentrl/opd-migration.md)
