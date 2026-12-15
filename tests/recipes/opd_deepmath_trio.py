@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import itertools
 import math
 import shutil
 import urllib.parse
@@ -65,6 +64,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--teacher-model-path")
     parser.add_argument("--lora-rank", type=positive_int)
     parser.add_argument("--steps", type=positive_int)
+    parser.add_argument("--epochs", type=positive_int)
     parser.add_argument("--batch-size", type=positive_int)
     parser.add_argument("--group-size", type=positive_int, help="Completions per question; OPD allows 1.")
     parser.add_argument("--max-tokens", type=positive_int)
@@ -215,7 +215,7 @@ async def main(argv: list[str] | None = None) -> None:
     if "pytrio" in settings:
         opd["pytrio"] = settings["pytrio"]
     for option, field in (
-        ("steps", "max_steps"), ("batch_size", "batch_size"), ("group_size", "num_generations"),
+        ("steps", "max_steps"), ("epochs", "epochs"), ("batch_size", "batch_size"), ("group_size", "num_generations"),
         ("max_tokens", "max_completion_length"), ("max_length", "max_length"),
         ("max_concurrent_sampling", "max_concurrent_sampling"),
         ("max_concurrent_scoring", "max_concurrent_scoring"),
@@ -235,8 +235,8 @@ async def main(argv: list[str] | None = None) -> None:
         if (value := getattr(cli, field)) is not None:
             logging[field] = value
     config = OPDConfig(**opd, **logging)
-    if config.max_steps is None:
-        raise ValueError("opd.max_steps must be bounded because this recipe cycles the prompt pool.")
+    if config.max_steps is None and config.epochs is None:
+        raise ValueError("Set opd.max_steps or opd.epochs to bound prompt training.")
     if config.prompt_key != "messages":
         raise ValueError("This recipe emits messages; opd.prompt_key must be 'messages'.")
 
@@ -264,7 +264,7 @@ async def main(argv: list[str] | None = None) -> None:
     # OPDTrainer client construction is synchronous; keep it off the event loop.
     trainer = await asyncio.to_thread(
         OPDTrainer, model=model, teacher_model=teacher, teacher_model_path=teacher_path,
-        args=config, lora_rank=rank, train_dataset=itertools.cycle(rows),
+        args=config, lora_rank=rank, train_dataset=rows,
     )
     state = await trainer.train_async()
     print(f"steps={state.global_step} checkpoint={state.checkpoint_path} metrics={state.metrics}")

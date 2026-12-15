@@ -71,9 +71,10 @@ critic:
 | actor.update_epochs、ppo_n_minibatches | 1、1 | 复用同一批冻结的 rollout 目标，以及按完整题目组划分 actor 更新。 |
 | actor.loss_backend | custom | 通过 PyTRIO 使用完整的本地 Torch loss 回调；native 只支持受限的普通 token 级 PPO。 |
 
-max_steps 统计 rollout 更新次数，不是 optimizer 次数。训练只遍历传入的数据一次，
-数据耗尽会提前结束；update_epochs 表示重复使用冻结的 rollout 目标，不是数据集 epoch。
-actor 的 minibatch 数不能超过实际题目组数。
+max_steps 统计 rollout 更新次数，不是 optimizer 次数。未设置 `training.epochs` 时，
+有长度且支持索引的数据集会循环到 `max_steps`；设置 `training.epochs` 后按完整 prompt
+数据轮数结束，并优先于 `max_steps`。每轮保留独立的短尾批。`update_epochs` 表示重复使用
+冻结的 rollout 目标，不是数据集 epoch。actor 的 minibatch 数不能超过实际题目组数。
 
 数据路径、样本上限和 shuffle 由示例的数据加载代码负责；当前 GSM8K 入口会应用
 valid_dataset.max_examples，但不会应用 train_dataset.max_examples，也不会打乱训练数据。

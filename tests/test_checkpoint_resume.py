@@ -374,6 +374,28 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
                         )
                     remote.assert_not_called()
 
+    async def test_max_steps_target_is_part_of_checkpoint_identity(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            rows = self.rows("sft")
+            service = Service()
+            with patch("pytrio.ServiceClient", return_value=service):
+                trainer = SFTTrainer(
+                    args=self.config("sft", root), train_dataset=rows
+                )
+                await trainer.train(stop_after_step=1)
+
+            config = self.config(
+                "sft", root, resume=trainer.state.checkpoint_manifest_path
+            )
+            config.max_steps += 1
+            with (
+                patch("pytrio.ServiceClient") as remote,
+                self.assertRaisesRegex(ValueError, "identity does not match"),
+            ):
+                SFTTrainer(args=config, train_dataset=rows)
+            remote.assert_not_called()
+
     async def test_legacy_ppo_checkpoint_defaults_after_hash_validation(self):
         with tempfile.TemporaryDirectory() as root:
             rows = self.rows("ppo")

@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import json
 import subprocess
+import warnings
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -89,6 +90,7 @@ def load_experiment(
     *,
     model: str | None = None,
     steps: int | None = None,
+    epochs: int | None = None,
     algorithm: str | None = None,
     step_advantage_weight: float | None = None,
     output_dir: Path | None = None,
@@ -124,6 +126,10 @@ def load_experiment(
         trainer_values.setdefault("model", {})["name"] = model
     if steps is not None:
         trainer_values.setdefault("training", {})["max_steps"] = steps
+    if epochs is not None:
+        if type(epochs) is not int or epochs < 1:
+            raise ValueError("epochs must be a positive integer.")
+        trainer_values.setdefault("training", {})["epochs"] = epochs
     for section, names in (
         ("reporting", ("log_dir",)),
         ("checkpoint", ("state_dir", "resume_from")),
@@ -231,11 +237,26 @@ def load_experiment(
         raise ValueError(
             "environment accepts source_dir and a nonnegative integer seed only."
         )
+    data_values = dict(values.get("data", {}))
+    legacy_epochs = data_values.pop("train_epochs", None)
+    if legacy_epochs is not None:
+        warnings.warn(
+            "data.train_epochs is deprecated; use trainer.training.epochs.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        if epochs is None and trainer.epochs is not None and trainer.epochs != legacy_epochs:
+            raise ValueError("data.train_epochs and trainer.training.epochs disagree.")
+        if trainer.epochs is None:
+            trainer = replace(
+                trainer,
+                training=replace(trainer.training, epochs=legacy_epochs),
+            )
     return Experiment(
         selected,
         trainer,
         agent,
-        DataConfig(**values.get("data", {})),
+        DataConfig(**data_values),
         gigpo,
         RewardConfig(**values.get("reward", {})),
         source,
@@ -401,6 +422,7 @@ async def run(args) -> dict:
         args.config,
         model=args.model,
         steps=args.steps,
+        epochs=getattr(args, "epochs", None),
         algorithm=getattr(args, "algorithm", None),
         step_advantage_weight=getattr(args, "step_advantage_weight", None),
         output_dir=getattr(args, "output_dir", None),
@@ -432,14 +454,6 @@ async def run(args) -> dict:
         if args.mode == "check":
             report["environment_check"] = await check_environment(pool, train_rows[0])
         else:
-            if (
-                args.mode == "train"
-                and config.max_steps is not None
-                and len(train_rows) < config.max_steps * config.batch_size
-            ):
-                raise ValueError(
-                    "Not enough task rows for max_steps * batch_size; increase data.train_epochs."
-                )
             service = await asyncio.to_thread(pytrio.ServiceClient, **config.session_kwargs())
             if experiment.continuation and args.mode not in {"train", "probe"}:
                 raise ValueError(
@@ -516,13 +530,6 @@ async def run(args) -> dict:
                     metrics=state.metrics,
                     updates=loop.update_history,
                 )
-                if (
-                    config.max_steps is not None
-                    and state.global_step != config.max_steps
-                ):
-                    raise RuntimeError(
-                        "Task rows exhausted before max_steps; increase data.train_epochs."
-                    )
         report["status"] = "completed"
     except BaseException as error:
         report.update(status="failed", error=str(error))
@@ -585,6 +592,7 @@ def build_parser(*, evaluation: bool = False) -> argparse.ArgumentParser:
             "--mode", choices=("check", "probe", "train", "evaluate"), default="train"
         )
         parser.add_argument("--steps", type=int, help="Override policy update count")
+        parser.add_argument("--epochs", type=int, help="Override training.epochs")
         parser.add_argument(
             "--step-advantage-weight",
             type=float,

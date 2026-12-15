@@ -42,7 +42,7 @@ class DataConfig:
             raise ValueError("data.seed must be a nonnegative integer.")
 
 
-def load_experiment(path: Path, *, model=None, steps=None):
+def load_experiment(path: Path, *, model=None, steps=None, epochs=None):
     settings = load_yaml_config(path)
     unknown = set(settings) - {"trainer", "agent", "reward", "data", "output_dir"}
     if unknown:
@@ -53,6 +53,8 @@ def load_experiment(path: Path, *, model=None, steps=None):
         values["model"] = {**values.get("model", {}), "name": model}
     if steps is not None:
         values["training"] = {**values.get("training", {}), "max_steps": steps}
+    if epochs is not None:
+        values["training"] = {**values.get("training", {}), "epochs": epochs}
     reporting = dict(values.get("reporting", {}))
     if reporting.get("log_dir") and not Path(reporting["log_dir"]).is_absolute():
         reporting["log_dir"] = str(
@@ -120,7 +122,10 @@ def gradient_check(batch, config) -> dict[str, Any]:
 
 async def run(args) -> dict:
     config, agent_config, costs, data, output = load_experiment(
-        args.config, model=args.model, steps=args.steps
+        args.config,
+        model=args.model,
+        steps=args.steps,
+        epochs=getattr(args, "epochs", None),
     )
     if getattr(args, "trace", None) is not None:
         agent_config = replace(agent_config, log_path=str(args.trace.resolve()))
@@ -133,14 +138,6 @@ async def run(args) -> dict:
         "model": config.model.name,
         "agent": agent_config.to_dict(),
     }
-    if (
-        args.mode == "train"
-        and config.max_steps is not None
-        and data.train_tasks < config.max_steps * config.batch_size
-    ):
-        raise ValueError(
-            "data.train_tasks must cover max_steps * batch_size (plus any refill rows)."
-        )
     if args.mode == "tokenizer":
         from transformers import AutoTokenizer
 
@@ -215,13 +212,6 @@ async def run(args) -> dict:
                 report["checkpoint"] = state.checkpoint_path
                 report["updates"] = loop.update_history
                 report["metrics"] = state.metrics
-                if (
-                    config.max_steps is not None
-                    and state.global_step != config.max_steps
-                ):
-                    raise RuntimeError(
-                        "Task rows were exhausted before the requested updates; increase data.train_tasks."
-                    )
                 report["gradient_check"] = gradient_check(loop.last_train_batch, config)
                 after = await trainer.create_sampling_snapshot(stop=agent_config.stop)
                 before = loop.last_train_snapshot
@@ -336,6 +326,7 @@ def main(argv=None):
     )
     parser.add_argument("--model", help="Override the PyTRIO base-model ID")
     parser.add_argument("--steps", type=int, help="Override the number of updates")
+    parser.add_argument("--epochs", type=int, help="Override training.epochs")
     parser.add_argument("--checkpoint", help="Saved actor state to evaluate")
     parser.add_argument("--trace", type=Path, help="Override the episode JSONL path")
     parser.add_argument(

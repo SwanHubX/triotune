@@ -28,6 +28,13 @@ from tqdm import tqdm
 
 from ...trainer.opd.contracts import OPDResult, OPDRollout
 from ...utils.checkpoint import training_limit
+from ...utils.dataloader import (
+    iter_batches,
+    iter_replayable_batches,
+    iter_training_batches,
+    planned_update_total,
+    validate_iterable_replay,
+)
 from ...utils.terminal import (
     AGENT_EVAL_FIELDS,
     AGENT_OPD_TRAIN_FIELDS,
@@ -319,7 +326,10 @@ class AgentOPDTrainingLoop:
         return episodes
 
     async def collect_and_update(
-        self, rows: Sequence[Mapping[str, Any]]
+        self,
+        rows: Sequence[Mapping[str, Any]],
+        *,
+        completed_epochs: int | None = None,
     ) -> AgentOPDUpdate:
         """Execute one complete collect, teacher-score, and update transaction."""
 
@@ -346,6 +356,7 @@ class AgentOPDTrainingLoop:
         result = await self.trainer.step_rollouts_async(
             rollouts,
             prompt_count=accepted_tasks,
+            _completed_epochs=completed_epochs,
         )
         self.last_train_batch = batch
         record = {
@@ -472,17 +483,30 @@ class AgentOPDTrainingLoop:
         return metrics
 
     async def train(self, *, stop_after_step: int | None = None):
-        """Consume task rows once and return the trainer's final OPD state."""
+        """Replay task rows to the configured epoch or update target."""
 
         trainer = self.trainer
         episodes_path = None
         if trainer.train_dataset is None:
             raise ValueError("Agent OPD training requires a train dataset.")
+        stream_replay = validate_iterable_replay(
+            trainer.train_dataset,
+            epochs=trainer.args.epochs,
+            max_steps=trainer.args.max_steps,
+            state=trainer.state,
+            checkpoint_enabled=trainer._checkpoint.enabled,
+            stop_after_step=stop_after_step,
+            algorithm="Agent OPD",
+        )
         if (
             trainer.eval_dataset is not None
             and iter(trainer.eval_dataset) is trainer.eval_dataset
         ):
             raise ValueError("Periodic Agent OPD evaluation requires replayable data.")
+        if hasattr(trainer.train_dataset, "__len__") and len(trainer.train_dataset) == 0 and (
+            trainer.args.epochs is not None or trainer.args.max_steps is not None
+        ):
+            raise ValueError("Agent OPD training dataset is empty.")
 
         limit, paused = training_limit(
             trainer.args,
@@ -495,24 +519,73 @@ class AgentOPDTrainingLoop:
             artifact_paths=trainer._artifacts.display_paths(include_result=False),
         )
         trainer._checkpoint.begin()
+        trainer._checkpoint.in_train_loop = True
         initial_step = trainer.state.global_step
         try:
             if trainer._checkpoint.evaluation_due(trainer, self._last_eval_step):
                 await self.evaluate()
-            rows = trainer._checkpoint.rows(trainer)
+            replayable = (
+                hasattr(trainer.train_dataset, "__len__")
+                and hasattr(trainer.train_dataset, "__getitem__")
+                and len(trainer.train_dataset) > 0
+            )
+            batches = (
+                iter_training_batches(
+                    trainer.train_dataset,
+                    trainer.args.batch_size,
+                    trainer.state.data_cursor,
+                )
+                if replayable
+                else iter_replayable_batches(
+                    trainer.train_dataset,
+                    trainer.args.batch_size,
+                    epochs=trainer.args.epochs,
+                )
+                if stream_replay
+                else iter_batches(
+                    trainer._checkpoint.rows(trainer), trainer.args.batch_size
+                )
+            )
             with tqdm(
-                total=trainer.args.max_steps,
+                total=planned_update_total(trainer.args, trainer.train_dataset),
                 initial=initial_step,
                 desc="Agent OPD train",
                 unit="step",
                 dynamic_ncols=True,
                 leave=False,
             ) as progress:
-                while limit is None or trainer.state.global_step < limit:
-                    batch_rows = list(itertools.islice(rows, trainer.args.batch_size))
-                    if not batch_rows:
+                while (
+                    (limit is None or trainer.state.global_step < limit)
+                    and (stream_replay or trainer.args.epochs is None or trainer.state.data_cursor < trainer.args.epochs * len(trainer.train_dataset))
+                    and (trainer.args.epochs is not None or trainer.args.max_steps is not None or not replayable or trainer.state.data_cursor < len(trainer.train_dataset))
+                ):
+                    item = next(batches, None)
+                    if item is None:
                         break
-                    update = await self.collect_and_update(batch_rows)
+                    completed_epochs = None
+                    if stream_replay:
+                        batch_rows = item.rows
+                        end_cursor = item.end_cursor
+                        completed_epochs = item.completed_epochs
+                        previous_cursor = trainer.state.data_cursor
+                        trainer.state.data_cursor = end_cursor
+                    elif replayable:
+                        batch_rows, end_cursor, _ = item
+                        previous_cursor = trainer.state.data_cursor
+                        trainer.state.data_cursor = end_cursor
+                    else:
+                        batch_rows = item
+                        previous_cursor = None
+                    seed_offset_before_update = self._seed_offset
+                    try:
+                        update = await self.collect_and_update(
+                            batch_rows, completed_epochs=completed_epochs
+                        )
+                    except BaseException:
+                        if previous_cursor is not None:
+                            trainer.state.data_cursor = previous_cursor
+                        self._seed_offset = seed_offset_before_update
+                        raise
                     progress.update(1)
                     write_step_progress(
                         progress,
@@ -529,8 +602,29 @@ class AgentOPDTrainingLoop:
                         await self.evaluate()
                         trainer._checkpoint.publish(trainer)
 
+            if stream_replay and trainer.args.epochs is not None and trainer.state.metrics.get("train/epoch", 0) >= trainer.args.epochs:
+                paused = False
+            elif not stream_replay and trainer.args.epochs is not None and trainer.state.data_cursor >= trainer.args.epochs * len(trainer.train_dataset):
+                paused = False
+            if (
+                not paused
+                and trainer.args.epochs is None
+                and trainer.args.max_steps is not None
+                and trainer.state.global_step < trainer.args.max_steps
+                and not (
+                    hasattr(trainer.train_dataset, "__len__")
+                    and hasattr(trainer.train_dataset, "__getitem__")
+                )
+            ):
+                raise ValueError(
+                    "Agent OPD reached the end of a non-indexed dataset before max_steps. "
+                    "Use a replayable sized task dataset to cycle training rows."
+                )
+
             if trainer.state.global_step == initial_step and (
-                trainer.args.max_steps is None or initial_step < trainer.args.max_steps
+                trainer.args.epochs is not None
+                or trainer.args.max_steps is None
+                or initial_step < trainer.args.max_steps
             ):
                 raise ValueError("No trainable Agent OPD batch was collected.")
             if trainer._checkpoint.needs_train_save(trainer.state.global_step):

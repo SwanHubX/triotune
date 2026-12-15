@@ -9,7 +9,6 @@ data:
   local_files_only: true
   split_protocol: official
   seed: 42
-  train_epochs: 1
   eval_limit: null
 
 environment:
@@ -21,6 +20,7 @@ trainer:
     name: Qwen/Qwen3.5-4B
     lora_rank: 8
   training:
+    epochs: 1
     # Train for 150 policy update steps from initial model weights.
     batch_size: 8
     max_steps: 150

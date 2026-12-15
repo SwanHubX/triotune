@@ -9,7 +9,6 @@ data:
   local_files_only: true
   split_protocol: official
   seed: 42
-  train_epochs: 1
   eval_limit: 200
 
 # Zero-based completed updates: k=min(k_start + step//growth_interval, 15).
@@ -31,6 +30,7 @@ trainer:
     name: Qwen/Qwen3.8-27B
     model_path: null
   training:
+    epochs: 1
     batch_size: 16
     max_steps: 200
     seed: 42

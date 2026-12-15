@@ -132,6 +132,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--steps", type=positive_int, help="Override training.max_steps."
     )
+    parser.add_argument(
+        "--epochs", type=positive_int, help="Override training.epochs."
+    )
     parser.add_argument("--batch-size", type=positive_int)
     parser.add_argument("--train-samples", type=positive_int)
     parser.add_argument("--validation-samples", type=positive_int)
@@ -154,6 +157,8 @@ def main(argv: Sequence[str] | None = None) -> None:
 
     if cli.steps is not None:
         settings.setdefault("training", {})["max_steps"] = cli.steps
+    if cli.epochs is not None:
+        settings.setdefault("training", {})["epochs"] = cli.epochs
     if cli.batch_size is not None:
         settings.setdefault("training", {})["batch_size"] = cli.batch_size
     if cli.project is not None:

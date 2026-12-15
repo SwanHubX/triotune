@@ -299,10 +299,12 @@ class DataTests(unittest.TestCase):
 
     def test_rows_are_deterministic_and_limits_never_change_train_membership(self):
         goals = FakeBackend().goals
-        config = DataConfig(train_epochs=2, eval_limit=3)
+        config = DataConfig(eval_limit=3)
         rows = task_rows(goals, config, "train")
-        self.assertEqual(rows, task_rows(goals, config, "train"))
-        self.assertEqual(len(rows), 2 * (1601 - 1500))
+        repeated = task_rows(goals, config, "train")
+        self.assertEqual(rows.rows_for_epoch(0), repeated.rows_for_epoch(0))
+        self.assertEqual(len(rows), 1601 - 1500)
+        self.assertNotEqual(rows.rows_for_epoch(0), rows.rows_for_epoch(1))
         self.assertTrue(all(row["goal_index"] >= 1500 for row in rows))
         self.assertNotIn("messages", rows[0])
         self.assertEqual(
@@ -311,7 +313,6 @@ class DataTests(unittest.TestCase):
         )
         self.assertNotEqual(goal_fingerprint(goals), goal_fingerprint(goals[::-1]))
         for kwargs in (
-            {"train_epochs": 0},
             {"seed": True},
             {"eval_limit": 0},
             {"local_files_only": "true"},

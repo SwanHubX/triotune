@@ -15,7 +15,14 @@ from triotune.utils.checkpoint import (
     save_checkpoint,
     save_checkpoint_async,
 )
-from triotune.utils.dataloader import iter_batches, num_batches
+from triotune.utils.dataloader import (
+    EpochAwareRows,
+    iter_batches,
+    iter_replayable_batches,
+    iter_training_batches,
+    num_batches,
+    validate_iterable_replay,
+)
 from triotune.utils.datums import causal_datum, materialize_datum
 from triotune.utils.metrics import (
     MetricsAPI,
@@ -380,6 +387,80 @@ class LoggingTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "batch_size"):
             list(iter_batches([], 0))
+
+    def test_training_batches_keep_epoch_tails_and_absolute_cursors(self):
+        rows = list("abcde")
+        batches = iter_training_batches(rows, 2)
+        first_epoch = [next(batches) for _ in range(3)]
+        second_epoch = [next(batches) for _ in range(3)]
+
+        self.assertEqual(
+            [batch for batch, _, _ in first_epoch],
+            [["a", "b"], ["c", "d"], ["e"]],
+        )
+        self.assertEqual([end for _, end, _ in first_epoch], [2, 4, 5])
+        self.assertEqual([end for _, end, _ in second_epoch], [7, 9, 10])
+        self.assertEqual([ended for _, _, ended in first_epoch], [False, False, True])
+        self.assertEqual([ended for _, _, ended in second_epoch], [False, False, True])
+
+    def test_training_batches_use_deterministic_epoch_row_factory(self):
+        rows = list("abcd")
+
+        def factory(epoch):
+            offset = epoch % len(rows)
+            return rows[offset:] + rows[:offset]
+
+        dataset = EpochAwareRows(rows, factory, identity={"seed": 7})
+        batches = iter_training_batches(dataset, 2)
+
+        self.assertEqual(next(batches), (["a", "b"], 2, False))
+        self.assertEqual(next(batches), (["c", "d"], 4, True))
+        self.assertEqual(next(batches), (["b", "c"], 6, False))
+
+    def test_replayable_iterables_detect_eof_and_keep_short_tail_batches(self):
+        class Rows:
+            def __iter__(self):
+                return iter(range(5))
+
+        batches = list(iter_replayable_batches(Rows(), 2, epochs=2))
+        self.assertEqual(
+            [(batch.rows, batch.end_cursor, batch.completed_epochs) for batch in batches],
+            [
+                ([0, 1], 2, 0),
+                ([2, 3], 4, 0),
+                ([4], 5, 1),
+                ([0, 1], 7, 1),
+                ([2, 3], 9, 1),
+                ([4], 10, 2),
+            ],
+        )
+        exact = list(iter_replayable_batches(Rows(), 5, epochs=1))
+        self.assertEqual(exact[-1].completed_epochs, 1)
+
+    def test_one_shot_iterators_can_meet_max_steps_in_one_pass(self):
+        rows = iter([0, 1, 2])
+        state = SimpleNamespace(global_step=0, data_cursor=0)
+        self.assertFalse(
+            validate_iterable_replay(
+                rows,
+                epochs=None,
+                max_steps=2,
+                state=state,
+                checkpoint_enabled=False,
+                stop_after_step=None,
+                algorithm="PPO",
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "fresh iterator"):
+            validate_iterable_replay(
+                rows,
+                epochs=2,
+                max_steps=None,
+                state=state,
+                checkpoint_enabled=False,
+                stop_after_step=None,
+                algorithm="PPO",
+            )
 
     def test_num_batches_reports_known_totals_without_consuming_streams(self):
         self.assertEqual(num_batches(range(5), 2), 3)

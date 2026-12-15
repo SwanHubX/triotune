@@ -20,6 +20,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from huggingface_hub import hf_hub_download
+from triotune.utils.dataloader import EpochAwareRows
 
 WEBSHOP_REPOSITORY = "https://github.com/princeton-nlp/WebShop.git"
 WEBSHOP_REVISION = "64fa2a5c15c7daa698b9ac93f5bb5437b634c9bd"
@@ -43,8 +44,8 @@ class DataConfig:
 
     ``repo_id`` and ``revision`` identify the dataset. ``local_files_only``
     controls cache-only access. ``seed`` affects training-row shuffling,
-    ``train_epochs`` controls traversal count, and ``eval_limit`` selects an
-    explicit debug subset when it is not ``None``.
+    ``seed`` controls deterministic per-epoch shuffling, and ``eval_limit``
+    selects an explicit debug subset when it is not ``None``.
     """
 
     repo_id: str = "YWZBrandon/webshop-data"
@@ -52,14 +53,13 @@ class DataConfig:
     local_files_only: bool = True
     split_protocol: str = "official"
     seed: int = 42
-    train_epochs: int = 2
     eval_limit: int | None = None
 
     def __post_init__(self):
         """Validate split, seed, traversal count, and subset size."""
         if self.split_protocol not in {"verl", "official"}:
             raise ValueError("data.split_protocol must be verl or official.")
-        for name, minimum in (("seed", 0), ("train_epochs", 1)):
+        for name, minimum in (("seed", 0),):
             if type(getattr(self, name)) is not int or getattr(self, name) < minimum:
                 raise ValueError(f"data.{name} must be an integer >= {minimum}.")
         if self.eval_limit is not None and (
@@ -116,26 +116,31 @@ def goal_ranges(count: int, protocol: str) -> dict[str, range]:
     }
 
 
-def task_rows(goals: list[dict], config: DataConfig, split: str) -> list[dict]:
+def task_rows(goals: list[dict], config: DataConfig, split: str):
     """Convert ordered goals into replayable task rows for one split.
 
-    Only training rows are shuffled between epochs. AgentRolloutWorkflow expands
-    multiple candidates for one goal, so rows must not preduplicate candidate
-    groups. ``task_id`` binds the split and goal index without exposing hidden
-    environment state or reward answers in model messages.
+    Training rows are shuffled by a deterministic epoch-aware factory. The
+    trainer owns the epoch count, and rows are never copied to expand it.
     """
     indices = list(goal_ranges(len(goals), config.split_protocol)[split])
     if split != "train" and config.eval_limit is not None:
         indices = indices[: config.eval_limit]
-    rows = []
-    rng = random.Random(config.seed)
-    for _ in range(config.train_epochs if split == "train" else 1):
-        if split == "train":
-            rng.shuffle(indices)
-        rows.extend(
-            {"task_id": f"webshop-{split}-{i}", "goal_index": i} for i in indices
-        )
-    return rows
+    rows = [
+        {"task_id": f"webshop-{split}-{i}", "goal_index": i} for i in indices
+    ]
+    if split != "train":
+        return rows
+
+    def rows_for_epoch(epoch_index: int) -> list[dict]:
+        order = list(range(len(rows)))
+        random.Random(config.seed + epoch_index).shuffle(order)
+        return [rows[index] for index in order]
+
+    return EpochAwareRows(
+        rows,
+        rows_for_epoch,
+        identity={"kind": "webshop-seeded-shuffle", "seed": config.seed},
+    )
 
 
 def write_task_rows(rows: list[dict], path: Path) -> None:

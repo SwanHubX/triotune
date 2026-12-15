@@ -307,6 +307,16 @@ class OPDTrainerTests(unittest.TestCase):
     def trainer(self, **kwargs):
         return OPDTrainer("student", "teacher", args=OPDConfig(**kwargs))
 
+    def test_epoch_target_replays_prompt_rows_and_keeps_tail_batches(self):
+        trainer = self.trainer(epochs=2, max_steps=1, batch_size=2)
+        trainer.train_dataset = [{"messages": "P"}, {"messages": "Q"}, {"messages": "R"}]
+
+        state = trainer.train()
+
+        self.assertEqual(state.global_step, 4)
+        self.assertEqual(state.data_cursor, 6)
+        self.assertEqual(state.metrics["train/epoch"], 2.0)
+
     def test_step_starts_artifacts_and_close_finalizes_result(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "runs"

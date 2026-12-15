@@ -93,10 +93,13 @@ evaluation:
 | --- | --- |
 | model.name, model.lora_rank | PyTRIO base model ID and positive LoRA rank. |
 | training.batch_size | Sequences for SFT, pairs for DPO, prompts for text RL, and tasks for Agent training. |
-| training.max_steps, training.seed | Positive update limit or null to consume the dataset once. A seed is a nonnegative integer or null. |
+| training.epochs | Complete passes over training data, as a positive integer or null, defaulting to null. Re-iterable sources are supported even when they have no length or index access. Each pass ends at EOF and keeps its own short tail batch. When set, epochs takes precedence over max_steps. |
+| training.max_steps, training.seed | Positive total update target or null. Without epochs, re-iterable sources restart at EOF until the total update target. A one-shot iterator can meet the target within its first pass, then training reports an error if it reaches EOF early. With both targets null, training consumes one pass from any iterable. Unknown-length sources with linear or cosine schedules require explicit `scheduler.total_steps`. A seed is a nonnegative integer or null. |
 | optimizer.scheduler.type | constant, linear, or cosine. |
 | optimizer.scheduler.warmup_steps, total_steps, min_lr | Warmup and total count optimizer updates. Null total_steps infers the horizon from the training plan. Linear and cosine require a positive explicit min_lr if supplied and at least one update after warmup. |
 | evaluation.steps, before_train, after_train | Periodic interval in trainer updates, with 0 disabling periodic evaluation. Boolean switches control the initial and final validation runs. |
+
+Unknown-length iterable sources can train for multiple epochs, but complete checkpoints currently require a sized, random-access dataset to verify data identity and restore the row cursor. Do not configure local full-state resume for these sources. Linear and cosine schedules also need an explicit total update horizon. Agent PPO supports synchronous or single-slot rollout for unknown-length sources. Multi-slot overlap requires known data boundaries.
 | evaluation.batch_size, max_batches | Positive integers or null. Null uses the training batch size and no batch cap, respectively. |
 
 ### Dataset sources
@@ -184,6 +187,10 @@ output:
 | checkpoint.weights_from | trio:// sampler-weight URI for a fresh optimizer and data cursor. Choose at most one of weights_from and resume_from. |
 | checkpoint.display_name, description | Legacy per-field defaults for the session, Train and sampler only. Explicit resource values take precedence. |
 | checkpoint.sampler | Set enabled to true to export sampler weights. save_every: 0 exports only at successful completion. ttl_seconds is positive seconds or null for service-managed retention. |
+| pytrio.service_session.display_name, description | Labels for the PyTRIO service session. The session has no custom default name. |
+| pytrio.training_run.display_name, description | Labels for the parent training run shown on the PyTRIO weights page. |
+| pytrio.train_checkpoint.display_name, description | Labels for Train checkpoints saved with optimizer state. The name supports `{algorithm}`, `{component}`, `{step}` and `{phase}` templates. |
+| pytrio.sampler_weights.display_name, description | Labels for exported sampler weights used for inference. The name supports `{algorithm}`, `{component}`, `{step}` and `{phase}` templates. |
 | reporting.report_to | swanlab, tensorboard, or null. |
 | reporting.logging_steps, record_histograms | Positive logging interval and a boolean histogram switch. SFT records histograms with TensorBoard. |
 | output.output_dir, root_dir | Set one path. output_dir names the run directory, while root_dir groups runs under algorithm and run ID subdirectories. |
@@ -191,7 +198,7 @@ output:
 
 ### PyTRIO resource names
 
-Each resource accepts its own `display_name` and `description`. Setting metadata or using `checkpoint.weights_from` requires PyTRIO 0.2.12 or newer. A `null` field falls back to a legacy value if applicable, then the SDK default. Blank strings are invalid.
+Each resource accepts its own `display_name` and `description`. Setting metadata or using `checkpoint.weights_from` requires PyTRIO 0.2.12 or newer. A `null` field falls back to a legacy value if applicable, then the SDK default. Blank strings are invalid. Metadata text is limited to 200 characters for names and 512 for descriptions when sent to PyTRIO. Train and sampler names are expanded from their templates before those limits are applied.
 
 | Section | Console resource and SDK operation | Default naming |
 | --- | --- | --- |

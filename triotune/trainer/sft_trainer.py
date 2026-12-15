@@ -23,7 +23,15 @@ from ..utils.checkpoint import (
     train_checkpoint_kwargs,
     training_limit,
 )
-from ..utils.dataloader import iter_batches, num_batches
+from ..utils.dataloader import (
+    iter_batches,
+    iter_replayable_batches,
+    iter_training_batches,
+    is_sized_random_access,
+    num_batches,
+    planned_update_total,
+    validate_iterable_replay,
+)
 from ..utils.lifecycle import RunReporter
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
@@ -316,7 +324,7 @@ class SFTTrainer:
         )
         self._run_reporter.log_step(
             step=self.state.global_step,
-            total=self.args.max_steps,
+            total=planned_update_total(self.args, self.train_dataset),
             metrics=metrics,
         )
         return metrics
@@ -327,6 +335,8 @@ class SFTTrainer:
         step: int,
         previous: asyncio.Task[dict[str, float]] | None = None,
         clock: list[float] | None = None,
+        row_end_cursor: int | None = None,
+        completed_epochs: int | None = None,
     ) -> asyncio.Task[dict[str, float]]:
         """Submit FB, optimizer and optional save requests in SDK order.
 
@@ -394,6 +404,8 @@ class SFTTrainer:
             # Results may arrive out of order; publish state/logs in batch order.
             if previous is not None:
                 await previous
+            if row_end_cursor is not None:
+                self.state.data_cursor = row_end_cursor
             self._train_tokens += train_tokens
             metrics = {
                 str(key): float(value)
@@ -422,6 +434,12 @@ class SFTTrainer:
                     - (clock[1] if clock is not None else started),
                 }
             )
+            if completed_epochs is not None:
+                metrics["train/epoch"] = float(completed_epochs)
+            elif row_end_cursor is not None and hasattr(self.train_dataset, "__len__"):
+                metrics["train/epoch"] = self.state.data_cursor / max(
+                    1, len(self.train_dataset)
+                )
             if clock is not None:
                 metrics["time/train"] = now - clock[0]
                 clock[1] = now
@@ -499,16 +517,41 @@ class SFTTrainer:
     # ------------------------------------------------------------------
 
     async def train(self, *, stop_after_step: int | None = None) -> SFTState:
-        """Consume one dataset pass while bounding outstanding remote batches."""
+        """Train to the configured target while bounding outstanding batches."""
 
         if self.train_dataset is None:
             raise ValueError("train_dataset is required for train().")
+        if (
+            hasattr(self.train_dataset, "__len__")
+            and len(self.train_dataset) == 0
+            and (self.args.epochs is not None or self.args.max_steps is not None)
+        ):
+            raise ValueError("SFT training dataset is empty.")
+        sized_random_access = is_sized_random_access(self.train_dataset)
+        stream_replay = validate_iterable_replay(
+            self.train_dataset,
+            epochs=self.args.epochs,
+            max_steps=self.args.max_steps,
+            state=self.state,
+            checkpoint_enabled=self._checkpoint.enabled,
+            stop_after_step=stop_after_step,
+            algorithm="SFT",
+        )
         limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
         self._ensure_run_started()
         self._checkpoint.begin()
-        batches = iter_batches(self._checkpoint.rows(self), self.args.batch_size)
+        self._checkpoint.in_train_loop = True
+        replay_batches = sized_random_access and len(self.train_dataset) > 0
+        if replay_batches:
+            batches = iter_training_batches(self.train_dataset, self.args.batch_size, self.state.data_cursor)
+        elif stream_replay:
+            batches = iter_replayable_batches(
+                self.train_dataset, self.args.batch_size, epochs=self.args.epochs
+            )
+        else:
+            batches = iter_batches(self._checkpoint.rows(self), self.args.batch_size)
         progress = tqdm(
-            total=self.args.max_steps,
+            total=planned_update_total(self.args, self.train_dataset),
             initial=self.state.global_step,
             desc="SFT train",
             unit="step",
@@ -518,6 +561,7 @@ class SFTTrainer:
         pending: list[asyncio.Task[dict[str, float]]] = []
         previous = None
         submitted = self.state.global_step
+        read_cursor = self.state.data_cursor
         initial_step, initial_tokens = self.state.global_step, self._train_tokens
         clock = [time.perf_counter()] * 2
 
@@ -539,20 +583,62 @@ class SFTTrainer:
                 self._checkpoint.evaluation_due(self, self._last_eval_step)
             ):
                 await self.evaluate()
-            while limit is None or submitted < limit:
+            while (
+                (limit is None or submitted < limit)
+                and (
+                    stream_replay
+                    or self.args.epochs is None
+                    or read_cursor < self.args.epochs * len(self.train_dataset)
+                )
+                and (
+                    self.args.epochs is not None
+                    or self.args.max_steps is not None
+                    or not replay_batches
+                    or read_cursor < len(self.train_dataset)
+                )
+            ):
                 # Complete checkpoints serialize submissions so local cursor/RNG
                 # state cannot describe work queued beyond the saved optimizer.
-                if len(pending) >= (1 if self._checkpoint.enabled else self.args.max_in_flight):
+                if len(pending) >= (
+                    1
+                    if self.args.epochs is not None or self._checkpoint.enabled
+                    else self.args.max_in_flight
+                ):
                     await pending.pop(0)
                 while pending and pending[0].done():
                     pending.pop(0).result()
-                rows = next(batches, None)
-                if not rows:
+                item = next(batches, None)
+                if item is None:
                     break
+                row_end_cursor = None
+                completed_epochs = None
+                if hasattr(item, "completed_epochs"):
+                    rows = item.rows
+                    row_end_cursor = item.end_cursor
+                    completed_epochs = item.completed_epochs
+                    read_cursor = row_end_cursor
+                elif isinstance(item, tuple) and len(item) == 3:
+                    rows, end_cursor, _ = item
+                    row_end_cursor = end_cursor
+                    read_cursor = end_cursor
+                else:
+                    rows = item
+                    previous_cursor = None
                 submitted += 1
-                previous = await self._submit_step(rows, submitted, previous, clock)
+                previous = await self._submit_step(
+                    rows,
+                    submitted,
+                    previous,
+                    clock,
+                    row_end_cursor,
+                    completed_epochs,
+                )
                 previous.add_done_callback(report)
                 pending.append(previous)
+                # Keep committed row accounting exact while the async result is
+                # pending. Epoch boundaries must not include speculative reads.
+                if self.args.epochs is not None or self._checkpoint.enabled:
+                    await pending.pop(0)
                 if (
                     self.eval_dataset is not None
                     and self.args.eval_steps > 0
@@ -566,6 +652,21 @@ class SFTTrainer:
                     await self.evaluate()
                     self._checkpoint.publish(self)
             await asyncio.gather(*pending)
+            if (
+                not replay_batches
+                and not stream_replay
+                and self.args.epochs is None
+                and self.args.max_steps is not None
+                and self.state.global_step < self.args.max_steps
+            ):
+                raise ValueError(
+                    "SFT reached the end of a non-indexed dataset before max_steps. "
+                    "Use a replayable sized dataset to cycle training rows."
+                )
+            if stream_replay and self.args.epochs is not None and self.state.metrics.get("train/epoch", 0) >= self.args.epochs:
+                paused = False
+            elif self.args.epochs is not None and self.state.data_cursor >= self.args.epochs * len(self.train_dataset):
+                paused = False
             if self._checkpoint.needs_train_save(self.state.global_step):
                 await self._save_state(final=not paused)
             if (

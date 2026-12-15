@@ -8,7 +8,6 @@ data:
   local_files_only: true
   split_protocol: official
   seed: 42
-  train_epochs: 1
   eval_limit: 200
 
 environment:
@@ -25,6 +24,7 @@ trainer:
     name: Qwen/Qwen3.5-4B
     lora_rank: 32
   training:
+    epochs: 1
     # Eight task groups times eight trajectories produce 64 rollouts/update.
     batch_size: 8
     max_steps: 200

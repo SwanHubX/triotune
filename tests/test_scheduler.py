@@ -70,6 +70,20 @@ class SchedulerPolicyTests(unittest.TestCase):
         config.optimizer.scheduler.total_steps = 7
         self.assertEqual(optimizer_horizons(config, iter([0])), {"actor": 7})
 
+    def test_unknown_length_epochs_need_explicit_decay_horizon(self):
+        class Rows:
+            def __iter__(self):
+                return iter([0, 1, 2])
+
+        config = SFTConfig(
+            epochs=2,
+            optimizer={"scheduler": {"type": "cosine"}},
+        )
+        with self.assertRaisesRegex(ValueError, "known total_steps"):
+            optimizer_horizons(config, Rows())
+        config.optimizer.scheduler.total_steps = 8
+        self.assertEqual(optimizer_horizons(config, Rows()), {"actor": 8})
+
     def test_invalid_schedule_settings_fail_locally(self):
         for values in (
             {"type": "unknown"},
@@ -352,7 +366,7 @@ class SchedulerTrainingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(trainer.state.optimizer_steps, 0)
             self.assertEqual(trainer._submitted_optimizer_steps, 0)
 
-    async def test_resume_rejects_changed_inferred_horizon_before_remote_allocation(
+    async def test_resume_rejects_changed_total_update_target_before_remote_allocation(
         self,
     ):
         helper = resume_support.ResumeTests()
@@ -372,7 +386,7 @@ class SchedulerTrainingTests(unittest.IsolatedAsyncioTestCase):
             )
             resumed_config.max_steps = 4
             with patch("pytrio.ServiceClient") as remote:
-                with self.assertRaisesRegex(ValueError, "scheduler horizon"):
+                with self.assertRaisesRegex(ValueError, "identity does not match"):
                     await helper.make("sft", resumed_config)
                 remote.assert_not_called()
 
@@ -409,7 +423,7 @@ class SchedulerTrainingTests(unittest.IsolatedAsyncioTestCase):
                     )
                     await helper.train(kind, owner)
                 saved = load_training_checkpoint(resumed.state.checkpoint_manifest_path)
-                self.assertEqual(saved["format_version"], 2)
+                self.assertEqual(saved["format_version"], 3)
                 self.assertEqual(resumed.state.global_step, 3)
                 self.assertEqual(saved["schedulers"]["actor"]["last_lr"], 0.001)
 
@@ -442,7 +456,7 @@ class SchedulerTrainingTests(unittest.IsolatedAsyncioTestCase):
                         await helper.make("sft", config)
                     remote.assert_not_called()
 
-    async def test_explicit_horizon_allows_extending_total_target_without_resetting_lr(
+    async def test_explicit_horizon_does_not_allow_changing_total_update_target(
         self,
     ):
         helper = resume_support.ResumeTests()
@@ -463,9 +477,9 @@ class SchedulerTrainingTests(unittest.IsolatedAsyncioTestCase):
                 resume=head.state.checkpoint_manifest_path,
             )
             resumed_config.optimizer.scheduler.total_steps = 3
-            _resumed, owner = await helper.make("sft", resumed_config)
-            await helper.train("sft", owner)
-            self.assertEqual(remote.return_value.clients[1].lrs, [0.00055, 0.0001])
+            with self.assertRaisesRegex(ValueError, "identity does not match"):
+                await helper.make("sft", resumed_config)
+            self.assertEqual(len(remote.return_value.clients), 1)
 
 
 if __name__ == "__main__":

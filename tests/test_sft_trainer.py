@@ -309,6 +309,44 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.optim_calls, 1)
         self.assertEqual(self.client.eval_calls, 2)
 
+    async def test_epochs_take_precedence_and_keep_each_tail_batch(self) -> None:
+        trainer = self.trainer(epochs=2, max_steps=1, batch_size=2)
+        trainer.train_dataset = [{"text": "a"}, {"text": "b"}, {"text": "c"}]
+
+        state = await trainer.train()
+
+        self.assertEqual(state.global_step, 4)
+        self.assertEqual(state.data_cursor, 6)
+        self.assertEqual(state.metrics["train/epoch"], 2.0)
+
+    async def test_epochs_replay_unknown_length_reiterable_source(self) -> None:
+        class Rows:
+            def __iter__(self):
+                return iter([{"text": "a"}, {"text": "b"}, {"text": "c"}])
+
+        trainer = self.trainer(epochs=2, max_steps=1, batch_size=2)
+        trainer.train_dataset = Rows()
+
+        state = await trainer.train()
+
+        self.assertEqual(state.global_step, 4)
+        self.assertEqual(state.data_cursor, 6)
+        self.assertEqual(state.metrics["train/epoch"], 2.0)
+
+    async def test_max_steps_replays_unknown_length_reiterable_source(self) -> None:
+        class Rows:
+            def __iter__(self):
+                return iter([{"text": "a"}, {"text": "b"}, {"text": "c"}])
+
+        trainer = self.trainer(max_steps=5, batch_size=2)
+        trainer.train_dataset = Rows()
+
+        state = await trainer.train()
+
+        self.assertEqual(state.global_step, 5)
+        self.assertEqual(state.data_cursor, 8)
+        self.assertEqual(state.metrics["train/epoch"], 2.0)
+
     async def test_eval_dataset_runs_every_50_completed_steps_after_pipeline_drain(self):
         trainer = SFTTrainer(
             "test-model",

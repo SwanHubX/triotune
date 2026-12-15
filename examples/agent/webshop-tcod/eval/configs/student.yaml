@@ -9,7 +9,6 @@ data:
   local_files_only: true
   split_protocol: official
   seed: 42
-  train_epochs: 1
   eval_limit: 200
 environment:
   source_dir: $PROJECT_ROOT/data/webshop-opd/WebShop

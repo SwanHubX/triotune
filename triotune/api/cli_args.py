@@ -547,8 +547,14 @@ class TrainingConfig:
             owns remote execution.
         max_steps (`int` or `None`, default `None`):
             Maximum completed trainer updates. ``None`` consumes the supplied
-            training iterable once, so this is a safety ceiling rather than an
-            instruction to cycle exhausted data.
+            training iterable once unless ``epochs`` requests replay. When
+            ``epochs`` is set, it determines when training ends and this field
+            does not limit the run.
+        epochs (`int` or `None`, default `None`):
+            Number of complete passes over the training rows. ``None`` keeps
+            the ``max_steps`` or single-pass behavior. Batch size counts
+            algorithm-level rows, including prompts for PPO/OPD and preference
+            pairs for DPO.
         seed (`int` or `None`, default `None`):
             Nonnegative seed forwarded to PyTRIO client creation and used as
             the base for per-request sampling seeds. ``None`` delegates seed
@@ -558,11 +564,14 @@ class TrainingConfig:
     batch_size: int = 1
     max_steps: int | None = None
     seed: int | None = None
+    epochs: int | None = None
 
     def __post_init__(self) -> None:
         _integer("batch_size", self.batch_size, minimum=1)
         if self.max_steps is not None:
             _integer("max_steps", self.max_steps, minimum=1)
+        if self.epochs is not None:
+            _integer("epochs", self.epochs, minimum=1)
         if self.seed is not None:
             _integer("seed", self.seed, minimum=0)
 
@@ -1101,7 +1110,9 @@ class BaseTrainerConfig:
         valid_dataset (`DatasetConfig` or `None`, default `None`):
             Optional validation source. ``None`` disables dataset-backed
             evaluation independently of the evaluation schedule.
-        training (`TrainingConfig`): Batch, step and reproducibility controls.
+        training (`TrainingConfig`): Algorithm-level batch counting, epoch or
+            global-step target and reproducibility controls. Epochs, when set,
+            takes precedence over max_steps.
         optimizer (`OptimizerConfig`): AdamW parameters for the trainable model.
         pytrio (``PyTRIOConfig``): Per-resource display names and descriptions.
         checkpoint (`CheckpointConfig`): Periodic remote checkpoint cadence.
@@ -1127,6 +1138,7 @@ class BaseTrainerConfig:
     _COMMON_ROUTES: ClassVar[dict[str, tuple[str, ...]]] = {
         "batch_size": ("training", "batch_size"),
         "max_steps": ("training", "max_steps"),
+        "epochs": ("training", "epochs"),
         "seed": ("training", "seed"),
         "learning_rate": ("optimizer", "learning_rate"),
         "beta1": ("optimizer", "beta1"),

@@ -50,7 +50,7 @@ The table lists example values, not all library defaults.
 | train_dataset.seed, valid_dataset.seed | 42, 42 | Shuffle seed; null falls back to training.seed. |
 | train_dataset.loader_options, valid_dataset.loader_options | {}, {} | Extra JSON-loader kwargs; do not duplicate data_files or split. |
 
-max_steps counts optimizer updates, while training.batch_size counts prompts. Each prompt produces rollout.num_generations student completions before one update. The data is traversed once, so exhaustion can end training before max_steps; there is no implicit cycling or repeated epoch.
+max_steps counts total optimizer updates, while training.batch_size counts prompts. Each prompt produces rollout.num_generations student completions before one update. Without training.epochs, sized, indexable datasets are replayed until max_steps. Set training.epochs to stop after complete passes, which takes precedence over max_steps. Each pass keeps its own short tail batch.
 
 ### Prepare GSM8K Data
 

@@ -371,7 +371,18 @@ class TrainingSmokeTests(unittest.IsolatedAsyncioTestCase):
             client.save_state_async = AsyncMock(return_value=Future(SimpleNamespace(path="saved")))
             create = AsyncMock(return_value=client)
             with (
-                patch("sys.argv", ["sft", "--steps", "1", "--pytrio-config", str(file)]),
+                patch(
+                    "sys.argv",
+                    [
+                        "sft",
+                        "--steps",
+                        "1",
+                        "--epochs",
+                        "1",
+                        "--pytrio-config",
+                        str(file),
+                    ],
+                ),
                 patch.object(sft_huanhuan, "DATA_FILE", data),
                 patch.object(sft_huanhuan, "datum", return_value=(object(), 1)),
                 patch("pytrio.ServiceClient") as factory,

@@ -634,7 +634,7 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             set(printed),
-            {"reward", "loss", "kl", "lr", "grad_norm", "train_tokens_total"},
+            {"reward", "epoch", "loss", "kl", "lr", "grad_norm", "train_tokens_total"},
         )
         self.assertEqual(rows[0]["event"], "run")
         self.assertEqual(rows[-1]["event"], "finish")
@@ -786,6 +786,61 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
             sequence,
             ["submit:custom", "resolve:custom", "submit:optim", "resolve:optim"] * 2,
         )
+
+    async def test_epoch_target_replays_prompt_rows_and_takes_precedence(self):
+        client = TrainingClient()
+        rows = [{"messages": f"prompt-{index}"} for index in range(3)]
+        config = PPOConfig.for_algorithm(
+            "grpo",
+            batch_size=2,
+            num_generations=2,
+            epochs=2,
+            max_steps=1,
+            seed=42,
+        )
+        trainer = PPOTrainer(
+            "fake",
+            config,
+            rows,
+            lambda **kwargs: float(kwargs["completion"]),
+            training_client=client,
+        )
+
+        state = await trainer.train()
+
+        self.assertEqual(state.global_step, 4)
+        self.assertEqual(state.data_cursor, 6)
+        self.assertEqual(state.metrics["train/epoch"], 2.0)
+        self.assertEqual(
+            [snapshot.seeds for snapshot in client.snapshots],
+            [[42, 43], [44], [45, 46], [47]],
+        )
+
+    async def test_epoch_target_accepts_unknown_length_reiterable_prompts(self):
+        class Rows:
+            def __iter__(self):
+                return iter([{"messages": f"prompt-{index}"} for index in range(3)])
+
+        trainer = PPOTrainer(
+            "fake",
+            PPOConfig.for_algorithm(
+                "grpo",
+                batch_size=2,
+                num_generations=2,
+                epochs=2,
+                max_steps=1,
+                seed=42,
+            ),
+            Rows(),
+            lambda **kwargs: float(kwargs["completion"]),
+            training_client=TrainingClient(),
+        )
+
+        state = await trainer.train()
+
+        self.assertEqual(state.global_step, 4)
+        self.assertEqual(state.data_cursor, 6)
+        self.assertEqual(state.metrics["train/epoch"], 2.0)
 
     async def test_all_presets_use_same_loop_and_native_threshold_contract(self):
         for name in (
@@ -1190,6 +1245,16 @@ class PrefetchedTrainerTests(unittest.IsolatedAsyncioTestCase):
         await trainer.train()
         self.assertEqual(client.trace.count("submit:forward"), 2)
         self.assertEqual(trainer.state.metrics["train/policy_staleness_max"], 1)
+
+    async def test_one_shot_iterator_reports_early_eof_after_training_available_rows(self):
+        trainer = self.make_trainer(
+            TrainingClient(), [{"messages": [11]}], max_steps=2
+        )
+
+        with self.assertRaisesRegex(ValueError, "reached the end.*before max_steps"):
+            await trainer.train()
+
+        self.assertEqual(trainer.state.global_step, 1)
 
     async def test_short_final_batch_keeps_all_generations(self):
         client = TrainingClient()

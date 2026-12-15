@@ -74,6 +74,19 @@ class TrainerConfigTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "tags"):
                     config_class(tags=[""])
 
+    def test_epochs_is_shared_flattened_training_configuration(self) -> None:
+        for config_class in (SFTConfig, DPOConfig, OPDConfig, PPOConfig):
+            with self.subTest(config=config_class.__name__):
+                flat = config_class(epochs=3)
+                nested = config_class(training={"epochs": 3})
+                self.assertEqual(flat.training.epochs, 3)
+                self.assertEqual(asdict(flat)["training"]["epochs"], 3)
+                self.assertEqual(asdict(flat), asdict(nested))
+                self.assertIsNone(config_class().training.epochs)
+        for invalid in (True, 0, -1, 1.5, "3"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "epochs"):
+                TrainingConfig(epochs=invalid)
+
     def test_output_configuration_has_one_explicit_disable_switch(self) -> None:
         config = SFTConfig(output={"root_dir": None})
         self.assertTrue(config.output.enabled)

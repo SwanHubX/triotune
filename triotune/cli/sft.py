@@ -21,6 +21,7 @@ from ..trainer.sft.state import SFTState
 from .config import (
     PYTRIO_OPTION_ROUTES, _boolean, build_sft_config, pytrio_option_help, render_config,
 )
+from .config import _positive_int
 
 # ---------------------------------------------------------------------------
 # Parser construction
@@ -156,6 +157,12 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     )
     parser.add_argument("--batch-size", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--max-steps", type=int, default=argparse.SUPPRESS)
+    parser.add_argument(
+        "--epochs",
+        type=_positive_int,
+        default=argparse.SUPPRESS,
+        help="Complete training data passes. Takes precedence over --max-steps.",
+    )
     parser.add_argument("--seed", type=int, default=argparse.SUPPRESS)
     parser.add_argument("--learning-rate", type=float, default=argparse.SUPPRESS)
     parser.add_argument("--adam-beta1", type=float, default=argparse.SUPPRESS)

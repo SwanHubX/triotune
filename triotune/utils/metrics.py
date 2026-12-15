@@ -42,6 +42,7 @@ _COMMON_NAMES = {
 _TENSORBOARD_HPARAM_PATHS = (
     ("training.batch_size", ("training", "batch_size")),
     ("training.max_steps", ("training", "max_steps")),
+    ("training.epochs", ("training", "epochs")),
     ("training.seed", ("training", "seed")),
     ("optimizer.learning_rate", ("optimizer", "learning_rate")),
     ("optimizer.beta1", ("optimizer", "beta1")),
@@ -55,6 +56,7 @@ _TENSORBOARD_HPARAM_PATHS = (
 
 _TENSORBOARD_FINAL_METRICS = (
     "train/loss",
+    "train/epoch",
     "train/perplexity",
     "train/learning_rate",
     "train/token_accuracy",

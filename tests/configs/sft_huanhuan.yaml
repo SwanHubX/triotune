@@ -1,6 +1,6 @@
 # recipes/train_sft.py 读取本文件。
 # sft 与 swanlab 合并为 triotune.trainer.sft.SFTConfig。
-# model 和 data 是 recipe 的模型初始化与数据准备参数。
+# model 和 data 是 recipe 的模型初始化与数据准备参数，训练轮数放在 sft.epochs。
 
 model:
   name: Qwen/Qwen3.5-4B
@@ -9,9 +9,9 @@ model:
 data:
   file: data/huanhuan.json
   limit: 100
-  epochs: 1
 
 sft:
+  epochs: 1
   batch_size: 1
   max_in_flight: 32
   max_steps: 100

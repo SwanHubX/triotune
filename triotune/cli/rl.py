@@ -25,6 +25,7 @@ from .config import (
     pytrio_option_help,
     _boolean,
     _config_path,
+    _positive_int,
     _resolve_file_paths,
     _set_nested,
     apply_overrides,
@@ -42,6 +43,7 @@ TRAIN_OPTIONS = {
     "lora_rank": (int, ("model", "lora_rank")),
     "batch_size": (int, ("training", "batch_size")),
     "max_steps": (int, ("training", "max_steps")),
+    "epochs": (_positive_int, ("training", "epochs")),
     "seed": (int, ("training", "seed")),
     "learning_rate": (float, ("optimizer", "learning_rate")),
     "eval_steps": (int, ("evaluation", "steps")),
@@ -175,6 +177,8 @@ def add_train_parser(actions, handler, *, agent=False, options=None, algorithm="
                 "Export sampler weights every N updates and at successful completion. "
                 "Use 0 to export only at completion when sampler exports are enabled."
             )
+        elif name == "epochs":
+            arguments["help"] = "Complete training data passes. Takes precedence over --max-steps."
         train.add_argument("--" + name.replace("_", "-"), default=argparse.SUPPRESS,
                            **arguments)
     train.set_defaults(command_handler=handler)
@@ -350,7 +354,7 @@ def resolve_resume(config, kind, *, algorithm="ppo"):
             raise ValueError(
                 "Agent resume requires a local manifest containing Agent loop state."
             )
-        if config.max_steps is not None and config.max_steps < step:
+        if config.epochs is None and config.max_steps is not None and config.max_steps < step:
             raise ValueError("max_steps cannot precede the restored global_step.")
         return {"remote": True, "state": {"global_step": step}}
     loaded = load_training_checkpoint(path)
