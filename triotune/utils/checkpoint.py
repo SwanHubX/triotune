@@ -18,19 +18,21 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from ..api.cli_args import CheckpointConfig, _validate_sampler_resume_version
+from ..api.cli_args import (
+    BaseTrainerConfig, CheckpointConfig, ResourceMetadata, _validate_sampler_resume_version,
+)
 from ..api.client_api import call, call_async
 from .dataloader import dataset_identity, training_rows, training_rows_from_cursor
 from .scheduler import optimizer_horizons, scheduler_state
 
 
 def checkpoint_name(algorithm: str, step: int) -> str:
-    return f"{algorithm}-step-{step:08d}"
+    return f"{algorithm}-trainer-step-{step:08d}"
 
 
 def training_checkpoint_uri(uri: str) -> tuple[str, int]:
     """Read the algorithm and step encoded in a PyTRIO Train checkpoint URI."""
-    match = re.search(r"(?:^|/)weights/(sft|dpo|opd|ppo)-step-(\d{8})$", uri)
+    match = re.search(r"(?:^|/)weights/(sft|dpo|opd|ppo)(?:-trainer)?-step-(\d{8,})$", uri)
     if not uri.startswith("trio://") or match is None:
         raise ValueError(
             "checkpoint.resume_from URI must identify a PyTRIO Train checkpoint. "
@@ -46,33 +48,53 @@ def checkpoint_path(saved: Any, *, method: str = "save_state") -> str:
     return path
 
 
-def train_checkpoint_kwargs(
-    algorithm: str, step: int, *, config: CheckpointConfig | None = None
+def weight_metadata(
+    resource: ResourceMetadata, algorithm: str, step: int, *, final: bool = False
 ) -> dict[str, str]:
-    """Build arguments for a PyTRIO Train checkpoint save."""
-    metadata = config.metadata_kwargs() if config is not None else {}
-    return {"name": checkpoint_name(algorithm, step), **metadata}
+    """Expand only explicitly configured weight names. Legacy labels stay literal."""
+    metadata = resource.metadata_kwargs()
+    if "display_name" in metadata:
+        metadata["display_name"] = metadata["display_name"].format(
+            algorithm=algorithm,
+            step=step,
+            phase="final" if final else "step",
+            component="critic" if algorithm == "ppo-critic" else "actor",
+        )
+    return metadata
+
+
+def train_checkpoint_kwargs(
+    algorithm: str, step: int, *,
+    config: BaseTrainerConfig | CheckpointConfig | None = None,
+    final: bool = False,
+) -> dict[str, str]:
+    """Keep the step in the URI even for final saves so URI resume stays precise."""
+    result = {"name": checkpoint_name(algorithm, step)}
+    if isinstance(config, BaseTrainerConfig):
+        result.update(config.checkpoint.metadata_kwargs())
+        result.update(weight_metadata(config.pytrio.train_checkpoint, algorithm, step, final=final))
+    elif config is not None:
+        result.update(config.metadata_kwargs())
+    return result
 
 
 def save_checkpoint(
-    client: Any, algorithm: str, step: int, *, config: CheckpointConfig | None = None
+    client: Any, algorithm: str, step: int, *,
+    config: BaseTrainerConfig | CheckpointConfig | None = None,
+    final: bool = False,
 ) -> str:
-    saved = call(client, "save_state", **train_checkpoint_kwargs(algorithm, step, config=config))
-    return checkpoint_path(saved)
+    kwargs = train_checkpoint_kwargs(algorithm, step, config=config, final=final)
+    return checkpoint_path(call(client, "save_state", **kwargs))
 
 
 async def save_checkpoint_async(
-    client: Any,
-    algorithm: str,
-    step: int,
-    *,
+    client: Any, algorithm: str, step: int, *,
     error_method: str = "save_state_async",
-    config: CheckpointConfig | None = None,
+    config: BaseTrainerConfig | CheckpointConfig | None = None,
+    final: bool = False,
 ) -> str:
-    saved = await call_async(
-        client, "save_state", **train_checkpoint_kwargs(algorithm, step, config=config)
-    )
-    return checkpoint_path(saved, method=error_method)
+    kwargs = train_checkpoint_kwargs(algorithm, step, config=config, final=final)
+    return checkpoint_path(await call_async(client, "save_state", **kwargs), method=error_method)
 
 
 # ---------------------------------------------------------------------------
@@ -466,6 +488,7 @@ class TrainingCheckpoint:
         # Resolved decay horizons are retained separately. Constant schedules
         # may extend the run; inferred decay horizons must remain unchanged.
         values.pop("checkpoint")
+        values.pop("pytrio")
         reporting = values.pop("reporting")
         values.pop("output", None)
         values.pop("algorithm_name", None)
@@ -793,55 +816,31 @@ class TrainingCheckpoint:
         if self.loaded and owner is not None:
             owner.restore_checkpoint_state(self.loaded["loop"]["state"])
 
-    def create_client(self, service, **kwargs):
+    def _client_request(self, component, kwargs):
+        """Use the same run metadata for fresh, resumed and weights-only clients."""
+        metadata = self.config.pytrio.training_run.metadata_kwargs()
         if self.loaded:
-            return call(
-                service,
-                "create_training_client_from_state_with_optimizer",
-                path=self.loaded["components"]["actor"]["uri"],
-            )
-        if self.bootstrap_uri:
-            return call(
-                service,
-                "create_training_client_from_state_with_optimizer",
-                path=self.bootstrap_uri,
-            )
-        if self.weights_uri:
-            return call(
-                service,
-                "create_training_client_from_state",
-                path=self.weights_uri,
-            )
-        return service.create_lora_training_client(**kwargs)
+            path = self.loaded["components"][component]["uri"]
+        elif component == "actor":
+            path = self.bootstrap_uri
+        else:
+            # Remote actor checkpoints and sampler exports carry no critic.
+            path = None
+        if path:
+            return "create_training_client_from_state_with_optimizer", {"path": path, **metadata}
+        if self.weights_uri and component == "actor":
+            return "create_training_client_from_state", {"path": self.weights_uri, **metadata}
+        return "create_lora_training_client", {**kwargs, **metadata}
+
+    def create_client(self, service, **kwargs):
+        method, options = self._client_request("actor", kwargs)
+        if method == "create_lora_training_client":
+            return service.create_lora_training_client(**options)
+        return call(service, method, **options)
 
     async def create_client_async(self, service, *, component="actor", **kwargs):
-        if self.loaded:
-            return await call_async(
-                service,
-                "create_training_client_from_state_with_optimizer",
-                path=self.loaded["components"][component]["uri"],
-            )
-        if self.bootstrap_uri:
-            if component != "actor":
-                return await call_async(
-                    service, "create_lora_training_client", **kwargs
-                )
-            return await call_async(
-                service,
-                "create_training_client_from_state_with_optimizer",
-                path=self.bootstrap_uri,
-            )
-        if self.weights_uri:
-            if component == "actor":
-                return await call_async(
-                    service,
-                    "create_training_client_from_state",
-                    path=self.weights_uri,
-                )
-            # Sampler exports contain actor weights only. PPO critics start a
-            # fresh LoRA run while the actor is initialized from the export.
-            return await call_async(service, "create_lora_training_client", **kwargs)
-        return await call_async(service, "create_lora_training_client", **kwargs)
+        method, options = self._client_request(component, kwargs)
+        return await call_async(service, method, **options)
 
     def restore(self, trainer):
         """Rehydrate local counters after algorithm/client construction completes."""

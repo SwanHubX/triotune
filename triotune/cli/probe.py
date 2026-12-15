@@ -118,14 +118,14 @@ async def _live_probe(config):
     from ..utils.cli.policy_data import load_policy_rows, validate_agent_prompts
     from ..utils.cli.policy_runtime import (
         enable_cli_sync,
-        open_policy,
+        open_configured_policy,
         own_workflow,
         owned_resources,
     )
 
     rows, _ = load_policy_rows(config)
     validate_agent_prompts(rows, config.agent)
-    async with open_policy(config.model, config.sampling) as policy, owned_resources() as own:
+    async with open_configured_policy(config) as policy, owned_resources() as own:
         report = _check_template(policy.tokenizer, config.agent)
         workflow = own_workflow(
             await build_workflow(config.workflow, config.agent, policy.tokenizer),

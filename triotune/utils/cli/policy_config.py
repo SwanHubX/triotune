@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 
 from ...agentrl import AgentConfig
-from ...api.cli_args import DatasetConfig, _integer, _non_empty_string, _positive, _probability
+from ...api.cli_args import DatasetConfig, PyTRIOConfig, _integer, _non_empty_string, _positive, _probability
 from ...dataset.registry import load_dataset_registry
 from ...dataset.sources import _resolve_config
 from ...cli.agent import OPTIONS as AGENT_OPTIONS
@@ -90,6 +90,7 @@ class PolicyConfig:
     """The policy, dataset and Agent options common to read-only commands."""
 
     model: ModelSource
+    pytrio: PyTRIOConfig = field(default_factory=PyTRIOConfig, kw_only=True)
     task_type: str = "text"
     dataset: DatasetConfig | None = None
     dataset_info: list[str] = field(default_factory=list)
@@ -101,6 +102,10 @@ class PolicyConfig:
     omit_fields: list[str] = field(default_factory=list)
 
     def __post_init__(self):
+        if isinstance(self.pytrio, dict):
+            self.pytrio = PyTRIOConfig(service_session=self.pytrio.get("service_session"))
+        if not isinstance(self.pytrio, PyTRIOConfig):
+            raise TypeError("pytrio must be a mapping or PyTRIOConfig.")
         if self.output_dir is not None:
             _non_empty_string("output_dir", self.output_dir)
         for name in ("dataset_info", "omit_fields"):

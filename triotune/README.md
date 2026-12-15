@@ -215,12 +215,14 @@ uv run triotune sft \
   --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
   --max-steps 1 --save-steps 1 \
   --eval-before-train false --eval-after-train false \
-  --display-name "Tiny SFT" --description "One update on sample data"
+  --service-session-display-name "Tiny SFT" --training-run-display-name "Demo" \
+  --train-checkpoint-display-name "train-{step:08d}" \
+  --sampler-weights-display-name "sample-{step:08d}"
 ```
 
-The two optional flags require PyTRIO 0.2.12 or newer. They set the display
-name and description for the service session and saved checkpoints. Omitted
-fields use PyTRIO defaults unless set in the configuration.
+These optional labels require PyTRIO 0.2.12 or newer. Each resource also
+accepts a corresponding `--…-description` flag. The older `--display-name` and
+`--description` flags provide defaults for sessions and saved weights only.
 
 With the PyTRIO Python SDK, set session metadata at client creation and
 checkpoint metadata when saving after training.
@@ -231,7 +233,9 @@ import pytrio
 service = pytrio.ServiceClient(
     display_name="sft-session", description="Tiny prompt completion SFT"
 )
-training_client = service.create_lora_training_client("Qwen/Qwen3.5-4B", rank=8)
+training_client = service.create_lora_training_client(
+    "Qwen/Qwen3.5-4B", rank=8, display_name="SFT demo"
+)
 
 # Call after training updates have completed.
 train = training_client.save_state(

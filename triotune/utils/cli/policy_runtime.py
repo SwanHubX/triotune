@@ -167,11 +167,17 @@ class PolicySession:
         )
 
 
+def open_configured_policy(config):
+    """Only ServiceClient consumes metadata on standalone policy runs."""
+    return open_policy(config.model, config.sampling, service_session=config.pytrio.service_session)
+
+
 @asynccontextmanager
-async def open_policy(model, sampling, *, service_factory=None):
+async def open_policy(model, sampling, *, service_factory=None, service_session=None):
     """Acquire only sampling clients, including when an exported URI is loaded."""
     async with owned_resources() as own:
-        service = own((service_factory or pytrio.ServiceClient)())
+        metadata = service_session.metadata_kwargs() if service_session is not None else {}
+        service = own((service_factory or pytrio.ServiceClient)(**metadata))
         create_options = {} if model.checkpoint is None else {"model_path": model.checkpoint}
         create_sampler = asyncio.create_task(
             call_async(

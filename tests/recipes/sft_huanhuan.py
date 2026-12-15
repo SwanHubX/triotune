@@ -14,6 +14,9 @@ import pytrio as trio
 import swanlab
 from tqdm import tqdm
 
+from triotune.utils.config import load_pytrio_config
+from triotune.utils.checkpoint import checkpoint_name, weight_metadata
+
 
 DATA_FILE = Path(__file__).resolve().parents[2] / "data" / "huanhuan.json"
 SYSTEM_PROMPT = "现在你要扮演皇帝身边的女人--甄嬛"
@@ -62,6 +65,7 @@ async def main() -> None:
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--run-name")
     parser.add_argument("--swanlab", action="store_true")
+    parser.add_argument("--pytrio-config", help="YAML file with a pytrio resource metadata section.")
     args = parser.parse_args()
     if args.epochs < 1 or args.batch_size < 1 or (args.limit is not None and args.limit < 1):
         parser.error("--epochs, --batch-size and --limit must be positive")
@@ -72,7 +76,10 @@ async def main() -> None:
     if args.limit is not None:
         rows = rows[: args.limit]
     iterator = iter(itertools.chain.from_iterable(rows for _ in range(args.epochs)))
-    client = await trio.ServiceClient().create_lora_training_client_async(
+    resources = load_pytrio_config(args.pytrio_config)
+    service = trio.ServiceClient(**resources.service_session.metadata_kwargs())
+    client = await service.create_lora_training_client_async(
+        **resources.training_run.metadata_kwargs(),
         base_model=args.model, rank=args.lora_rank, seed=args.seed
     )
     tokenizer = await asyncio.to_thread(client.get_tokenizer)
@@ -147,7 +154,10 @@ async def main() -> None:
             step += 1
             saved = None
             if args.save_every and step % args.save_every == 0:
-                saved = await client.save_state_async(name=f"sft-step-{step:08d}")
+                saved = await client.save_state_async(
+                    name=checkpoint_name("sft", step),
+                    **weight_metadata(resources.train_checkpoint, "sft", step),
+                )
             previous = asyncio.create_task(collect(
                 forward_future, optim_future, sum(count for _, count in prepared),
                 step, started, saved, previous,
@@ -155,7 +165,10 @@ async def main() -> None:
             pending.append(previous)
         await asyncio.gather(*pending)
         if step and (not args.save_every or step % args.save_every):
-            saved = await client.save_state_async(name=f"sft-step-{step:08d}")
+            saved = await client.save_state_async(
+                name=checkpoint_name("sft", step),
+                **weight_metadata(resources.train_checkpoint, "sft", step, final=True),
+            )
             checkpoint = (await saved).path
         if run is not None:
             if checkpoint is not None:

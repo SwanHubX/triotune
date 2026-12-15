@@ -17,7 +17,7 @@ from typing import Any
 
 import yaml
 
-from ..api.cli_args import SFTConfig
+from ..api.cli_args import BaseTrainerConfig, SFTConfig
 from ..utils.config import load_yaml_config
 
 
@@ -32,7 +32,23 @@ def _boolean(value: str) -> bool:
     raise argparse.ArgumentTypeError("value must be true or false")
 
 
+PYTRIO_OPTION_ROUTES = {
+    key: route for key, route in BaseTrainerConfig._COMMON_ROUTES.items()
+    if route[0] == "pytrio"
+}
+
+
+def pytrio_option_help(name: str) -> str:
+    _, resource, key = PYTRIO_OPTION_ROUTES[name]
+    target = resource.replace("_", " ")
+    help_text = f"{key.replace('_', ' ').capitalize()} for PyTRIO {target}."
+    if key == "display_name" and resource in {"train_checkpoint", "sampler_weights"}:
+        help_text += " Templates support {algorithm}, {step}, {phase} and {component}."
+    return help_text
+
+
 SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
+    **PYTRIO_OPTION_ROUTES,
     "base_model": ("model", "name"),
     "lora_rank": ("model", "lora_rank"),
     "dataset": ("train_dataset", "path"),
@@ -363,6 +379,10 @@ def render_config(config, **sections: Any) -> str:
         return value
 
     payload = public(asdict(config))
+    for resource, fields in payload.pop("pytrio", {}).items():
+        explicit = {key: value for key, value in fields.items() if value is not None}
+        if explicit:
+            payload.setdefault("pytrio", {})[resource] = explicit
     checkpoint = payload.get("checkpoint", {})
     for name in ("display_name", "description"):
         if checkpoint.get(name) is None:

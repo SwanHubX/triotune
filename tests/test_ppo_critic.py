@@ -241,9 +241,9 @@ class PPOCriticTests(unittest.IsolatedAsyncioTestCase):
             (state.global_step, state.optimizer_steps, state.critic_optimizer_steps),
             (1, 1, 1),
         )
-        self.assertEqual(state.checkpoint_path, "trio://ppo-step-00000001")
+        self.assertEqual(state.checkpoint_path, "trio://ppo-trainer-step-00000001")
         self.assertEqual(
-            state.critic_checkpoint_path, "trio://ppo-critic-step-00000001"
+            state.critic_checkpoint_path, "trio://ppo-critic-trainer-step-00000001"
         )
         self.assertNotEqual(service.critic.parameter.item(), 0.2)
         self.assertEqual(service.actor.version, 1)

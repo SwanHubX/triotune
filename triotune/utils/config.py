@@ -83,3 +83,11 @@ def load_yaml_config(path: str | Path) -> dict[str, Any]:
     if not isinstance(settings, dict):
         raise ValueError(f"Config {config_path} must contain a YAML mapping")
     return _resolve_references(settings)
+
+
+def load_pytrio_config(path: str | Path | None):
+    """Read resource labels for recipes that create PyTRIO clients directly."""
+    from ..api.cli_args import PyTRIOConfig
+
+    settings = load_yaml_config(path) if path else {}
+    return PyTRIOConfig(**settings.get("pytrio", {}))

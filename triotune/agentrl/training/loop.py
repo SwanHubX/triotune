@@ -1055,7 +1055,7 @@ class AgentTrainingLoop:
             if not saved_boundary and (
                 not config.save_every or trainer.state.global_step % config.save_every
             ):
-                await trainer.save_checkpoint()
+                await trainer.save_checkpoint(final=not paused)
             if (
                 trainer.eval_dataset is not None
                 and not paused
@@ -1069,7 +1069,7 @@ class AgentTrainingLoop:
             ):
                 if not self._shared_async:
                     checkpoint.publish(trainer)
-                await trainer.save_sampler_checkpoint_async()
+                await trainer.save_sampler_checkpoint_async(final=True)
             trainer._checkpoint.publish(trainer)
         except BaseException as exc:
             if self.config.async_rollouts:

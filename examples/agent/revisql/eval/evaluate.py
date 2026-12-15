@@ -61,9 +61,10 @@ async def run(args) -> dict[str, float]:
         config=RewardConfig(use_verieql=False, use_evidence_supervision=False),
         verifier=UnknownVerifier(),
     )
-    service = await asyncio.to_thread(pytrio.ServiceClient)
+    service = await asyncio.to_thread(pytrio.ServiceClient, **experiment.trainer.session_kwargs())
     training_client = await call_async(
-        service, "create_training_client_from_state", path=args.checkpoint
+        service, "create_training_client_from_state", path=args.checkpoint,
+        **experiment.trainer.pytrio.training_run.metadata_kwargs(),
     )
     experiment.trainer.checkpoint = CheckpointConfig()
     trainer = PPOTrainer(

@@ -3,6 +3,8 @@
 from .cli_args import (
     BaseTrainerConfig,
     CheckpointConfig,
+    PyTRIOConfig,
+    ResourceMetadata,
     DatasetConfig,
     DatasetSourcesConfig,
     DPOConfig,
@@ -62,6 +64,8 @@ __all__ = [
     "BuiltinObjective",
     "BuiltinPyTrioObjective",
     "CheckpointConfig",
+    "PyTRIOConfig",
+    "ResourceMetadata",
     "DPOConfig",
     "DPODataConfig",
     "DPOObjectiveConfig",

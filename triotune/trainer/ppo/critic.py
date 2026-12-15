@@ -389,11 +389,11 @@ class PyTRIOCritic:
             self.metrics.record(metrics, step=self.global_step)
         return metrics
 
-    async def save_checkpoint(self, step):
+    async def save_checkpoint(self, step, *, final=False):
         """Persist the critic adapter and publish its checkpoint when enabled."""
 
         self.checkpoint_path = await save_checkpoint_async(
-            self.client, "ppo-critic", step, config=self.config.checkpoint
+            self.client, "ppo-critic", step, config=self.config, final=final
         )
         if self.metrics is not None:
             self.metrics.log_text(

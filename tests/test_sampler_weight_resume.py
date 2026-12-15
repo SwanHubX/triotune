@@ -126,6 +126,29 @@ class TrainCheckpointResumeTests(unittest.TestCase):
 
 
 class SamplerWeightClientTests(unittest.TestCase):
+    @patch("triotune.api.cli_args.version", return_value="0.2.12")
+    def test_run_metadata_on_sync_and_async_creation(self, _version):
+        run = {"display_name": "new run", "description": "run details"}
+        for key, method, uri in (
+            (None, "create_lora_training_client", None),
+            ("weights_from", "create_training_client_from_state", "trio://sampler/example"),
+            ("resume_from", "create_training_client_from_state_with_optimizer",
+             "trio://run/weights/sft-trainer-step-00000001"),
+        ):
+            with self.subTest(method=method):
+                config = SFTConfig(
+                    checkpoint={key: uri} if key else {},
+                    pytrio={"training_run": run, "service_session": {"display_name": "session"}},
+                )
+                manager = TrainingCheckpoint(config, "sft", [{"id": 0}], None, identity={})
+                sync, asynchronous = Mock(return_value=object()), AsyncMock(return_value=object())
+                service = SimpleNamespace(**{method: sync, method + "_async": asynchronous})
+                manager.create_client(service, base_model="model")
+                asyncio.run(manager.create_client_async(service, base_model="model"))
+                expected = {"path": uri} if uri else {"base_model": "model"}
+                sync.assert_called_once_with(**expected, **run)
+                asynchronous.assert_awaited_once_with(**expected, **run)
+
     def test_sft_initializes_from_sampler_weights_without_optimizer_restore(self):
         uri = "trio://sampler/sft-step-00000020"
         service = Mock()

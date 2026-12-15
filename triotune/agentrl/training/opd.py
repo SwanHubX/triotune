@@ -537,7 +537,7 @@ class AgentOPDTrainingLoop:
                 not trainer.args.save_every
                 or trainer.state.global_step % trainer.args.save_every
             ):
-                await trainer.save_checkpoint_async()
+                await trainer.save_checkpoint_async(final=not paused)
                 trainer._checkpoint.publish(trainer)
             if (
                 trainer.eval_dataset is not None
@@ -550,7 +550,7 @@ class AgentOPDTrainingLoop:
                 trainer.state.global_step, final=True
             ):
                 trainer._checkpoint.publish(trainer)
-                await trainer.save_sampler_checkpoint_async()
+                await trainer.save_sampler_checkpoint_async(final=True)
             trainer._metrics_api.log_text(
                 key="checkpoint/path",
                 data=trainer.state.checkpoint_path,

@@ -152,7 +152,7 @@ async def _collect(experiment, *, max_tasks):
                   "successful_tasks": 0, "cached_total": len(records)}
         if not pending:
             return report
-        service = await asyncio.to_thread(pytrio.ServiceClient)
+        service = await asyncio.to_thread(pytrio.ServiceClient, **experiment.trainer.session_kwargs())
         teacher = experiment.trainer.teacher
         client = await call_async(service, "create_sampling_client",
                                   base_model=teacher.name, model_path=teacher.model_path)

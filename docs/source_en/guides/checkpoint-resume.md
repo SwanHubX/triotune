@@ -3,7 +3,7 @@
 [中文](../../source_cn/guides/checkpoint-resume.md)
 [Documentation index](../index.md)
 
-PyTRIO saves training checkpoints and sampler weights in the cloud. checkpoint.resume_from accepts either a local JSON manifest or a PyTRIO Train checkpoint URI such as trio://run-id/weights/ppo-step-00000020. A manifest restores the complete local runtime state. A Train URI restores model and optimizer state and derives the step and data cursor from the URI and batch size. Use checkpoint.weights_from to initialize from sampler weights without restoring optimizer state.
+PyTRIO saves training checkpoints and sampler weights in the cloud. checkpoint.resume_from accepts either a local JSON manifest or a PyTRIO Train checkpoint URI such as trio://run-id/weights/ppo-trainer-step-00000020. A manifest restores the complete local runtime state. A Train URI restores model and optimizer state and derives the step and data cursor from the URI and batch size. Use checkpoint.weights_from to initialize from sampler weights without restoring optimizer state.
 
 ## 1. Prepare the environment and data
 
@@ -25,11 +25,15 @@ training:
   max_steps: 4
   seed: 42
 
+pytrio:
+  service_session: {display_name: SFT session}
+  training_run: {display_name: SFT resume demo, description: Four updates on fixed samples}
+  train_checkpoint: {display_name: "train-{phase}-{step:08d}"}
+  sampler_weights: {display_name: "inference-{step:08d}"}
+
 checkpoint:
   save_every: 2
   state_dir: output/checkpoints/sft-demo
-  display_name: SFT resume demo
-  description: Four updates on fixed samples
   resume_from: null # A manifest path or trio:// Train checkpoint URI
   weights_from: null
   sampler:
@@ -62,7 +66,7 @@ For an SFT Train checkpoint URI, pass the URI directly:
 
 ~~~bash
 uv run triotune sft --config sft-demo.yaml \
-  --resume-from 'trio://run-id/weights/sft-step-00000020' --max-steps 40
+  --resume-from 'trio://run-id/weights/sft-trainer-step-00000020' --max-steps 40
 ~~~
 
 For example, start a new SFT run from an exported sampler checkpoint:
@@ -85,13 +89,15 @@ uv run triotune sft \
   --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
   --batch-size 3 --max-steps 1 \
   --save-steps 0 --sampler-enabled true --sampler-save-steps 0 \
-  --display-name "SFT sampler demo" --description "One update on sample data" \
+  --training-run-display-name "SFT run" --sampler-weights-display-name "demo-{step:08d}" \
   --output-format json
 ~~~
 
 --save-steps sets the periodic Train checkpoint interval. Zero saves the final training state at successful completion. --sampler-save-steps controls the sampler export interval separately. Pass the returned sampler_checkpoint_path to --checkpoint for [inference and evaluation](./training-and-evaluation.md). To start a new training run with those weights, pass the URI to --weights-from.
 
-Setting display_name or description requires PyTRIO 0.2.12 or newer. The CLI flags map to checkpoint.display_name and checkpoint.description in YAML. Set the same keys in the Python checkpoint dictionary, as in the script below. Triotune passes these values to the PyTRIO service session, Train checkpoints, and persistent sampler exports. Omitted values use PyTRIO defaults. Set reporting.run_name separately for SwanLab or TensorBoard.
+PyTRIO 0.2.12 or newer supports [resource names and descriptions](../interfaces/configuration.md). `display_name` controls the console label. The internal `name` retains the step so the URI remains usable for resume. New Train URIs use names like `sft-trainer-step-00000002`. Older `sft-step-00000002` URIs still work. Local manifest filenames stay unchanged. You can change labels when resuming.
+
+A periodic save on the last step runs once with `{phase}` set to `step`. A separate save at successful completion uses `final` and keeps the step in its internal name. PyTRIO manages temporary rollout weights. SwanLab and TensorBoard use `reporting.run_name` independently.
 
 ### Pause and resume training from the CLI
 
@@ -152,12 +158,14 @@ async def main():
             "chat_template_kwargs": {"enable_thinking": False},
         },
         reporting={"report_to": None},
+        pytrio={
+            "training_run": {"display_name": "SFT resume demo"},
+            "train_checkpoint": {"display_name": "train-{phase}-{step:08d}"},
+        },
         checkpoint={
             "save_every": 2,
             "state_dir": "output/checkpoints/sft-demo",
             "resume_from": args.resume_from,
-            "display_name": "SFT resume demo",
-            "description": "Four updates on fixed samples",
             "sampler": {
                 "enabled": True,
                 "save_every": 2,

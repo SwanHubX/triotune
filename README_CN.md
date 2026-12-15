@@ -88,7 +88,7 @@ uv run trio login
 
 TensorBoard、OpenAI 集成和 ReViSQL 环境各有对应的可选依赖。 [安装与可选依赖](./docs/source_cn/get-started/installation.md)
 
-PyTRIO 0.2.12 起，创建服务会话、TrainingRun 和 sampler 权重时可以设置 display_name 与 description，便于在 PyTRIO 中识别资源。
+PyTRIO 0.2.12 起，创建服务会话、TrainingRun、Train checkpoint 和 sampler 权重时可以设置 display_name 与 description，便于在 PyTRIO 中识别资源。
 
 ### 支持的模型
 
@@ -202,15 +202,17 @@ training_client = service.create_lora_training_client(
 )
 ```
 
-从 PyTRIO 0.2.12 起，sft、rl train 和 agent train 的所有训练算法都可以用 --display-name 和 --description 设置 Session 的显示名称和描述。省略时沿用 PyTRIO 的默认行为。
+使用 PyTRIO 0.2.12 或更高版本时，`sft`、`rl train` 和 `agent train` 均可单独设置服务会话、TrainingRun、Train checkpoint 和 sampler 权重的名称与描述。下面的命令给会话和训练任务分别命名，并在保存时展开步数。[资源配置和默认名称](./docs/source_cn/interfaces/configuration.md)
 
 ```bash
 uv run triotune sft \
   --base-model Qwen/Qwen3.5-4B \
   --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
   --max-steps 1 \
-  --display-name "SFT demo" \
-  --description "One update on sample data"
+  --service-session-display-name "SFT session" \
+  --training-run-display-name "SFT demo" \
+  --training-run-description "One update on sample data" \
+  --train-checkpoint-display-name "{algorithm}-{step:08d}"
 ```
 
 ### 强化学习

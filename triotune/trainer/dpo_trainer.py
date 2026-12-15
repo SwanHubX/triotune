@@ -101,8 +101,7 @@ class DPOTrainer:
             identity={"model": self.model, "reference": self.ref_model, "lora_rank": lora_rank},
         )
         self._checkpoint.bind_loop()
-        metadata = self.args.checkpoint.metadata_kwargs()
-        self._service_client = trio.ServiceClient(**metadata)
+        self._service_client = trio.ServiceClient(**self.args.session_kwargs())
         self._training_client = self._checkpoint.create_client(self._service_client,
             base_model=self.model, rank=lora_rank, seed=self.args.seed
         )
@@ -124,9 +123,7 @@ class DPOTrainer:
                 "DPO policy and reference models must use identical token-to-ID vocabularies."
             )
         self.state = DPOState()
-        self._sampler_checkpoint = SamplerCheckpoint(
-            self.args.checkpoint.sampler, "dpo", metadata=metadata
-        )
+        self._sampler_checkpoint = SamplerCheckpoint.from_config(self.args, "dpo")
         self._last_eval_step: int | None = None
         self._total_tokens = 0
         self._total_pairs = 0
@@ -485,20 +482,20 @@ class DPOTrainer:
             self.save_sampler_checkpoint()
         return result
 
-    def save_sampler_checkpoint(self) -> str | None:
+    def save_sampler_checkpoint(self, *, final: bool = False) -> str | None:
         """Export the current policy for Playground if explicitly enabled."""
         self._checkpoint.publish(self)
         path = self._sampler_checkpoint.save(
-            self._training_client, self.state, self._metrics_api
+            self._training_client, self.state, self._metrics_api, final=final
         )
         self._checkpoint.publish(self)
         return path
 
-    async def save_sampler_checkpoint_async(self) -> str | None:
+    async def save_sampler_checkpoint_async(self, *, final: bool = False) -> str | None:
         """Asynchronous Playground export, independent of Train checkpoints."""
         self._checkpoint.publish(self)
         path = await self._sampler_checkpoint.save_async(
-            self._training_client, self.state, self._metrics_api
+            self._training_client, self.state, self._metrics_api, final=final
         )
         self._checkpoint.publish(self)
         return path
@@ -519,21 +516,21 @@ class DPOTrainer:
             sampler_step=self._sampler_checkpoint.saved_step,
         )
 
-    def _save_state(self) -> str:
+    def _save_state(self, *, final: bool = False) -> str:
         """Save policy weights and optimizer state for the current step."""
 
         path = save_checkpoint(
-            self._training_client, "dpo", self.state.global_step, config=self.args.checkpoint
+            self._training_client, "dpo", self.state.global_step, config=self.args, final=final
         )
         self.state.checkpoint_path = path
         self._checkpoint.remote_saved(self, publish=False)
         return path
 
-    async def _save_state_async(self) -> str:
+    async def _save_state_async(self, *, final: bool = False) -> str:
         """Asynchronous counterpart to :meth:`_save_state`."""
 
         path = await save_checkpoint_async(
-            self._training_client, "dpo", self.state.global_step, config=self.args.checkpoint
+            self._training_client, "dpo", self.state.global_step, config=self.args, final=final
         )
         self.state.checkpoint_path = path
         self._checkpoint.remote_saved(self, publish=False)
@@ -842,7 +839,7 @@ class DPOTrainer:
             if self.state.global_step and (
                 not self.args.save_every or self.state.global_step % self.args.save_every
             ):
-                self._save_state()
+                self._save_state(final=not paused)
             if (
                 self.eval_dataset is not None
                 and not paused
@@ -857,7 +854,7 @@ class DPOTrainer:
                 self._log_final_samples(last_rows)
             self._log_training_summary(started)
             if not paused and self._sampler_checkpoint.due(self.state.global_step, final=True):
-                self.save_sampler_checkpoint()
+                self.save_sampler_checkpoint(final=True)
             if self.state.checkpoint_path is not None:
                 self._checkpoint.publish(self)
         except BaseException as error:
@@ -943,7 +940,7 @@ class DPOTrainer:
             if self.state.global_step and (
                 not self.args.save_every or self.state.global_step % self.args.save_every
             ):
-                await self._save_state_async()
+                await self._save_state_async(final=not paused)
             if (
                 self.eval_dataset is not None
                 and not paused
@@ -958,7 +955,7 @@ class DPOTrainer:
                 await self._log_final_samples_async(last_rows)
             self._log_training_summary(started)
             if not paused and self._sampler_checkpoint.due(self.state.global_step, final=True):
-                await self.save_sampler_checkpoint_async()
+                await self.save_sampler_checkpoint_async(final=True)
             if self.state.checkpoint_path is not None:
                 self._checkpoint.publish(self)
         except BaseException as error:

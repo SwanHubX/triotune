@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, patch
 import pytrio
 
 from examples.agent.calculator.baseline import execute_calculator, make_workflow
+from triotune.api import SFTConfig
 from triotune.api.client_api import call_async, submit_async, wait_async
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -247,17 +248,17 @@ class BaselineAsyncTests(unittest.IsolatedAsyncioTestCase):
                 ):
                     if passes:
                         result = await baseline.verify_saved(
-                            service, "trio://train", {}, expected
+                            service, "trio://train", {}, expected, SFTConfig()
                         )
                         self.assertEqual(result["max_logprob_delta"], 0)
                         export.assert_awaited_with("loaded")
                     else:
                         with self.assertRaisesRegex(RuntimeError, "differs"):
                             await baseline.verify_saved(
-                                service, "trio://train", {}, expected
+                                service, "trio://train", {}, expected, SFTConfig()
                             )
             with self.assertRaisesRegex(RuntimeError, "did not save"):
-                await baseline.verify_saved(service, None, {}, [])
+                await baseline.verify_saved(service, None, {}, [], SFTConfig())
         service.create_training_client_from_state_async.assert_awaited_with(
             path="trio://train"
         )

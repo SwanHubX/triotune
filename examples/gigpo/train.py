@@ -439,7 +439,7 @@ async def run(args) -> dict:
                 raise ValueError(
                     "Not enough task rows for max_steps * batch_size; increase data.train_epochs."
                 )
-            service = await asyncio.to_thread(pytrio.ServiceClient)
+            service = await asyncio.to_thread(pytrio.ServiceClient, **config.session_kwargs())
             if experiment.continuation and args.mode not in {"train", "probe"}:
                 raise ValueError(
                     "continuation is supported in train and probe modes only."

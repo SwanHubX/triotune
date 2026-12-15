@@ -21,6 +21,8 @@ from ..utils.checkpoint import (
     training_limit,
 )
 from .config import (
+    PYTRIO_OPTION_ROUTES,
+    pytrio_option_help,
     _boolean,
     _config_path,
     _resolve_file_paths,
@@ -34,6 +36,7 @@ from ..utils.cli.train_data import load_training_data
 
 SCHEDULE_FIELDS = TrainingCheckpoint._ROLLOUT_SCHEDULE_FIELDS
 TRAIN_OPTIONS = {
+    **{key: (str, route) for key, route in PYTRIO_OPTION_ROUTES.items()},
     "base_model": (str, ("model", "name")),
     "lora_rank": (int, ("model", "lora_rank")),
     "batch_size": (int, ("training", "batch_size")),
@@ -156,7 +159,9 @@ def add_train_parser(actions, handler, *, agent=False, options=None, algorithm="
                        help="Split override for all training dataset sources.")
     for name, (kind, _) in (TRAIN_OPTIONS | _algorithm_options(algorithm, agent=agent) | (options or {})).items():
         arguments = {"type": _boolean, "metavar": "{true,false}"} if kind is bool else {"type": kind}
-        if name in {"display_name", "description"}:
+        if name in PYTRIO_OPTION_ROUTES:
+            arguments.update(metavar="TEXT", help=pytrio_option_help(name))
+        elif name in {"display_name", "description"}:
             arguments.update(
                 metavar="TEXT",
                 help=f"{name.replace('_', ' ').capitalize()} for the PyTRIO session and saved checkpoints.",

@@ -106,17 +106,14 @@ class SFTTrainer:
             identity={"model": self.model, "lora_rank": lora_rank},
         )
         self._checkpoint.bind_loop()
-        metadata = self.args.checkpoint.metadata_kwargs()
         self._client = self._checkpoint.create_client(
-            trio.ServiceClient(**metadata),
+            trio.ServiceClient(**self.args.session_kwargs()),
             base_model=self.model, rank=lora_rank, seed=self.args.seed,
         )
         self._tokenizer = self._client.get_tokenizer()
         self._objective = BuiltinPyTrioObjective(LossSpec("cross_entropy"))
         self.state = SFTState()
-        self._sampler_checkpoint = SamplerCheckpoint(
-            self.args.checkpoint.sampler, "sft", metadata=metadata
-        )
+        self._sampler_checkpoint = SamplerCheckpoint.from_config(self.args, "sft")
         self._last_eval_step: int | None = None
         self._train_tokens = 0
         dataset_provenance = dataset_provenance_metadata(train_dataset, eval_dataset)
@@ -360,7 +357,7 @@ class SFTTrainer:
             save_future = await submit_async(
                 self._client,
                 "save_state",
-                **train_checkpoint_kwargs("sft", step, config=self.args.checkpoint),
+                **train_checkpoint_kwargs("sft", step, config=self.args),
             )
         sampler_future = None
         sampler_error = None
@@ -460,14 +457,14 @@ class SFTTrainer:
 
         return asyncio.create_task(collect())
 
-    async def save_sampler_checkpoint_async(self) -> str | None:
+    async def save_sampler_checkpoint_async(self, *, final: bool = False) -> str | None:
         """Export the completed policy for Playground when sampler.enabled is true.
 
         Call after step()/train(), with no pipeline submissions outstanding.
         Train checkpoints and optimizer state are unaffected.
         """
         path = await self._sampler_checkpoint.save_async(
-            self._client, self.state, self._metrics_api
+            self._client, self.state, self._metrics_api, final=final
         )
         self._checkpoint.publish(self)
         return path
@@ -488,12 +485,12 @@ class SFTTrainer:
             sampler_step=self._sampler_checkpoint.saved_step,
         )
 
-    async def _save_state(self) -> None:
+    async def _save_state(self, *, final: bool = False) -> None:
         """Save weights and optimizer state at the current completed step."""
 
         self.state.checkpoint_path = await save_checkpoint_async(
             self._client, "sft", self.state.global_step,
-            config=self.args.checkpoint, error_method="save_state",
+            config=self.args, final=final, error_method="save_state",
         )
         self._checkpoint.remote_saved(self)
 
@@ -572,7 +569,7 @@ class SFTTrainer:
             if self.state.global_step and (
                 not self.args.save_every or self.state.global_step % self.args.save_every
             ):
-                await self._save_state()
+                await self._save_state(final=not paused)
             if (
                 self.eval_dataset is not None
                 and not paused
@@ -603,7 +600,7 @@ class SFTTrainer:
                     step=self.state.global_step,
                 )
             if not paused and self._sampler_checkpoint.due(self.state.global_step, final=True):
-                await self.save_sampler_checkpoint_async()
+                await self.save_sampler_checkpoint_async(final=True)
             if self.state.checkpoint_path is not None:
                 self._checkpoint.publish(self)
             self._metrics_api.finish(flush=not paused)

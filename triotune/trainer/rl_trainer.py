@@ -189,10 +189,7 @@ class PPOTrainer:
         self._last_eval_step: int | None = None
         self._rollout_metrics: dict[str, float] = {}
         self.state = PPOState()
-        self._sampler_checkpoint = SamplerCheckpoint(
-            self.args.checkpoint.sampler, "ppo",
-            metadata=self.args.checkpoint.metadata_kwargs(),
-        )
+        self._sampler_checkpoint = SamplerCheckpoint.from_config(self.args, "ppo")
         self.args.rollout._validate_async_schedule()
         self._checkpoint = TrainingCheckpoint(
             self.args,
@@ -272,7 +269,7 @@ class PPOTrainer:
         # side-effect free for configuration and dependency-injection tests.
         if self._client is None:
             if self._service is None:
-                self._service = trio.ServiceClient(**self.args.checkpoint.metadata_kwargs())
+                self._service = trio.ServiceClient(**self.args.session_kwargs())
             self._client = await self._checkpoint.create_client_async(
                 self._service,
                 base_model=self.model,
@@ -300,7 +297,7 @@ class PPOTrainer:
                 token_ids = (int(markers[0][0]), int(markers[1][0]))
             if self._critic_client is None:
                 if self._service is None:
-                    self._service = trio.ServiceClient(**self.args.checkpoint.metadata_kwargs())
+                    self._service = trio.ServiceClient(**self.args.session_kwargs())
                 self._critic_client = await self._checkpoint.create_client_async(
                     self._service,
                     component="critic",
@@ -380,7 +377,7 @@ class PPOTrainer:
             return
         if self._reference is None:
             if self._service is None:
-                self._service = trio.ServiceClient(**self.args.checkpoint.metadata_kwargs())
+                self._service = trio.ServiceClient(**self.args.session_kwargs())
             # A separate base-model client stays fixed and is never refreshed
             # with policy weights. Callers may inject a frozen reference.
             self._reference = await call_async(
@@ -724,29 +721,29 @@ class PPOTrainer:
     # Checkpointing and run finalization
     # ------------------------------------------------------------------
 
-    async def save_sampler_checkpoint_async(self) -> str | None:
+    async def save_sampler_checkpoint_async(self, *, final: bool = False) -> str | None:
         """Export actor weights for Playground; never export the critic."""
         if not self._sampler_checkpoint.due(self.state.global_step, final=True):
             return self.state.sampler_checkpoint_path
         await self.initialize()
         path = await self._sampler_checkpoint.save_async(
-            self._client, self.state, self._metrics
+            self._client, self.state, self._metrics, final=final
         )
         self._checkpoint.publish(self)
         return path
 
-    async def save_checkpoint(self) -> str:
+    async def save_checkpoint(self, *, final: bool = False) -> str:
         """Save owned actor and critic states and return the actor checkpoint."""
         await self.initialize()
 
         async def actor_save():
             self.state.checkpoint_path = await save_checkpoint_async(
-                self._client, "ppo", self.state.global_step, config=self.args.checkpoint
+                self._client, "ppo", self.state.global_step, config=self.args, final=final
             )
 
         async def critic_save():
             self.state.critic_checkpoint_path = await self.critic.save_checkpoint(
-                self.state.global_step
+                self.state.global_step, final=final
             )
 
         jobs = [actor_save()]
@@ -1454,7 +1451,7 @@ class PPOTrainer:
                 not self.args.save_every
                 or self.state.global_step % self.args.save_every
             ):
-                await self.save_checkpoint()
+                await self.save_checkpoint(final=not paused)
             if (
                 self.eval_dataset is not None
                 and not paused
@@ -1485,7 +1482,7 @@ class PPOTrainer:
                 step=self.state.global_step,
             )
             if not paused and self._sampler_checkpoint.due(self.state.global_step, final=True):
-                await self.save_sampler_checkpoint_async()
+                await self.save_sampler_checkpoint_async(final=True)
             self._checkpoint.publish(self)
             await self.close(flush=not paused, finalize_artifacts=False)
         except BaseException as error:

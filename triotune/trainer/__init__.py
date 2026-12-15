@@ -6,6 +6,8 @@ from importlib import import_module
 from ..api.cli_args import (
     BaseTrainerConfig,
     CheckpointConfig,
+    PyTRIOConfig,
+    ResourceMetadata,
     DatasetConfig,
     DatasetSourcesConfig,
     DPOConfig,
@@ -150,6 +152,8 @@ __all__ = [
     "IGNORE_INDEX",
     "BaseTrainerConfig",
     "CheckpointConfig",
+    "PyTRIOConfig",
+    "ResourceMetadata",
     "DPOConfig",
     "DPODataConfig",
     "DPOObjectiveConfig",

@@ -40,6 +40,9 @@ import swanlab
 import torch
 import torch.nn.functional as F
 
+from triotune.utils.config import load_pytrio_config
+from triotune.utils.checkpoint import weight_metadata
+
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 ROOT = SCRIPT_DIR.parents[1]
@@ -109,6 +112,7 @@ def parse_args() -> argparse.Namespace:
         choices=["online", "local", "offline", "disabled"],
         default=None,
     )
+    parser.add_argument("--pytrio-config", help="YAML file with a pytrio resource metadata section.")
     args = parser.parse_args()
 
     unknown_subsets = sorted(set(args.dataset_subsets) - VALID_SUBSETS)
@@ -541,8 +545,10 @@ def main(args: argparse.Namespace) -> None:
     print(f"Loaded {len(dataset)} HH-RLHF rows from {args.dataset_subsets}")
 
     print("Creating PyTRIO clients...")
-    service_client = trio.ServiceClient()
+    resources = load_pytrio_config(args.pytrio_config)
+    service_client = trio.ServiceClient(**resources.service_session.metadata_kwargs())
     training_client = service_client.create_lora_training_client(
+        **resources.training_run.metadata_kwargs(),
         base_model=args.base_model,
         rank=args.lora_rank,
         seed=args.seed,
@@ -641,7 +647,10 @@ def main(args: argparse.Namespace) -> None:
             )
 
         save_started = time.perf_counter()
-        save_result = training_client.save_weights_for_sampler(args.save_weights_name).result()
+        save_result = training_client.save_weights_for_sampler(
+            name=args.save_weights_name,
+            **weight_metadata(resources.sampler_weights, "dpo", args.steps, final=True),
+        ).result()
         elapsed = time.perf_counter() - train_started
         print(f"Saved weights: {save_result.path}")
         if run is not None:

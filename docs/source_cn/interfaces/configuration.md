@@ -145,13 +145,16 @@ data:
 ### 检查点、指标上报与输出
 
 ~~~yaml
+pytrio:
+  service_session: {display_name: null, description: null}
+  training_run: {display_name: null, description: null}
+  train_checkpoint: {display_name: null, description: null}
+  sampler_weights: {display_name: null, description: null}
 checkpoint:
   save_every: 0
   state_dir: null
   resume_from: null
   weights_from: null
-  display_name: null
-  description: null
   sampler:
     enabled: true
     save_every: 0
@@ -179,12 +182,27 @@ output:
 | checkpoint.save_every、state_dir | 按更新步数设置训练检查点的保存间隔，0 表示关闭周期保存。state_dir 指定本地运行状态 manifest 的保存目录。 |
 | checkpoint.resume_from | 本地运行状态 manifest 或 trio:// Train URI。Agent 训练需要本地 manifest。 |
 | checkpoint.weights_from | 使用 trio:// sampler 权重 URI 初始化训练，优化器和数据游标从头开始。weights_from 和 resume_from 最多选一个。 |
-| checkpoint.display_name、description | 可选的 PyTRIO 会话和检查点元数据。设置这两个字段或 weights_from 时，需要 PyTRIO 0.2.12 或更高版本。 |
+| checkpoint.display_name、description | 旧字段为会话、Train 和 sampler 逐字段提供回退值。新字段优先，TrainingRun 不使用旧字段。 |
 | checkpoint.sampler | 将 enabled 设为 true 可导出 sampler 权重。save_every 为 0 时只在训练成功结束时导出。ttl_seconds 为正数秒，设为 null 时沿用服务端保留策略。 |
 | reporting.report_to | swanlab、tensorboard 或 null。 |
 | reporting.logging_steps、record_histograms | 正整数日志间隔和布尔型直方图开关。SFT 使用 TensorBoard 记录直方图。 |
 | output.output_dir、root_dir | 任选一个路径。output_dir 直接指定本次运行的目录，root_dir 下按算法和运行 ID 创建子目录。 |
 | output.enabled、save_config、save_result、save_train_log | 分别控制输出目录和各项产物的布尔开关。 |
+
+### PyTRIO 资源名称
+
+每个资源可独立设置 `display_name` 和 `description`。设置任一字段或使用 `checkpoint.weights_from` 需要 PyTRIO 0.2.12 或更新版本。默认值 `null` 表示不向 SDK 传递该字段，已有的旧字段可提供回退值。空白字符串无效。
+
+| 配置段 | 控制台资源和 SDK 调用 | 未自定义名称时 |
+| --- | --- | --- |
+| `pytrio.service_session` | 会话列表中的 `session_…`，由 `ServiceClient` 创建 | PyTRIO 命名 |
+| `pytrio.training_run` | 权重页父级 `run_…`，新建、加载权重或恢复优化器时创建 | PyTRIO 命名 |
+| `pytrio.train_checkpoint` | Train 子项，`save_state` | `sft-trainer-step-00000002` |
+| `pytrio.sampler_weights` | Sampler 子项，`save_weights_for_sampler` | `sft-sampler-step-00000002` |
+
+只有两类权重的 `display_name` 支持模板。`{algorithm}` 是保存前缀（PPO 系列为 `ppo`，critic 为 `ppo-critic`），`{component}` 为 `actor` 或 `critic`，`{step}` 为全局步数，可写成 `{step:08d}`。周期保存、手动保存和暂停时 `{phase}` 为 `step`，成功结束时单独保存为 `final`。建议名称包含步数，例如 `"{algorithm}-{component}-{phase}-{step:08d}"`。描述始终按原文传递。
+
+在包含 `trainer` 外层的 Agent 或 GiGPO 示例中使用 `trainer.pytrio`。直接调用 SDK 的 `tests/recipes` 示例（`sft_huanhuan.py`、`dpo_rlhf.py`、`grpo_gsm8k.py`、`grpo_sudoku.py`、`opd_async.py`）通过 `--pytrio-config FILE` 读取顶层 `pytrio`，保留各脚本的保存策略。
 
 [权重导出与续训状态](../guides/checkpoint-resume.md)
 

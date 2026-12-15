@@ -34,6 +34,9 @@ import pytrio as trio
 import swanlab
 from tqdm import tqdm
 
+from triotune.utils.config import load_pytrio_config
+from triotune.utils.checkpoint import weight_metadata
+
 
 trio.configure(
     request_timeout_seconds=600,
@@ -88,6 +91,7 @@ def parse_args() -> argparse.Namespace:
         choices=["online", "local", "offline", "disabled"],
         default=None,
     )
+    parser.add_argument("--pytrio-config", help="YAML file with a pytrio resource metadata section.")
     args = parser.parse_args()
 
     # DeepMath-103K 在 ModelScope 上是 10 个 parquet 分片，这里允许只下载前 N 个分片试跑。
@@ -349,7 +353,8 @@ async def main(args: argparse.Namespace) -> None:
     dataset = load_deepmath(args)
     print(f"Loaded {len(dataset)} DeepMath prompts")
 
-    service_client = trio.ServiceClient()
+    resources = load_pytrio_config(args.pytrio_config)
+    service_client = trio.ServiceClient(**resources.service_session.metadata_kwargs())
     training_client = None
     swanlab_run = None
 
@@ -357,6 +362,7 @@ async def main(args: argparse.Namespace) -> None:
         print("Creating PyTRIO clients...")
         # student 是一个 LoRA training client，后续 forward/backward 和 optim 都作用在它上面。
         training_client = await service_client.create_lora_training_client_async(
+            **resources.training_run.metadata_kwargs(),
             base_model=args.base_model,
             rank=args.lora_rank,
             seed=args.seed,
@@ -471,7 +477,8 @@ async def main(args: argparse.Namespace) -> None:
 
         # 保存最终 LoRA 权重，后续可以用这个 path 创建 sampler 做推理。
         save_future = await training_client.save_weights_for_sampler_async(
-            name=args.save_weights_name
+            name=args.save_weights_name,
+            **weight_metadata(resources.sampler_weights, "opd", args.steps, final=True),
         )
         save_result = await save_future
         print(f"Saved weights: {save_result.path}")

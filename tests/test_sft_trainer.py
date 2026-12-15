@@ -251,7 +251,7 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
             try:
                 await asyncio.wait_for(all_submitted.wait(), 1)
                 self.assertEqual(self.client.events, [
-                    "forward", "optim", "forward", "optim", "sft-step-00000002", "forward", "optim",
+                    "forward", "optim", "forward", "optim", "sft-trainer-step-00000002", "forward", "optim",
                 ])
                 self.assertEqual(self.run.logs, [])
                 self.assertEqual(trainer.state.global_step, 0)
@@ -259,7 +259,7 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
                 state = await asyncio.wait_for(task, 1)
                 self.assertEqual(state.global_step, 3)
                 self.assertEqual([step for _, step in self.run.logs], [1, 2, 3, 3])
-                self.assertEqual(state.checkpoint_path, "checkpoint://sft-step-00000003")
+                self.assertEqual(state.checkpoint_path, "checkpoint://sft-trainer-step-00000003")
                 total = sum(values["time/step"] for values, _ in self.run.logs[:3])
                 self.assertAlmostEqual(total, state.metrics["time/train"])
             finally:
@@ -566,7 +566,7 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
         trainer.train_dataset = [{"text": "ab"}] * 3
         state = await trainer.train()
         self.assertEqual(state.global_step, 3)
-        self.assertEqual(self.client.saved, ["sft-step-00000002", "sft-step-00000003"])
+        self.assertEqual(self.client.saved, ["sft-trainer-step-00000002", "sft-trainer-step-00000003"])
         self.assertEqual(self.run.text, ("checkpoint/path", state.checkpoint_path, 3))
         self.assertEqual(len(self.run.logs), 4)
         self.assertGreater(state.metrics["time/train_runtime"], 0)
@@ -576,7 +576,7 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
         self.client.saved.clear()
         trainer = self.trainer(max_steps=1)
         trainer.train_dataset = [{"text": "ab"}]
-        self.assertEqual((await trainer.train()).checkpoint_path, "checkpoint://sft-step-00000001")
-        self.assertEqual(self.client.saved, ["sft-step-00000001"])
+        self.assertEqual((await trainer.train()).checkpoint_path, "checkpoint://sft-trainer-step-00000001")
+        self.assertEqual(self.client.saved, ["sft-trainer-step-00000001"])
 if __name__ == "__main__":
     unittest.main()

@@ -376,7 +376,7 @@ async def readout(client, evidence):
     }
 
 
-async def verify_saved(service, path, evidence, expected):
+async def verify_saved(service, path, evidence, expected, config):
     """Load the saved weights for inference; optimizer recovery is a later gate."""
     if not path:
         raise RuntimeError("Training did not save a checkpoint.")
@@ -384,7 +384,10 @@ async def verify_saved(service, path, evidence, expected):
     # that URI directly in create_sampling_client; load its weights into a
     # training client and export a SAMPLER snapshot through the supported API.
     # No optimizer state is restored and no update is run on the loaded client.
-    loaded = await call_async(service, "create_training_client_from_state", path=path)
+    loaded = await call_async(
+        service, "create_training_client_from_state", path=path,
+        **config.pytrio.training_run.metadata_kwargs(),
+    )
     saved, _ = await snapshot(loaded)
     actual = await readout(loaded, evidence)
     delta = max(
@@ -432,7 +435,7 @@ async def run_recipe(recipe, output, report):
             TRAINERS[recipe], args=config, train_dataset=train, eval_dataset=valid
         )
     audits = attach_audits(trainer, recipe, output)
-    service = await asyncio.to_thread(pytrio.ServiceClient)
+    service = await asyncio.to_thread(pytrio.ServiceClient, **config.session_kwargs())
     tokenizer = trainer._tokenizer
     owner = trainer
     if recipe in {"native", "sdk"}:
@@ -594,7 +597,7 @@ async def run_recipe(recipe, output, report):
                 )
         report["phase"] = "checkpoint_verification"
         report["checkpoint"] = await verify_saved(
-            service, state.checkpoint_path, evidence, after
+            service, state.checkpoint_path, evidence, after, config
         )
         if critic_before is not None:
             _, critic_id = await snapshot(audits["critic"])
@@ -621,7 +624,7 @@ async def run_recipe(recipe, output, report):
                     "PPO critic did not complete independent optimizer updates."
                 )
             report["critic_checkpoint"] = await verify_saved(
-                service, state.critic_checkpoint_path, evidence, critic_after
+                service, state.critic_checkpoint_path, evidence, critic_after, config
             )
         report["phase"] = "complete"
     finally:

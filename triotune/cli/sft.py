@@ -18,7 +18,9 @@ from typing import Any
 from ..dataset.sources import load_dataset_bundle, load_dataset_source
 from ..trainer import SFTTrainer
 from ..trainer.sft.state import SFTState
-from .config import _boolean, build_sft_config, render_config
+from .config import (
+    PYTRIO_OPTION_ROUTES, _boolean, build_sft_config, pytrio_option_help, render_config,
+)
 
 # ---------------------------------------------------------------------------
 # Parser construction
@@ -228,6 +230,11 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
         help="Export sampler weights every N updates and at successful completion. "
         "Use 0 to export only at completion when sampler exports are enabled.",
     )
+    for name in PYTRIO_OPTION_ROUTES:
+        parser.add_argument(
+            "--" + name.replace("_", "-"), type=str, default=argparse.SUPPRESS,
+            metavar="TEXT", help=pytrio_option_help(name),
+        )
     parser.add_argument("--state-dir", default=argparse.SUPPRESS)
     parser.add_argument("--resume-from", default=argparse.SUPPRESS)
     parser.add_argument("--weights-from", default=argparse.SUPPRESS)

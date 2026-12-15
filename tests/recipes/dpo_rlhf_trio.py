@@ -244,6 +244,8 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     dpo = dict(settings["dpo"])
+    if "pytrio" in settings:
+        dpo["pytrio"] = settings["pytrio"]
     if args.steps is not None:
         dpo["max_steps"] = args.steps
     if args.batch_size is not None:

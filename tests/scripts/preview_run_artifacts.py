@@ -188,7 +188,7 @@ async def run(arguments: argparse.Namespace) -> Path:
 
     paths = trainer._artifacts.paths
     assert paths is not None
-    assert state.checkpoint_path == "trio://preview/sft-step-00000003"
+    assert state.checkpoint_path == "trio://preview/sft-trainer-step-00000003"
     return paths.run_dir
 
 

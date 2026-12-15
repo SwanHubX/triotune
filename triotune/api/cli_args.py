@@ -33,6 +33,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields
 from importlib.metadata import PackageNotFoundError, version
+from string import Formatter
 from typing import Any, ClassVar, Literal
 
 _MISSING = object()
@@ -693,6 +694,62 @@ class SamplerCheckpointConfig:
 
 
 @dataclass(slots=True)
+class ResourceMetadata:
+    """Optional console labels for one PyTRIO resource."""
+
+    display_name: str | None = None
+    description: str | None = None
+
+    def __post_init__(self) -> None:
+        for key, value in self.metadata_kwargs().items():
+            _non_empty_string(f"pytrio.{key}", value)
+
+    def metadata_kwargs(self) -> dict[str, str]:
+        return {
+            key: value for key, value in (
+                ("display_name", self.display_name), ("description", self.description)
+            ) if value is not None
+        }
+
+
+def _validate_display_template(name: str, template: str) -> None:
+    # Validate before formatting. Reject attribute/index access, conversions,
+    # nested fields and unbounded widths, including on the numeric step.
+    try:
+        for _, key, spec, conversion in Formatter().parse(template):
+            if key is None:
+                continue
+            if key not in {"algorithm", "step", "phase", "component"} or conversion:
+                raise ValueError(f"unsupported placeholder {key!r}")
+            if spec and (key != "step" or not re.fullmatch(r"[0-9]{0,3}d", spec)):
+                raise ValueError(f"unsupported format {spec!r}")
+    except ValueError as exc:
+        raise ValueError(f"Invalid pytrio.{name}.display_name template: {exc}") from exc
+
+
+@dataclass(slots=True)
+class PyTRIOConfig:
+    """Configure resources independently. Only saved weight names are templates."""
+
+    service_session: ResourceMetadata = field(default_factory=ResourceMetadata)
+    training_run: ResourceMetadata = field(default_factory=ResourceMetadata)
+    train_checkpoint: ResourceMetadata = field(default_factory=ResourceMetadata)
+    sampler_weights: ResourceMetadata = field(default_factory=ResourceMetadata)
+
+    def __post_init__(self) -> None:
+        configured = False
+        for item in fields(self):
+            resource = _coerce_module(getattr(self, item.name), ResourceMetadata)
+            resource.__post_init__()
+            configured |= bool(resource.metadata_kwargs())
+            setattr(self, item.name, resource)
+            if item.name in {"train_checkpoint", "sampler_weights"} and resource.display_name:
+                _validate_display_template(item.name, resource.display_name)
+        if configured:
+            _require_pytrio_0_2_12("pytrio resource metadata")
+
+
+@dataclass(slots=True)
 class CheckpointConfig:
     """Configure periodic checkpoint creation.
 
@@ -717,8 +774,8 @@ class CheckpointConfig:
             This restores model weights only; optimizer, data and runtime state
             start from zero.
         display_name, description (`str` or `None`, default `None`):
-            Optional metadata for the PyTRIO service session and persistent
-            checkpoints. Requires PyTRIO 0.2.12 or newer when set.
+            Legacy fallback fields for the service session and saved weights.
+            Explicit pytrio resource fields take precedence. Requires PyTRIO 0.2.12.
     """
 
     save_every: int = 0
@@ -756,14 +813,7 @@ class CheckpointConfig:
 
     def metadata_kwargs(self) -> dict[str, str]:
         """Return only the metadata explicitly set for PyTRIO."""
-        return {
-            key: value
-            for key, value in (
-                ("display_name", self.display_name),
-                ("description", self.description),
-            )
-            if value is not None
-        }
+        return ResourceMetadata(self.display_name, self.description).metadata_kwargs()
 
 
 @dataclass(slots=True)
@@ -1027,6 +1077,7 @@ class BaseTrainerConfig:
             evaluation independently of the evaluation schedule.
         training (`TrainingConfig`): Batch, step and reproducibility controls.
         optimizer (`OptimizerConfig`): AdamW parameters for the trainable model.
+        pytrio (``PyTRIOConfig``): Per-resource display names and descriptions.
         checkpoint (`CheckpointConfig`): Periodic remote checkpoint cadence.
         evaluation (`EvaluationConfig`): Evaluation schedule and batch limits.
         reporting (`ReportingConfig`): Metric backend and experiment metadata.
@@ -1042,6 +1093,7 @@ class BaseTrainerConfig:
     training: TrainingConfig
     optimizer: OptimizerConfig
     checkpoint: CheckpointConfig
+    pytrio: PyTRIOConfig
     evaluation: EvaluationConfig
     reporting: ReportingConfig
     output: OutputConfig
@@ -1057,6 +1109,11 @@ class BaseTrainerConfig:
         "weight_decay": ("optimizer", "weight_decay"),
         "grad_clip_norm": ("optimizer", "grad_clip_norm"),
         "save_every": ("checkpoint", "save_every"),
+        **{
+            f"{resource.name}_{item.name}": ("pytrio", resource.name, item.name)
+            for resource in fields(PyTRIOConfig)
+            for item in fields(ResourceMetadata)
+        },
         "eval_steps": ("evaluation", "steps"),
         "eval_before_train": ("evaluation", "before_train"),
         "eval_after_train": ("evaluation", "after_train"),
@@ -1082,6 +1139,7 @@ class BaseTrainerConfig:
         training: TrainingConfig | Mapping[str, Any] | None = None,
         optimizer: OptimizerConfig | Mapping[str, Any] | None = None,
         checkpoint: CheckpointConfig | Mapping[str, Any] | None = None,
+        pytrio: PyTRIOConfig | Mapping[str, Any] | None = None,
         evaluation: EvaluationConfig | Mapping[str, Any] | None = None,
         reporting: ReportingConfig | Mapping[str, Any] | None = None,
         output: OutputConfig | Mapping[str, Any] | None = None,
@@ -1094,6 +1152,7 @@ class BaseTrainerConfig:
             evaluation,
             reporting,
             output,
+            pytrio=pytrio,
             model=model,
             train_dataset=train_dataset,
             valid_dataset=valid_dataset,
@@ -1110,6 +1169,7 @@ class BaseTrainerConfig:
         reporting: Any,
         output: Any,
         *,
+        pytrio: Any = None,
         model: Any = None,
         train_dataset: Any = None,
         valid_dataset: Any = None,
@@ -1149,6 +1209,7 @@ class BaseTrainerConfig:
             "optimizer",
             _coerce_optimizer(optimizer, learning_rate=learning_rate),
         )
+        object.__setattr__(self, "pytrio", _coerce_module(pytrio, PyTRIOConfig))
         object.__setattr__(self, "checkpoint", _coerce_module(checkpoint, CheckpointConfig))
         object.__setattr__(
             self,
@@ -1226,6 +1287,7 @@ class BaseTrainerConfig:
             "training": TrainingConfig,
             "optimizer": OptimizerConfig,
             "checkpoint": CheckpointConfig,
+            "pytrio": PyTRIOConfig,
             "evaluation": EvaluationConfig,
             "reporting": ReportingConfig,
             "output": OutputConfig,
@@ -1248,6 +1310,10 @@ class BaseTrainerConfig:
                 if not isinstance(module, module_type):
                     raise TypeError(f"{name} must be a {module_type.__name__} or None.")
                 module.__post_init__()
+
+    def session_kwargs(self) -> dict[str, str]:
+        """Resolve legacy defaults per field without mutating the source config."""
+        return self.checkpoint.metadata_kwargs() | self.pytrio.service_session.metadata_kwargs()
 
     def optimizer_params(self) -> dict[str, float]:
         """Preserve the historical trainer-level optimizer adapter."""
@@ -1328,6 +1394,7 @@ def _common_modules(settings: Mapping[str, Any]) -> dict[str, Any]:
         "training": training,
         "optimizer": optimizer,
         "checkpoint": checkpoint,
+        "pytrio": settings.get("pytrio"),
         "evaluation": evaluation,
         "reporting": reporting,
         "output": output,
@@ -1742,6 +1809,7 @@ class PPOConfig(BaseTrainerConfig):
             missing reference reuses the actor's unmodified base model.
         training (`TrainingConfig`): Prompt batch size, step limit and seed.
         optimizer (`OptimizerConfig`): AdamW settings for the policy actor.
+        pytrio (``PyTRIOConfig``): Per-resource display names and descriptions.
         checkpoint (`CheckpointConfig`): Periodic actor/critic save cadence.
         evaluation (`EvaluationConfig`): Reward-evaluation schedule. Evaluation
             does not change policy state; it samples the current actor on
@@ -1797,6 +1865,7 @@ class PPOConfig(BaseTrainerConfig):
         training=None,
         optimizer=None,
         checkpoint=None,
+        pytrio=None,
         evaluation=None,
         reporting=None,
         output=None,
@@ -1823,6 +1892,7 @@ class PPOConfig(BaseTrainerConfig):
             evaluation,
             reporting,
             output,
+            pytrio=pytrio,
             model=model,
             train_dataset=configured_train,
             valid_dataset=configured_valid,
@@ -2111,6 +2181,7 @@ class DPOConfig(BaseTrainerConfig):
             policy-versus-reference log-ratios. ``None`` reuses the policy base.
         training (`TrainingConfig`): Pair batch size, step limit and seed.
         optimizer (`OptimizerConfig`): AdamW settings for policy updates.
+        pytrio (``PyTRIOConfig``): Per-resource display names and descriptions.
         checkpoint (`CheckpointConfig`): Periodic checkpoint cadence.
         evaluation (`EvaluationConfig`): Preference evaluation schedule.
         reporting (`ReportingConfig`): Metric backend and flush cadence.
@@ -2135,7 +2206,7 @@ class DPOConfig(BaseTrainerConfig):
     def __init__(
         self, *, model=None, train_dataset=None, valid_dataset=None, reference=None,
         data=None, objective=None, training=None, optimizer=None, checkpoint=None,
-        evaluation=None, reporting=None, output=None, **legacy
+        evaluation=None, reporting=None, output=None, pytrio=None, **legacy
     ):
         data = _coerce_data_config(
             data,
@@ -2147,6 +2218,7 @@ class DPOConfig(BaseTrainerConfig):
         configured_valid = valid_dataset or (data.valid_dataset[0] if len(data.valid_dataset) == 1 else None)
         self._init_common(
             training, optimizer, checkpoint, evaluation, reporting, output,
+            pytrio=pytrio,
             model=model, train_dataset=configured_train, valid_dataset=configured_valid,
             learning_rate=5e-6, project="trio-cookbook-dpo",
         )
@@ -2284,6 +2356,7 @@ class SFTConfig(BaseTrainerConfig):
         valid_dataset (`DatasetConfig` or `None`): Optional loss-evaluation source.
         training (`TrainingConfig`): Sequence batch size, step limit and seed.
         optimizer (`OptimizerConfig`): AdamW settings for language-model updates.
+        pytrio (``PyTRIOConfig``): Per-resource display names and descriptions.
         checkpoint (`CheckpointConfig`): Periodic checkpoint cadence.
         evaluation (`EvaluationConfig`): Token-loss evaluation schedule.
         reporting (`ReportingConfig`): Metric backend and run metadata.
@@ -2307,7 +2380,7 @@ class SFTConfig(BaseTrainerConfig):
     def __init__(
         self, *, model=None, train_dataset=None, valid_dataset=None, data=None,
         execution=None, training=None, optimizer=None, checkpoint=None,
-        evaluation=None, reporting=None, output=None, **legacy
+        evaluation=None, reporting=None, output=None, pytrio=None, **legacy
     ):
         data = _coerce_data_config(
             data,
@@ -2319,6 +2392,7 @@ class SFTConfig(BaseTrainerConfig):
         configured_valid = valid_dataset or (data.valid_dataset[0] if len(data.valid_dataset) == 1 else None)
         self._init_common(
             training, optimizer, checkpoint, evaluation, reporting, output,
+            pytrio=pytrio,
             model=model, train_dataset=configured_train, valid_dataset=configured_valid,
             learning_rate=2e-5, project="trio-cookbook-sft",
         )
@@ -2470,6 +2544,7 @@ class OPDConfig(BaseTrainerConfig):
             optional checkpoint. Multi-teacher callers continue to inject specs.
         training (`TrainingConfig`): Prompt batch size, step limit and seed.
         optimizer (`OptimizerConfig`): Student AdamW settings.
+        pytrio (``PyTRIOConfig``): Per-resource display names and descriptions.
         checkpoint (`CheckpointConfig`): Periodic student checkpoint cadence.
         evaluation (`EvaluationConfig`): Distillation evaluation schedule.
         reporting (`ReportingConfig`): Metric backend and aggregation cadence.
@@ -2499,7 +2574,7 @@ class OPDConfig(BaseTrainerConfig):
     def __init__(
         self, *, model=None, train_dataset=None, valid_dataset=None, teacher=None,
         data=None, rollout=None, execution=None, objective=None, training=None, optimizer=None,
-        checkpoint=None, evaluation=None, reporting=None, output=None, **legacy
+        checkpoint=None, evaluation=None, reporting=None, output=None, pytrio=None, **legacy
     ):
         data = _coerce_data_config(
             data,
@@ -2511,6 +2586,7 @@ class OPDConfig(BaseTrainerConfig):
         configured_valid = valid_dataset or (data.valid_dataset[0] if len(data.valid_dataset) == 1 else None)
         self._init_common(
             training, optimizer, checkpoint, evaluation, reporting, output,
+            pytrio=pytrio,
             model=model, train_dataset=configured_train, valid_dataset=configured_valid,
             batch_size=4, project="trio-cookbook-opd",
         )
@@ -2573,6 +2649,8 @@ class OPDConfig(BaseTrainerConfig):
 __all__ = [
     "BaseTrainerConfig",
     "CheckpointConfig",
+    "PyTRIOConfig",
+    "ResourceMetadata",
     "DPOConfig",
     "DPODataConfig",
     "DPOObjectiveConfig",
