@@ -90,7 +90,12 @@ def optimizer_horizons(config: Any, dataset: Any = None) -> dict[str, int | None
                 batches = None if per_epoch is None else config.epochs * per_epoch
             else:
                 batches = config.max_steps
-            if batches is None and config.epochs is None and dataset is not None:
+            if (
+                batches is None
+                and config.epochs is None
+                and dataset is not None
+                and not getattr(config, "dynamic_sampling", False)
+            ):
                 batches = num_batches(dataset, config.batch_size)
             total = None if batches is None else batches * multipliers[name]
         # Validate the resolved horizon before a trainer creates remote clients.

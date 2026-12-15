@@ -634,7 +634,7 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(
             set(printed),
-            {"reward", "loss", "kl", "lr", "grad_norm", "train_tokens_total"},
+            {"reward", "epoch", "loss", "kl", "lr", "grad_norm", "train_tokens_total"},
         )
         self.assertEqual(rows[0]["event"], "run")
         self.assertEqual(rows[-1]["event"], "finish")

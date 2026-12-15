@@ -409,7 +409,7 @@ class SchedulerTrainingTests(unittest.IsolatedAsyncioTestCase):
                     )
                     await helper.train(kind, owner)
                 saved = load_training_checkpoint(resumed.state.checkpoint_manifest_path)
-                self.assertEqual(saved["format_version"], 2)
+                self.assertEqual(saved["format_version"], 3)
                 self.assertEqual(resumed.state.global_step, 3)
                 self.assertEqual(saved["schedulers"]["actor"]["last_lr"], 0.001)
 

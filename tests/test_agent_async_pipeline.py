@@ -199,12 +199,15 @@ class AgentAsyncTests(unittest.IsolatedAsyncioTestCase):
 
         loop.workflow.runner.scorer = Scorer()
         state = await loop.train()
-        self.assertEqual(state.global_step, 2)
-        self.assertEqual(state.data_cursor, 3)
-        self.assertEqual([item["end_cursor"] for item in loop.update_history], [2, 3])
+        self.assertEqual(state.global_step, 3)
+        self.assertEqual(state.data_cursor, 5)
+        self.assertEqual(
+            [item["end_cursor"] for item in loop.update_history], [2, 3, 5]
+        )
         stride = trainer.args.num_generations * loop.workflow.runner.limits.max_turns
         self.assertEqual(
-            [item["seed_end"] for item in loop.update_history], [2 * stride, 3 * stride]
+            [item["seed_end"] for item in loop.update_history],
+            [2 * stride, 3 * stride, 5 * stride],
         )
 
     async def test_remote_save_and_local_publish_failures_keep_previous_manifest(self):

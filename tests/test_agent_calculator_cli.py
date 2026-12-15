@@ -26,6 +26,7 @@ def arguments(**overrides):
             "config": ROOT / "examples/agent/calculator/config.yaml",
             "model": None,
             "steps": None,
+            "epochs": None,
             "mode": "train",
             "checkpoint": None,
             **overrides,
@@ -34,13 +35,17 @@ def arguments(**overrides):
 
 
 class CalculatorCLITests(unittest.IsolatedAsyncioTestCase):
-    async def test_insufficient_rows_fail_before_creating_service_client(self):
+    async def test_small_task_pool_is_allowed_to_replay_to_max_steps(self):
         with (
-            patch.object(train.pytrio, "ServiceClient") as service,
-            self.assertRaisesRegex(ValueError, "train_tasks"),
+            patch.object(
+                train.pytrio,
+                "ServiceClient",
+                side_effect=RuntimeError("training client creation reached"),
+            ) as service,
+            self.assertRaisesRegex(RuntimeError, "training client creation reached"),
         ):
             await train.run(arguments(steps=1000))
-        service.assert_not_called()
+        service.assert_called_once()
 
     async def test_failure_report_and_original_error_survive_reporter_cleanup(self):
         with tempfile.TemporaryDirectory() as directory:

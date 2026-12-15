@@ -122,7 +122,10 @@ def gradient_check(batch, config) -> dict[str, Any]:
 
 async def run(args) -> dict:
     config, agent_config, costs, data, output = load_experiment(
-        args.config, model=args.model, steps=args.steps, epochs=args.epochs
+        args.config,
+        model=args.model,
+        steps=args.steps,
+        epochs=getattr(args, "epochs", None),
     )
     if getattr(args, "trace", None) is not None:
         agent_config = replace(agent_config, log_path=str(args.trace.resolve()))

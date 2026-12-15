@@ -433,7 +433,11 @@ class PPOTrainer:
     # ------------------------------------------------------------------
 
     async def step(
-        self, trajectories: list[Trajectory], *, max_staleness: int = 0
+        self,
+        trajectories: list[Trajectory],
+        *,
+        max_staleness: int = 0,
+        _train_data_cursor: int | None = None,
     ) -> dict[str, float]:
         """Update one frozen rollout batch.
 
@@ -670,7 +674,12 @@ class PPOTrainer:
             and hasattr(self.train_dataset, "__len__")
             and len(self.train_dataset) > 0
         ):
-            metrics["train/epoch"] = self.state.data_cursor / len(self.train_dataset)
+            cursor = (
+                self.state.data_cursor
+                if _train_data_cursor is None
+                else _train_data_cursor
+            )
+            metrics["train/epoch"] = cursor / len(self.train_dataset)
         action_weight = metrics["train/action_tokens"]
         loss_weight = (
             action_weight
@@ -1247,8 +1256,8 @@ class PPOTrainer:
             if not batch.exhausted and len(group_sizes) != self.args.batch_size:
                 raise ValueError("A non-final rollout batch must fill batch_size groups.")
 
-        def commit_batch(batch: _CollectedRollout, *, cursor_advanced: bool = False) -> None:
-            if not cursor_advanced and batch.start_cursor != self.state.data_cursor:
+        def commit_batch(batch: _CollectedRollout) -> None:
+            if batch.start_cursor != self.state.data_cursor:
                 raise ValueError("Rollout batch does not start at the committed data cursor.")
             if batch.first_group != self._next_group:
                 raise ValueError("Rollout batch does not start at the committed group ID.")
@@ -1263,17 +1272,15 @@ class PPOTrainer:
             self._rollout_metrics = batch.metrics
             started = time.perf_counter()
             self._checkpoint.defer_publication(True)
-            previous_cursor = self.state.data_cursor
-            self.state.data_cursor = batch.end_cursor
             try:
                 await self.step(
                     batch.trajectories,
                     max_staleness=self._rollout_schedule[2],
+                    _train_data_cursor=batch.end_cursor,
                 )
                 finished = time.perf_counter()
-                commit_batch(batch, cursor_advanced=True)
+                commit_batch(batch)
             except BaseException:
-                self.state.data_cursor = previous_cursor
                 self._async_update_failed = True
                 raise
             finally:
@@ -1370,7 +1377,9 @@ class PPOTrainer:
         ):
             raise ValueError("PPO epoch training requires a sized, random-access training dataset.")
         if hasattr(self.train_dataset, "__len__") and len(self.train_dataset) == 0:
-            raise ValueError("PPO training dataset is empty.")
+            raise ValueError(
+                "No trainable PPO rollout batch can be collected because the training dataset is empty."
+            )
         self._validate_train_rollouts(stop_after_step)
         self._checkpoint.bind_loop()
         started = time.perf_counter()
@@ -1470,6 +1479,8 @@ class PPOTrainer:
                     else:
                         rows = self._checkpoint.rows(self, speculative=True)
                     await self._train_prefetched(rows, progress, limit)
+                    if not replayable:
+                        break
                     if self.state.data_cursor == before:
                         break
             else:

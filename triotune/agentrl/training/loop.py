@@ -968,7 +968,9 @@ class AgentTrainingLoop:
             if trainer.train_dataset is None:
                 raise ValueError("Agent training requires a train dataset.")
             if hasattr(trainer.train_dataset, "__len__") and len(trainer.train_dataset) == 0:
-                raise ValueError("Agent PPO training dataset is empty.")
+                raise ValueError(
+                    "No trainable Agent PPO batch can be collected because the training dataset is empty."
+                )
             # Reject one-shot eval iterators before consuming a training batch.
             if (
                 trainer.eval_dataset is not None

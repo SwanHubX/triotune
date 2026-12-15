@@ -683,6 +683,11 @@ class TrainingCheckpoint:
             ):
                 raise ValueError("max_steps cannot precede the restored global_step.")
         elif self.remote_resume_step is not None:
+            if algorithm == "ppo" and config.dynamic_sampling:
+                raise ValueError(
+                    "A PyTRIO Train URI cannot restore the data cursor for dynamic sampling. "
+                    "Use a local resume manifest instead."
+                )
             one_pass_steps = (
                 None
                 if train_dataset is None
@@ -707,11 +712,6 @@ class TrainingCheckpoint:
                 and config.max_steps < self.remote_resume_step
             ):
                 raise ValueError("max_steps cannot precede the restored global_step.")
-            if algorithm == "ppo" and config.dynamic_sampling:
-                raise ValueError(
-                    "A PyTRIO Train URI cannot restore the data cursor for dynamic sampling. "
-                    "Use a local resume manifest instead."
-                )
         self.directory = (
             Path(config.checkpoint.state_dir).expanduser()
             if config.checkpoint.state_dir
