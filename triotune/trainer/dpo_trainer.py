@@ -34,9 +34,12 @@ from ..utils.checkpoint import (
 )
 from ..utils.dataloader import (
     iter_batches,
+    iter_replayable_batches,
     iter_training_batches,
+    is_sized_random_access,
     num_batches,
     planned_update_total,
+    validate_iterable_replay,
 )
 from ..utils.lifecycle import RunReporter
 from ..utils.metrics import MetricsAPI
@@ -453,7 +456,11 @@ class DPOTrainer:
         self._metrics_api.flush(step=self.state.global_step)
 
     def _finish_step(
-        self, metrics: dict[str, float], count: int, started: float
+        self,
+        metrics: dict[str, float],
+        count: int,
+        started: float,
+        completed_epochs: int | None = None,
     ) -> DPOResult:
         """Publish one successful synchronous update and optional checkpoint."""
 
@@ -461,7 +468,9 @@ class DPOTrainer:
         self.state.optimizer_steps += 1
         self._total_tokens += int(metrics["data/tokens"])
         self._total_pairs += count
-        if (
+        if completed_epochs is not None:
+            metrics["train/epoch"] = float(completed_epochs)
+        elif (
             self._checkpoint.in_train_loop
             and self.train_dataset is not None
             and hasattr(self.train_dataset, "__len__")
@@ -547,7 +556,12 @@ class DPOTrainer:
         self._checkpoint.remote_saved(self, publish=False)
         return path
 
-    def step(self, rows: Sequence[Mapping[str, Any]]) -> DPOResult:
+    def step(
+        self,
+        rows: Sequence[Mapping[str, Any]],
+        *,
+        _completed_epochs: int | None = None,
+    ) -> DPOResult:
         """Score one preference batch, backpropagate DPO loss, and optimize."""
 
         self._ensure_run_started()
@@ -577,7 +591,9 @@ class DPOTrainer:
             "time/forward_backward": update.forward_seconds,
             "time/optim": update.optimizer_seconds,
         })
-        result = self._finish_step(metrics, len(pairs), started)
+        result = self._finish_step(
+            metrics, len(pairs), started, _completed_epochs
+        )
         self._artifacts.snapshot(
             self.state, metrics_path=self._metrics_api.history_path
         )
@@ -588,7 +604,12 @@ class DPOTrainer:
         )
         return result
 
-    async def step_async(self, rows: Sequence[Mapping[str, Any]]) -> DPOResult:
+    async def step_async(
+        self,
+        rows: Sequence[Mapping[str, Any]],
+        *,
+        _completed_epochs: int | None = None,
+    ) -> DPOResult:
         """Asynchronous counterpart to :meth:`step`."""
 
         self._ensure_run_started()
@@ -622,7 +643,9 @@ class DPOTrainer:
         self.state.optimizer_steps += 1
         self._total_tokens += int(metrics["data/tokens"])
         self._total_pairs += len(pairs)
-        if (
+        if _completed_epochs is not None:
+            metrics["train/epoch"] = float(_completed_epochs)
+        elif (
             self._checkpoint.in_train_loop
             and self.train_dataset is not None
             and hasattr(self.train_dataset, "__len__")
@@ -821,19 +844,26 @@ class DPOTrainer:
             and (self.args.epochs is not None or self.args.max_steps is not None)
         ):
             raise ValueError("DPO training dataset is empty.")
-        if self.args.epochs is not None and (
-            not hasattr(self.train_dataset, "__len__")
-            or not hasattr(self.train_dataset, "__getitem__")
-            or iter(self.train_dataset) is self.train_dataset
-        ):
-            raise ValueError("DPO epoch training requires a sized, random-access training dataset.")
+        stream_replay = validate_iterable_replay(
+            self.train_dataset,
+            epochs=self.args.epochs,
+            max_steps=self.args.max_steps,
+            state=self.state,
+            checkpoint_enabled=self._checkpoint.enabled,
+            stop_after_step=stop_after_step,
+            algorithm="DPO",
+        )
         started = time.perf_counter()
         limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
         self._ensure_run_started()
         self._checkpoint.begin()
         self._checkpoint.in_train_loop = True
-        if hasattr(self.train_dataset, "__len__") and hasattr(self.train_dataset, "__getitem__") and len(self.train_dataset) > 0:
+        if is_sized_random_access(self.train_dataset) and len(self.train_dataset) > 0:
             batches = iter_training_batches(self.train_dataset, self.args.batch_size, self.state.data_cursor)
+        elif stream_replay:
+            batches = iter_replayable_batches(
+                self.train_dataset, self.args.batch_size, epochs=self.args.epochs
+            )
         else:
             batches = iter_batches(self._checkpoint.rows(self), self.args.batch_size)
         progress = tqdm(
@@ -853,7 +883,8 @@ class DPOTrainer:
             while (
                 (limit is None or self.state.global_step < limit)
                 and (
-                    self.args.epochs is None
+                    stream_replay
+                    or self.args.epochs is None
                     or self.state.data_cursor < self.args.epochs * len(self.train_dataset)
                 )
                 and (
@@ -867,7 +898,14 @@ class DPOTrainer:
                 item = next(batches, None)
                 if item is None:
                     break
-                if isinstance(item, tuple) and len(item) == 3:
+                completed_epochs = None
+                if hasattr(item, "completed_epochs"):
+                    rows = item.rows
+                    end_cursor = item.end_cursor
+                    completed_epochs = item.completed_epochs
+                    previous_cursor = self.state.data_cursor
+                    self.state.data_cursor = end_cursor
+                elif isinstance(item, tuple) and len(item) == 3:
                     rows, end_cursor, _ = item
                     previous_cursor = self.state.data_cursor
                     self.state.data_cursor = end_cursor
@@ -875,7 +913,7 @@ class DPOTrainer:
                     rows = item
                     previous_cursor = None
                 try:
-                    result = self.step(rows)
+                    result = self.step(rows, _completed_epochs=completed_epochs)
                 except BaseException:
                     if previous_cursor is not None:
                         self.state.data_cursor = previous_cursor
@@ -897,7 +935,8 @@ class DPOTrainer:
                     self.evaluate()
                     self._checkpoint.publish(self)
             if (
-                not hasattr(self.train_dataset, "__getitem__")
+                not stream_replay
+                and not hasattr(self.train_dataset, "__getitem__")
                 and self.args.epochs is None
                 and self.args.max_steps is not None
                 and self.state.global_step < self.args.max_steps
@@ -906,7 +945,9 @@ class DPOTrainer:
                     "DPO reached the end of a non-indexed dataset before max_steps. "
                     "Use a replayable sized dataset to cycle training rows."
                 )
-            if self.args.epochs is not None and self.state.data_cursor >= self.args.epochs * len(self.train_dataset):
+            if stream_replay and self.args.epochs is not None and self.state.metrics.get("train/epoch", 0) >= self.args.epochs:
+                paused = False
+            elif not stream_replay and self.args.epochs is not None and self.state.data_cursor >= self.args.epochs * len(self.train_dataset):
                 paused = False
             if self._checkpoint.needs_train_save(self.state.global_step):
                 self._save_state(final=not paused)
@@ -973,19 +1014,26 @@ class DPOTrainer:
             and (self.args.epochs is not None or self.args.max_steps is not None)
         ):
             raise ValueError("DPO training dataset is empty.")
-        if self.args.epochs is not None and (
-            not hasattr(self.train_dataset, "__len__")
-            or not hasattr(self.train_dataset, "__getitem__")
-            or iter(self.train_dataset) is self.train_dataset
-        ):
-            raise ValueError("DPO epoch training requires a sized, random-access training dataset.")
+        stream_replay = validate_iterable_replay(
+            self.train_dataset,
+            epochs=self.args.epochs,
+            max_steps=self.args.max_steps,
+            state=self.state,
+            checkpoint_enabled=self._checkpoint.enabled,
+            stop_after_step=stop_after_step,
+            algorithm="DPO",
+        )
         started = time.perf_counter()
         limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
         self._ensure_run_started()
         self._checkpoint.begin()
         self._checkpoint.in_train_loop = True
-        if hasattr(self.train_dataset, "__len__") and hasattr(self.train_dataset, "__getitem__") and len(self.train_dataset) > 0:
+        if is_sized_random_access(self.train_dataset) and len(self.train_dataset) > 0:
             batches = iter_training_batches(self.train_dataset, self.args.batch_size, self.state.data_cursor)
+        elif stream_replay:
+            batches = iter_replayable_batches(
+                self.train_dataset, self.args.batch_size, epochs=self.args.epochs
+            )
         else:
             batches = iter_batches(self._checkpoint.rows(self), self.args.batch_size)
         progress = tqdm(
@@ -1004,7 +1052,7 @@ class DPOTrainer:
                 await self.evaluate_async()
             while (
                 (limit is None or self.state.global_step < limit)
-                and (self.args.epochs is None or self.state.data_cursor < self.args.epochs * len(self.train_dataset))
+                and (stream_replay or self.args.epochs is None or self.state.data_cursor < self.args.epochs * len(self.train_dataset))
                 and (
                     self.args.epochs is not None
                     or self.args.max_steps is not None
@@ -1016,7 +1064,14 @@ class DPOTrainer:
                 item = next(batches, None)
                 if item is None:
                     break
-                if isinstance(item, tuple) and len(item) == 3:
+                completed_epochs = None
+                if hasattr(item, "completed_epochs"):
+                    rows = item.rows
+                    end_cursor = item.end_cursor
+                    completed_epochs = item.completed_epochs
+                    previous_cursor = self.state.data_cursor
+                    self.state.data_cursor = end_cursor
+                elif isinstance(item, tuple) and len(item) == 3:
                     rows, end_cursor, _ = item
                     previous_cursor = self.state.data_cursor
                     self.state.data_cursor = end_cursor
@@ -1024,7 +1079,9 @@ class DPOTrainer:
                     rows = item
                     previous_cursor = None
                 try:
-                    result = await self.step_async(rows)
+                    result = await self.step_async(
+                        rows, _completed_epochs=completed_epochs
+                    )
                 except BaseException:
                     if previous_cursor is not None:
                         self.state.data_cursor = previous_cursor
@@ -1046,7 +1103,8 @@ class DPOTrainer:
                     await self.evaluate_async()
                     self._checkpoint.publish(self)
             if (
-                not hasattr(self.train_dataset, "__getitem__")
+                not stream_replay
+                and not hasattr(self.train_dataset, "__getitem__")
                 and self.args.epochs is None
                 and self.args.max_steps is not None
                 and self.state.global_step < self.args.max_steps
@@ -1055,7 +1113,9 @@ class DPOTrainer:
                     "DPO reached the end of a non-indexed dataset before max_steps. "
                     "Use a replayable sized dataset to cycle training rows."
                 )
-            if self.args.epochs is not None and self.state.data_cursor >= self.args.epochs * len(self.train_dataset):
+            if stream_replay and self.args.epochs is not None and self.state.metrics.get("train/epoch", 0) >= self.args.epochs:
+                paused = False
+            elif not stream_replay and self.args.epochs is not None and self.state.data_cursor >= self.args.epochs * len(self.train_dataset):
                 paused = False
             if self._checkpoint.needs_train_save(self.state.global_step):
                 await self._save_state_async(final=not paused)

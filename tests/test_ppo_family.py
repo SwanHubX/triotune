@@ -816,6 +816,32 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
             [[42, 43], [44], [45, 46], [47]],
         )
 
+    async def test_epoch_target_accepts_unknown_length_reiterable_prompts(self):
+        class Rows:
+            def __iter__(self):
+                return iter([{"messages": f"prompt-{index}"} for index in range(3)])
+
+        trainer = PPOTrainer(
+            "fake",
+            PPOConfig.for_algorithm(
+                "grpo",
+                batch_size=2,
+                num_generations=2,
+                epochs=2,
+                max_steps=1,
+                seed=42,
+            ),
+            Rows(),
+            lambda **kwargs: float(kwargs["completion"]),
+            training_client=TrainingClient(),
+        )
+
+        state = await trainer.train()
+
+        self.assertEqual(state.global_step, 4)
+        self.assertEqual(state.data_cursor, 6)
+        self.assertEqual(state.metrics["train/epoch"], 2.0)
+
     async def test_all_presets_use_same_loop_and_native_threshold_contract(self):
         for name in (
             "grpo",

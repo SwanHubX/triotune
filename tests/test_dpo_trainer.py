@@ -221,6 +221,28 @@ class DPOTrainerTests(unittest.TestCase):
                 self.assertEqual(state.data_cursor, 6)
                 self.assertEqual(state.metrics["train/epoch"], 2.0)
 
+    def test_unknown_length_reiterable_source_supports_sync_and_async_epochs(self) -> None:
+        class Rows:
+            def __iter__(self):
+                return iter([
+                    {"messages": "P", "chosen": "A", "rejected": "B"},
+                    {"messages": "Q", "chosen": "C", "rejected": "D"},
+                    {"messages": "R", "chosen": "E", "rejected": "F"},
+                ])
+
+        for asynchronous in (False, True):
+            with self.subTest(asynchronous=asynchronous):
+                trainer = self.trainer(epochs=2, max_steps=1, batch_size=2)
+                trainer.train_dataset = Rows()
+                state = (
+                    asyncio.run(trainer.train_async())
+                    if asynchronous
+                    else trainer.train()
+                )
+                self.assertEqual(state.global_step, 4)
+                self.assertEqual(state.data_cursor, 6)
+                self.assertEqual(state.metrics["train/epoch"], 2.0)
+
     def test_none_report_to_uses_terminal_progress_without_swanlab(self) -> None:
         self.assertIsNone(DPOConfig().report_to)
         with (

@@ -446,9 +446,12 @@ class RunReporter:
         step = state.global_step
         if self.args.epochs is not None:
             self._info("global_step", step)
-            row_count = _row_count(self.train_dataset)
-            if isinstance(row_count, int) and row_count > 0:
-                completed_epochs = getattr(state, "data_cursor", 0) / row_count
+            completed_epochs = state.metrics.get("train/epoch")
+            if completed_epochs is None and isinstance(self.train_dataset, Sized):
+                row_count = len(self.train_dataset)
+                if row_count > 0:
+                    completed_epochs = getattr(state, "data_cursor", 0) / row_count
+            if completed_epochs is not None:
                 self._info("train_epoch", completed_epochs)
             self._info("target_epochs", self.args.epochs)
         else:

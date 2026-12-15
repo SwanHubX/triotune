@@ -18,6 +18,7 @@ from triotune.utils.checkpoint import (
 from triotune.utils.dataloader import (
     EpochAwareRows,
     iter_batches,
+    iter_replayable_batches,
     iter_training_batches,
     num_batches,
 )
@@ -414,6 +415,26 @@ class LoggingTests(unittest.TestCase):
         self.assertEqual(next(batches), (["a", "b"], 2, False))
         self.assertEqual(next(batches), (["c", "d"], 4, True))
         self.assertEqual(next(batches), (["b", "c"], 6, False))
+
+    def test_replayable_iterables_detect_eof_and_keep_short_tail_batches(self):
+        class Rows:
+            def __iter__(self):
+                return iter(range(5))
+
+        batches = list(iter_replayable_batches(Rows(), 2, epochs=2))
+        self.assertEqual(
+            [(batch.rows, batch.end_cursor, batch.completed_epochs) for batch in batches],
+            [
+                ([0, 1], 2, 0),
+                ([2, 3], 4, 0),
+                ([4], 5, 1),
+                ([0, 1], 7, 1),
+                ([2, 3], 9, 1),
+                ([4], 10, 2),
+            ],
+        )
+        exact = list(iter_replayable_batches(Rows(), 5, epochs=1))
+        self.assertEqual(exact[-1].completed_epochs, 1)
 
     def test_num_batches_reports_known_totals_without_consuming_streams(self):
         self.assertEqual(num_batches(range(5), 2), 3)

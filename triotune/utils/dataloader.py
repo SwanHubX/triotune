@@ -12,10 +12,123 @@ import hashlib
 import itertools
 import json
 from collections.abc import Iterable, Iterator
+from dataclasses import dataclass
 from numbers import Integral
 from typing import TypeVar
 
 RowT = TypeVar("RowT")
+
+
+@dataclass(frozen=True, slots=True)
+class ReplayBatch:
+    """One batch from a replayable iterable and its completed epoch count."""
+
+    rows: list
+    end_cursor: int
+    completed_epochs: int
+
+
+class ReplayableEpochRows(Iterator):
+    """Iterator that knows EOF before yielding its final row."""
+
+    def __init__(self, rows, epoch_index: int):
+        source = (
+            rows.rows_for_epoch(epoch_index)
+            if callable(getattr(rows, "rows_for_epoch", None))
+            else rows
+        )
+        self._iterator = iter(source)
+        self._next_row = next(self._iterator, None)
+        self.exhausted = self._next_row is None
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self.exhausted:
+            raise StopIteration
+        row = self._next_row
+        self._next_row = next(self._iterator, None)
+        self.exhausted = self._next_row is None
+        return row
+
+
+def is_sized_random_access(rows) -> bool:
+    return (
+        hasattr(rows, "__len__")
+        and hasattr(rows, "__getitem__")
+        and iter(rows) is not rows
+    )
+
+
+def is_reiterable(rows) -> bool:
+    return hasattr(rows, "__iter__") and iter(rows) is not rows
+
+
+def validate_iterable_replay(
+    rows, *, epochs, max_steps, state, checkpoint_enabled, stop_after_step, algorithm
+):
+    """Validate the limits of replaying a source whose length is unknown."""
+
+    replay_requested = epochs is not None or max_steps is not None
+    if not replay_requested or is_sized_random_access(rows):
+        return False
+    if checkpoint_enabled:
+        raise ValueError(
+            f"{algorithm} replay of an unknown-length iterable does not support complete checkpoints."
+        )
+    if stop_after_step is not None:
+        raise ValueError(
+            f"{algorithm} replay of an unknown-length iterable cannot pause at stop_after_step."
+        )
+    if state.global_step or state.data_cursor:
+        raise ValueError(
+            f"{algorithm} replay of an unknown-length iterable must start from a fresh trainer."
+        )
+    can_create_epochs = callable(getattr(rows, "rows_for_epoch", None))
+    if (epochs is None or epochs > 1) and not (
+        is_reiterable(rows) or can_create_epochs
+    ):
+        raise ValueError(
+            f"{algorithm} replay requires a training iterable that creates a fresh iterator for each epoch."
+        )
+    return True
+
+
+def iter_replayable_batches(rows, batch_size: int, *, epochs: int | None):
+    """Replay a re-iterable source, detecting each pass boundary at EOF.
+
+    The source may expose ``rows_for_epoch(index)`` to provide deterministic
+    per-epoch ordering. A one-row lookahead marks full-sized final batches
+    without joining rows from adjacent epochs.
+    """
+
+    size = _validate_batch_size(batch_size)
+    if epochs is not None and (type(epochs) is not int or epochs < 1):
+        raise ValueError("epochs must be a positive integer or None.")
+    if epochs is None and not is_reiterable(rows):
+        raise ValueError("Replay requires an iterable that can create a fresh iterator.")
+
+    cursor = 0
+    epoch_index = 0
+    while epochs is None or epoch_index < epochs:
+        iterator = ReplayableEpochRows(rows, epoch_index)
+        epoch_rows = 0
+        while not iterator.exhausted:
+            batch = list(itertools.islice(iterator, size))
+            if not batch:
+                break
+            epoch_rows += len(batch)
+            ended_epoch = iterator.exhausted
+            cursor += len(batch)
+            completed_epochs = epoch_index + int(ended_epoch)
+            yield ReplayBatch(batch, cursor, completed_epochs)
+
+        if epoch_rows == 0:
+            raise ValueError(
+                f"Training iterable produced no rows in epoch {epoch_index + 1}."
+            )
+        epoch_index += 1
 
 
 class EpochAwareRows:

@@ -70,6 +70,20 @@ class SchedulerPolicyTests(unittest.TestCase):
         config.optimizer.scheduler.total_steps = 7
         self.assertEqual(optimizer_horizons(config, iter([0])), {"actor": 7})
 
+    def test_unknown_length_epochs_need_explicit_decay_horizon(self):
+        class Rows:
+            def __iter__(self):
+                return iter([0, 1, 2])
+
+        config = SFTConfig(
+            epochs=2,
+            optimizer={"scheduler": {"type": "cosine"}},
+        )
+        with self.assertRaisesRegex(ValueError, "known total_steps"):
+            optimizer_horizons(config, Rows())
+        config.optimizer.scheduler.total_steps = 8
+        self.assertEqual(optimizer_horizons(config, Rows()), {"actor": 8})
+
     def test_invalid_schedule_settings_fail_locally(self):
         for values in (
             {"type": "unknown"},

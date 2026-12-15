@@ -709,8 +709,10 @@ class TrainingCheckpoint:
             ) or (
                 config.epochs is None
                 and config.max_steps is not None
-                and one_pass_steps is not None
-                and config.max_steps > one_pass_steps
+                and (
+                    one_pass_steps is None
+                    or config.max_steps > one_pass_steps
+                )
             )
             if requires_replay:
                 raise ValueError(

@@ -93,11 +93,13 @@ evaluation:
 | --- | --- |
 | model.name, model.lora_rank | PyTRIO base model ID and positive LoRA rank. |
 | training.batch_size | Sequences for SFT, pairs for DPO, prompts for text RL, and tasks for Agent training. |
-| training.epochs | Complete passes over the training rows, as a positive integer or null, defaulting to null. When set, epochs takes precedence over max_steps. Each pass keeps its own short tail batch. Epoch training currently requires a sized, indexable dataset. |
-| training.max_steps, training.seed | Positive total update target or null. Without epochs, max_steps replays a sized, indexable dataset until the target. With both targets null, training consumes one pass from any iterable. A seed is a nonnegative integer or null. |
+| training.epochs | Complete passes over training data, as a positive integer or null, defaulting to null. Re-iterable sources are supported even when they have no length or index access. Each pass ends at EOF and keeps its own short tail batch. When set, epochs takes precedence over max_steps. |
+| training.max_steps, training.seed | Positive total update target or null. Without epochs, re-iterable sources restart at EOF until the total update target. With both targets null, training consumes one pass from any iterable. Unknown-length sources with linear or cosine schedules require explicit `scheduler.total_steps`. A seed is a nonnegative integer or null. |
 | optimizer.scheduler.type | constant, linear, or cosine. |
 | optimizer.scheduler.warmup_steps, total_steps, min_lr | Warmup and total count optimizer updates. Null total_steps infers the horizon from the training plan. Linear and cosine require a positive explicit min_lr if supplied and at least one update after warmup. |
 | evaluation.steps, before_train, after_train | Periodic interval in trainer updates, with 0 disabling periodic evaluation. Boolean switches control the initial and final validation runs. |
+
+Unknown-length iterable sources can train for multiple epochs, but complete checkpoints currently require a sized, random-access dataset to verify data identity and restore the row cursor. Do not configure local full-state resume for these sources. Linear and cosine schedules also need an explicit total update horizon. Agent PPO supports synchronous or single-slot rollout for unknown-length sources. Multi-slot overlap requires known data boundaries.
 | evaluation.batch_size, max_batches | Positive integers or null. Null uses the training batch size and no batch cap, respectively. |
 
 ### Dataset sources

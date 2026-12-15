@@ -30,7 +30,14 @@ from ...trainer.rollout_pipeline import (
     run_rollout_pipeline,
 )
 from ...utils.checkpoint import training_limit
-from ...utils.dataloader import iter_batches, num_batches, planned_update_total
+from ...utils.dataloader import (
+    iter_batches,
+    iter_replayable_batches,
+    is_sized_random_access,
+    num_batches,
+    planned_update_total,
+    validate_iterable_replay,
+)
 from ...utils.exception_compat import add_exception_note
 from ...utils.lifecycle import RunReporter
 from ...utils.terminal import (
@@ -492,12 +499,27 @@ class AgentTrainingLoop:
             branch_groups,
         )
 
-    async def _update(self, batch, snapshot, progress, *, max_staleness=0):
+    async def _update(
+        self,
+        batch,
+        snapshot,
+        progress,
+        *,
+        max_staleness=0,
+        completed_epochs=None,
+    ):
         """Consume one completed batch and record its exact sampling provenance."""
         validate_training_snapshot(snapshot)
         self.last_train_snapshot = snapshot
         metrics, optimizer_steps, _, _ = await self._consume(batch, max_staleness)
-        await self._finish_update(batch, snapshot, metrics, optimizer_steps, progress)
+        await self._finish_update(
+            batch,
+            snapshot,
+            metrics,
+            optimizer_steps,
+            progress,
+            completed_epochs=completed_epochs,
+        )
 
     async def _consume(self, batch, max_staleness):
         trainer = self.trainer
@@ -523,6 +545,7 @@ class AgentTrainingLoop:
         *,
         collected: _CollectedAgentBatch | None = None,
         timing: RolloutTiming | None = None,
+        completed_epochs: int | None = None,
     ):
         trainer = self.trainer
         entry = {
@@ -547,7 +570,9 @@ class AgentTrainingLoop:
         )
         batch_metrics["usage/sample_input_tokens_total"] = float(input_total)
         batch_metrics["usage/sample_output_tokens_total"] = float(output_total)
-        if hasattr(trainer.train_dataset, "__len__") and len(trainer.train_dataset) > 0:
+        if completed_epochs is not None:
+            batch_metrics["train/epoch"] = float(completed_epochs)
+        elif hasattr(trainer.train_dataset, "__len__") and len(trainer.train_dataset) > 0:
             cursor = collected.end_cursor if collected is not None else trainer.state.data_cursor
             batch_metrics["train/epoch"] = cursor / len(trainer.train_dataset)
         if timing is not None:
@@ -772,7 +797,15 @@ class AgentTrainingLoop:
         ):
             raise AgentContractError("Agent rollout batch does not match batch_size.")
 
-    async def _train_prefetched(self, rows, progress, limit, *, epoch_end_cursor=None):
+    async def _train_prefetched(
+        self,
+        rows,
+        progress,
+        limit,
+        *,
+        epoch_end_cursor=None,
+        completed_epochs=None,
+    ):
         trainer = self.trainer
         checkpoint = trainer._checkpoint
         position = _CollectionPosition(trainer.state.data_cursor, self._seed_offset)
@@ -806,7 +839,9 @@ class AgentTrainingLoop:
                 position.cursor,
                 seed_start,
                 position.seed_offset,
-                        position.exhausted or position.cursor == total,
+                        position.exhausted
+                        or position.cursor == total
+                        or bool(getattr(rows, "exhausted", False)),
             )
 
         async def consume(collected):
@@ -827,6 +862,11 @@ class AgentTrainingLoop:
                 progress,
                 collected=collected,
                 timing=timing,
+                completed_epochs=(
+                    None
+                    if completed_epochs is None
+                    else completed_epochs - 1 + int(collected.exhausted)
+                ),
             )
 
         try:
@@ -848,6 +888,7 @@ class AgentTrainingLoop:
             )
             if empty is not None and empty.batch.episodes:
                 await trainer.publish_metrics(empty.batch.metrics())
+            return empty
         finally:
             checkpoint.defer_publication(False)
 
@@ -997,12 +1038,19 @@ class AgentTrainingLoop:
                     "Orderly async Agent pauses require single-slot rollouts and complete checkpoints."
                 )
             checkpoint = trainer._checkpoint
-            if config.epochs is not None and (
-                not hasattr(trainer.train_dataset, "__len__")
-                or not hasattr(trainer.train_dataset, "__getitem__")
-                or iter(trainer.train_dataset) is trainer.train_dataset
-            ):
-                raise ValueError("Agent PPO epoch training requires a sized, random-access task dataset.")
+            stream_replay = validate_iterable_replay(
+                trainer.train_dataset,
+                epochs=config.epochs,
+                max_steps=config.max_steps,
+                state=trainer.state,
+                checkpoint_enabled=checkpoint.enabled,
+                stop_after_step=stop_after_step,
+                algorithm="Agent PPO",
+            )
+            if stream_replay and self.config.async_rollouts and not self._shared_async:
+                raise ValueError(
+                    "Agent PPO replay of unknown-length iterables supports synchronous or single-slot rollouts."
+                )
             initial_step = (
                 checkpoint.loaded["state"]["global_step"]
                 if checkpoint.loaded and not checkpoint.started
@@ -1028,6 +1076,76 @@ class AgentTrainingLoop:
                 and hasattr(trainer.train_dataset, "__getitem__")
                 and len(trainer.train_dataset) > 0
             )
+            if stream_replay:
+                batches = iter_replayable_batches(
+                    trainer.train_dataset,
+                    config.batch_size,
+                    epochs=config.epochs,
+                )
+                with tqdm(
+                    total=planned_update_total(config, trainer.train_dataset),
+                    initial=initial_step,
+                    desc="Agent PPO train",
+                    unit="step",
+                    dynamic_ncols=True,
+                    leave=False,
+                ) as progress:
+                    consecutive_empty_batches = 0
+                    if self.config.async_rollouts:
+                        batches = None
+                        for epoch_index in itertools.count():
+                            if config.epochs is not None and epoch_index >= config.epochs:
+                                break
+                            epoch_rows = ReplayableEpochRows(
+                                trainer.train_dataset, epoch_index
+                            )
+                            before = trainer.state.global_step
+                            empty = await self._train_prefetched(
+                                epoch_rows,
+                                progress,
+                                limit,
+                                completed_epochs=epoch_index + 1,
+                            )
+                            if empty is not None:
+                                raise RuntimeError(
+                                    "Agent PPO task iterable ended before a trainable rollout batch was collected."
+                                )
+                            if epoch_rows.exhausted and trainer.state.global_step == before:
+                                raise ValueError(
+                                    f"Agent PPO task iterable produced no trainable rollout in epoch {epoch_index + 1}."
+                                )
+                            if limit is not None and trainer.state.global_step >= limit:
+                                break
+                    else:
+                        while limit is None or trainer.state.global_step < limit:
+                            item = next(batches, None)
+                            if item is None:
+                                break
+                            cursor_before = trainer.state.data_cursor
+                            seed_before = self._seed_offset
+                            batch = await self._collect(item.rows)
+                            consumed = self._last_collection_rows
+                            trainer.state.data_cursor += consumed
+                            if not batch.trajectories:
+                                consecutive_empty_batches += 1
+                                if consecutive_empty_batches >= config.max_empty_batches:
+                                    raise RuntimeError(
+                                        "Agent PPO collected too many consecutive task batches without trainable groups."
+                                    )
+                                continue
+                            consecutive_empty_batches = 0
+                            try:
+                                await self._update(
+                                    batch,
+                                    self.last_train_snapshot,
+                                    progress,
+                                    completed_epochs=item.completed_epochs,
+                                )
+                            except BaseException:
+                                trainer.state.data_cursor = cursor_before
+                                self._seed_offset = seed_before
+                                raise
+                limit = trainer.state.global_step
             replay_loop = replayable and (
                 config.epochs is not None
                 or config.dynamic_sampling
@@ -1144,7 +1262,9 @@ class AgentTrainingLoop:
                 # EOF reached before the requested pause. Finish the run at
                 # the last consumed update rather than report a false pause.
                 paused = False
-            if config.epochs is not None and trainer.state.data_cursor >= config.epochs * len(trainer.train_dataset):
+            if stream_replay and config.epochs is not None and trainer.state.metrics.get("train/epoch", 0) >= config.epochs:
+                paused = False
+            elif not stream_replay and config.epochs is not None and trainer.state.data_cursor >= config.epochs * len(trainer.train_dataset):
                 paused = False
             if (
                 not paused
