@@ -68,7 +68,7 @@ result = evaluate(request)
 print(result.metrics["mmlu"]["accuracy"])
 ~~~
 
-基准评测支持 gsm8k、cmath、mgsm、math_qa、mmlu、ceval、cmmlu、arc、boolq、gsm_symbolic、mmlu_pro 和 truthful_qa 单独运行或组合运行。benchmark_args 可按项配置 subsets、few_shot、max_examples、hub、revision 和受限 loader_options；continue_on_error 只适用于多项文本评测。EvalRequest 使用与 eval YAML 相同的字段。已有事件循环时使用 await evaluate_async(request)。训练导出的 sampler URI 放入 model.checkpoint，并同时提供训练时使用的 model.base_model。结果对象包含运行状态、输出目录、逐项结果和指标。[基准评测数据集](../guides/evaluation.md)
+基准评测支持 gsm8k、mmlu、cmath、mgsm、math_qa、ceval、cmmlu、arc、boolq、gsm_symbolic、mmlu_pro、truthful_qa、math_500、competition_math、gsm8k_indic、svamp、asdiv、tabmwp、sciq、hellaswag、winogrande、piqa、commonsense_qa、race、logi_qa、drop、bbh、trivia_qa、ifeval、humaneval 和 mbpp 单独运行或组合运行。webshop 需要独立配置 Agent 任务、eval 分片和工作流。benchmark_args 可按项配置 subsets、few_shot、max_examples、hub、revision 和受限 loader_options；continue_on_error 只适用于多项文本评测。EvalRequest 使用与 eval YAML 相同的字段。已有事件循环时使用 await evaluate_async(request)。训练导出的 sampler URI 放入 model.checkpoint，并同时提供训练时使用的 model.base_model。结果对象包含运行状态、输出目录、逐项结果和指标。[基准评测数据集](../guides/evaluation.md)
 
 ## 在 Python 中配置训练
 

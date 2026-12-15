@@ -330,7 +330,7 @@ Eval 支持 infer 的共享策略、数据、采样和 Agent 参数，但不支�
 
 | 参数 | 说明 |
 | --- | --- |
-| --benchmark | gsm8k、mmlu（文本），或 webshop（Agent workflow）。gsm8k 与 mmlu 支持组合运行。 |
+| --benchmark | 32 个别名：gsm8k、mmlu、cmath、mgsm、math_qa、ceval、cmmlu、arc、boolq、gsm_symbolic、mmlu_pro、truthful_qa、math_500、competition_math、gsm8k_indic、svamp、asdiv、tabmwp、sciq、hellaswag、winogrande、piqa、commonsense_qa、race、logi_qa、drop、bbh、trivia_qa、ifeval、humaneval、mbpp 和 webshop。前 31 项是文本基准，可单独或组合运行；webshop 使用 Agent workflow，需独立运行。可选依赖与运行要求见[基准评测数据集](../guides/evaluation.md)。 |
 | --evaluator | exact_match、gsm8k 或 module:callable，仅文本任务。 |
 | --reference-key | 指定 reference 字段，例如 answer、response。 |
 | --evaluator-config | evaluator settings 的 YAML mapping。 |

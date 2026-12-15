@@ -254,7 +254,7 @@ The recipe enables asynchronous rollout prefetch by default. Set agent.async_rol
 | Direct preference optimization (DPO) | dpo | [Preference training](./docs/source_en/tutorials/dpo-preference-training.md) |
 | On-policy distillation (OPD) | opd | [Prompt distillation](./docs/source_en/tutorials/opd-distillation.md) |
 | AgentRL | PPO-family algorithms or synchronous Agent OPD | [AgentRL CLI](./docs/source_en/interfaces/cli.md#agent-train-agentrl-training) |
-| GiGPO | WebShop | [GiGPO training](./examples/gigpo/README.md) |
+| GiGPO | gigpo | [GiGPO training](./examples/gigpo/README.md) |
 
 ## 🧩 Asynchronous training flow diagram
 

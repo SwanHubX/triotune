@@ -330,7 +330,7 @@ Eval supports the policy, dataset, sampling, and Agent options described for inf
 
 | Option | Description |
 | --- | --- |
-| --benchmark | gsm8k and mmlu (text), or webshop (Agent workflow). gsm8k and mmlu can run together. |
+| --benchmark | 32 aliases: gsm8k, mmlu, cmath, mgsm, math_qa, ceval, cmmlu, arc, boolq, gsm_symbolic, mmlu_pro, truthful_qa, math_500, competition_math, gsm8k_indic, svamp, asdiv, tabmwp, sciq, hellaswag, winogrande, piqa, commonsense_qa, race, logi_qa, drop, bbh, trivia_qa, ifeval, humaneval, mbpp, and webshop. The first 31 are text benchmarks and can run individually or together. Webshop uses an Agent workflow and runs independently. See the [benchmark dataset guide](../guides/evaluation.md) for optional dependencies and runtime requirements. |
 | --evaluator | exact_match, gsm8k, or module:callable; text tasks only. |
 | --reference-key | Reference field, such as answer or response. |
 | --evaluator-config | YAML mapping of evaluator settings. |

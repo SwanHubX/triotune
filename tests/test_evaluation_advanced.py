@@ -14,7 +14,7 @@ from triotune.utils.cli.code_evaluator import CodeEvaluator
 from triotune.utils.cli.eval_benchmarks import TEXT_BENCHMARKS
 from triotune.utils.cli.eval_config import resolve_evaluation
 from triotune.utils.cli.evaluators import build_evaluator
-from triotune.utils.cli.policy_data import PolicyRow
+from triotune.utils.cli.policy_data import PolicyRow, load_policy_rows
 
 
 def item(name, data, subset="default"):
@@ -44,6 +44,25 @@ class AdvancedScorers(unittest.TestCase):
             row = item("asdiv", {"body": "A story", "question": "Q?", "answer": expected, "solution_type": "test"})
             scores = build_evaluator("numeric_list", [row]).score(row, generations(answer, "3; 0.5"))
             self.assertEqual([s["exact_match"] for s in scores], [True, False])
+
+    def test_gsm8k_indic_uses_answer_when_original_is_blank(self):
+        row = item("gsm8k_indic", {"question": "Question", "original_answer": " ",
+                                  "answer": "Explanation\n#### 18"}, "bn")
+        score = build_evaluator("numeric", [row]).score(row, generations("18"))[0]
+        self.assertTrue(score["exact_match"])
+
+    def test_race_assigns_distinct_question_ids_to_shared_article(self):
+        plan, = resolve_evaluation({"model": {"base_model": "fake"}, "benchmark": "race"})
+        source = {"example_id": "high19432.txt", "article": "An article",
+                  "options": ["One", "Two", "Three", "Four"]}
+        with patch("triotune.dataset.sources._load_hugging_face", return_value=[
+            source | {"question": "First question?", "answer": "C"},
+            source | {"question": "Second question?", "answer": "D"},
+        ]):
+            rows, _ = load_policy_rows(plan.config, registry=plan.registry,
+                                       adapt_row=TEXT_BENCHMARKS["race"].adapt_row, scoped_ids=True)
+        self.assertEqual([row.id for row in rows], ["ehovy/race:high:test:0", "ehovy/race:high:test:1"])
+        self.assertEqual([row.row["reference"] for row in rows], ["C", "D"])
 
     def test_bbh_scores_option_boolean_and_short_answer_protocols(self):
         for subset, target, answer, wrong in (

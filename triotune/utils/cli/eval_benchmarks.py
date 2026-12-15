@@ -165,7 +165,8 @@ def math_row(row, location):
 
 
 def gsm8k_indic_row(row, location):
-    answer_key = "original_answer" if "original_answer" in row else "answer"
+    original = row.get("original_answer")
+    answer_key = "original_answer" if isinstance(original, str) and original.strip() else "answer"
     return numeric_row(required_text(row, "question", location),
                        required_text(row, answer_key, location), row["_eval_subset"])
 
@@ -220,8 +221,9 @@ def winogrande_row(row, location):
 
 
 def race_row(row, location):
+    # example_id identifies the article, which can contain several questions.
     return choice_row(context_question(row, "article", location), row.get("options"), row.get("answer"),
-                      location, subject=row["_eval_subset"], identity=row.get("example_id"))
+                      location, subject=row["_eval_subset"])
 
 
 def logiqa_row(row, location):
