@@ -169,6 +169,34 @@ def _trainer_args(path, algorithm, option, value):
 
 
 class CLIParameterMatrixTests(unittest.TestCase):
+    def test_file_labels_are_optional_and_dedicated_flags_win_over_flat_aliases(self):
+        parser = build_parser()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            for command in (["sft"], ["rl", "train"], ["agent", "train"]):
+                def resolve(*flags):
+                    ns = parser.parse_args([*command, "--base-model", "model", *flags])
+                    if command == ["sft"]:
+                        return build_sft_config(ns)
+                    return resolve_settings(ns, agent=command[0] == "agent")[0]
+
+                with self.subTest(command=command):
+                    values = {"training_run_display_name": "file",
+                              "pytrio": {"training_run": {"description": "kept"}}}
+                    path.write_text(yaml.safe_dump({"trainer": values} if command[0] == "agent" else values))
+                    args = ["--config", str(path)]
+                    self.assertEqual(resolve(*args).training_run_display_name, "file")
+                    if command != ["sft"]:
+                        args += ["--set", "training_run_display_name=alias"]
+                        self.assertEqual(resolve(*args).training_run_display_name, "alias")
+                    flags = ["--training-run-display-name", "SFT demo"]
+                    self.assertEqual(resolve(*flags).training_run_display_name, "SFT demo")
+                    self.assertEqual(resolve(*args, *flags).pytrio.training_run.metadata_kwargs(),
+                                     {"display_name": "SFT demo", "description": "kept"})
+                    path.write_text("training_run_display_name: flat\npytrio: {training_run: {display_name: nested}}\n")
+                    with self.assertRaisesRegex(ValueError, "training_run_display_name"):
+                        resolve(*args)
+
     def test_every_sft_option_builds_a_typed_configuration(self):
         parser = build_parser()
         option_parser = _subparser(parser, ("sft",))

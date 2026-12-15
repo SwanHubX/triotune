@@ -99,6 +99,8 @@ PyTRIO 0.2.12 or newer supports [resource names and descriptions](../interfaces/
 
 A periodic save on the last step runs once with `{phase}` set to `step`. A separate save at successful completion uses `final` and keeps the step in its internal name. PyTRIO manages temporary rollout weights. SwanLab and TensorBoard use `reporting.run_name` independently.
 
+When resuming at the target step, Triotune reuses the saved Train URI. A local manifest also lets it reuse a sampler exported at that step or complete a missing export when enabled. A bare Train URI has no export history, so automatic export is skipped if training makes no progress. PPO cannot publish a complete manifest from an actor URI alone until it also saves critic state.
+
 ### Pause and resume training from the CLI
 
 The bundled sample contains three rows. These commands consume one row per update, write a local manifest at step 2, and resume to finish step 3.

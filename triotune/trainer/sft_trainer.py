@@ -105,15 +105,15 @@ class SFTTrainer:
             self.args, "sft", train_dataset, eval_dataset,
             identity={"model": self.model, "lora_rank": lora_rank},
         )
+        self._sampler_checkpoint = SamplerCheckpoint.from_config(self._checkpoint.config, "sft")
         self._checkpoint.bind_loop()
         self._client = self._checkpoint.create_client(
-            trio.ServiceClient(**self.args.session_kwargs()),
+            trio.ServiceClient(**self._checkpoint.config.session_kwargs()),
             base_model=self.model, rank=lora_rank, seed=self.args.seed,
         )
         self._tokenizer = self._client.get_tokenizer()
         self._objective = BuiltinPyTrioObjective(LossSpec("cross_entropy"))
         self.state = SFTState()
-        self._sampler_checkpoint = SamplerCheckpoint.from_config(self.args, "sft")
         self._last_eval_step: int | None = None
         self._train_tokens = 0
         dataset_provenance = dataset_provenance_metadata(train_dataset, eval_dataset)
@@ -357,7 +357,7 @@ class SFTTrainer:
             save_future = await submit_async(
                 self._client,
                 "save_state",
-                **train_checkpoint_kwargs("sft", step, config=self.args),
+                **train_checkpoint_kwargs("sft", step, config=self._checkpoint.config),
             )
         sampler_future = None
         sampler_error = None
@@ -490,7 +490,7 @@ class SFTTrainer:
 
         self.state.checkpoint_path = await save_checkpoint_async(
             self._client, "sft", self.state.global_step,
-            config=self.args, final=final, error_method="save_state",
+            config=self._checkpoint.config, final=final, error_method="save_state",
         )
         self._checkpoint.remote_saved(self)
 
@@ -566,9 +566,7 @@ class SFTTrainer:
                     await self.evaluate()
                     self._checkpoint.publish(self)
             await asyncio.gather(*pending)
-            if self.state.global_step and (
-                not self.args.save_every or self.state.global_step % self.args.save_every
-            ):
+            if self._checkpoint.needs_train_save(self.state.global_step):
                 await self._save_state(final=not paused)
             if (
                 self.eval_dataset is not None
@@ -599,7 +597,7 @@ class SFTTrainer:
                     data=self.state.checkpoint_path,
                     step=self.state.global_step,
                 )
-            if not paused and self._sampler_checkpoint.due(self.state.global_step, final=True):
+            if not paused and self._checkpoint.needs_final_export(self):
                 await self.save_sampler_checkpoint_async(final=True)
             if self.state.checkpoint_path is not None:
                 self._checkpoint.publish(self)

@@ -13,11 +13,14 @@ from ..agentrl.types import SYSTEM_STATUSES
 from ..api.cli_args import _integer
 from .agent import OPTIONS, build_workflow
 from .config import _boolean
-from ..utils.cli.policy_config import PolicyConfig, effective_config, load_policy_settings, resolve_policy_fields
+from ..utils.cli.policy_config import (
+    SESSION_OPTIONS, PolicyConfig, effective_config, load_policy_settings, resolve_policy_fields,
+)
 from .rl import factory_spec
 
 _MAX_TASKS = 10
 _OPTIONS = {
+    **SESSION_OPTIONS,
     "live": (bool, ("live",), "Sample live Agent tasks (default: tokenizer check only)"),
     "limit": (int, ("limit",), f"Maximum tasks to probe, from 1 to {_MAX_TASKS}"),
     "tokenizer": (str, ("tokenizer",), "Override the Hugging Face tokenizer ID or local directory"),

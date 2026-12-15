@@ -18,9 +18,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from ..api.cli_args import (
-    BaseTrainerConfig, CheckpointConfig, ResourceMetadata, _validate_sampler_resume_version,
-)
+from ..api.cli_args import BaseTrainerConfig, CheckpointConfig, ResourceMetadata
 from ..api.client_api import call, call_async
 from .dataloader import dataset_identity, training_rows, training_rows_from_cursor
 from .scheduler import optimizer_horizons, scheduler_state
@@ -49,18 +47,27 @@ def checkpoint_path(saved: Any, *, method: str = "save_state") -> str:
 
 
 def weight_metadata(
-    resource: ResourceMetadata, algorithm: str, step: int, *, final: bool = False
+    resource: ResourceMetadata, algorithm: str, step: int, *,
+    final: bool = False, component: str = "actor",
 ) -> dict[str, str]:
     """Expand only explicitly configured weight names. Legacy labels stay literal."""
-    metadata = resource.metadata_kwargs()
-    if "display_name" in metadata:
-        metadata["display_name"] = metadata["display_name"].format(
+    name = resource.display_name
+    if name is not None:
+        name = name.format(
             algorithm=algorithm,
             step=step,
             phase="final" if final else "step",
-            component="critic" if algorithm == "ppo-critic" else "actor",
+            component=component,
         )
-    return metadata
+    return ResourceMetadata(name, resource.description).metadata_kwargs()
+
+
+def display_algorithm(config: BaseTrainerConfig, prefix: str) -> str:
+    """Resolve the experiment label without changing the resumable URI prefix."""
+    if prefix not in {"ppo", "ppo-critic"}:
+        return prefix
+    name = getattr(config, "algorithm_name", "ppo")
+    return "ppo" if name == "ppo-family" else name
 
 
 def train_checkpoint_kwargs(
@@ -72,7 +79,10 @@ def train_checkpoint_kwargs(
     result = {"name": checkpoint_name(algorithm, step)}
     if isinstance(config, BaseTrainerConfig):
         result.update(config.checkpoint.metadata_kwargs())
-        result.update(weight_metadata(config.pytrio.train_checkpoint, algorithm, step, final=final))
+        result.update(weight_metadata(
+            config.pytrio.train_checkpoint, display_algorithm(config, algorithm), step,
+            final=final, component="critic" if algorithm == "ppo-critic" else "actor",
+        ))
     elif config is not None:
         result.update(config.metadata_kwargs())
     return result
@@ -449,13 +459,18 @@ class TrainingCheckpoint:
         self.enabled = bool(
             config.checkpoint.state_dir or config.checkpoint.resume_from
         )
-        self.config, self.algorithm = config, algorithm
+        # Keep the same validated naming inputs for lazy clients and every save.
+        # Dataset objects and other trainer dependencies need not be copied.
+        self.config = copy.copy(config)
+        self.config.pytrio = copy.deepcopy(config.pytrio)
+        self.config.checkpoint = copy.deepcopy(config.checkpoint)
+        self.config.pytrio.__post_init__()
+        self.config.checkpoint.__post_init__()
+        self.algorithm = algorithm
         self.loaded = None
         self.bootstrap_uri = None
         self.remote_resume_step = None
         self.weights_uri = config.checkpoint.weights_from
-        if self.weights_uri is not None:
-            _validate_sampler_resume_version()
         self.started = False
         self.in_train_loop = False
         self.saved_step = None
@@ -957,6 +972,17 @@ class TrainingCheckpoint:
             )
         )
 
+    def needs_train_save(self, step: int) -> bool:
+        """A restored or already acknowledged step needs no new Train snapshot."""
+        return step > 0 and self.saved_step != step
+
+    def needs_final_export(self, trainer) -> bool:
+        """Retry missing exports from manifests, without guessing from a bare URI."""
+        step = trainer.state.global_step
+        if step == self.remote_resume_step:
+            return False
+        return trainer._sampler_checkpoint.due(step, final=True)
+
     def remote_saved(self, trainer, *, publish=True):
         """Mark the exact remote boundary eligible for local manifest refresh."""
         self.saved_step = trainer.state.global_step
@@ -972,6 +998,13 @@ class TrainingCheckpoint:
         if not self.enabled or self.publication_deferred:
             return None
         if self.saved_step != trainer.state.global_step:
+            return None
+        # A bare actor URI has no matching critic state for a complete manifest.
+        if (
+            self.remote_resume_step == self.saved_step
+            and getattr(trainer.args, "use_critic", False)
+            and not trainer.state.critic_checkpoint_path
+        ):
             return None
         if not self.bound:
             self.bind_loop()

@@ -85,6 +85,8 @@ SFTConfig、PPOConfig、DPOConfig 和 OPDConfig 都接受嵌套字典。下表�
 
 SFT、DPO、OPD、PPO 系列和 Agent 训练都接受 `pytrio` 字典或 `PyTRIOConfig` 实例。设置元数据需要 PyTRIO 0.2.12 或更高版本。TrioTune 只在创建资源时设置元数据。外部注入的客户端保留原名，后续由训练器保存的权重仍可单独命名。
 
+每份实验配置独立复制传入的 `PyTRIOConfig` 和各个 `ResourceMetadata` 实例。请在创建 Trainer 之前完成修改。Trainer 会在连接前重新检查模板和 SDK 版本，并固定本次运行的名称和描述，包括旧字段的回退值。后续修改原配置只影响新建的 Trainer。PyTRIO 低于 0.2.12 时，请省略这些字段或设为 `None`。
+
 ~~~python
 from triotune.trainer import PyTRIOConfig, ResourceMetadata, SFTConfig
 

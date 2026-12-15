@@ -533,10 +533,7 @@ class AgentOPDTrainingLoop:
                 trainer.args.max_steps is None or initial_step < trainer.args.max_steps
             ):
                 raise ValueError("No trainable Agent OPD batch was collected.")
-            if (
-                not trainer.args.save_every
-                or trainer.state.global_step % trainer.args.save_every
-            ):
+            if trainer._checkpoint.needs_train_save(trainer.state.global_step):
                 await trainer.save_checkpoint_async(final=not paused)
                 trainer._checkpoint.publish(trainer)
             if (
@@ -546,9 +543,7 @@ class AgentOPDTrainingLoop:
                 and self._last_eval_step != trainer.state.global_step
             ):
                 await self.evaluate()
-            if not paused and trainer._sampler_checkpoint.due(
-                trainer.state.global_step, final=True
-            ):
+            if not paused and trainer._checkpoint.needs_final_export(trainer):
                 trainer._checkpoint.publish(trainer)
                 await trainer.save_sampler_checkpoint_async(final=True)
             trainer._metrics_api.log_text(

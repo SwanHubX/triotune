@@ -358,7 +358,16 @@ triotune sft \
   --print-config
 ~~~
 
-专用参数覆盖文件和 RL/Agent 的 `--set`，同一参数取最后一次。旧 `--display-name` 和 `--description` 对应 `checkpoint` 下同名字段，仅为会话和两类权重补充缺失的字段，与参数顺序无关。评测、推理和在线探测只读取会话配置，例如 `--set pytrio.service_session.display_name=eval`。[资源映射与模板](configuration.md)
+可直接在 `config.yaml` 设置名称，使用文件时无需在命令行重复填写。也可以单独传入 `--training-run-display-name "SFT demo"`。专用长参数只覆盖同名字段，其他字段保留文件中的值。扁平别名与嵌套字段在同一文件中不能重复指定。
+
+~~~yaml
+pytrio:
+  training_run:
+    display_name: SFT demo
+    description: 第一轮实验
+~~~
+
+专用参数优先于 RL 和 Agent 的 `--set`，后者优先于文件。重复传入同一长参数时取最后一次。旧 `--display-name` 和 `--description` 仅为会话和两类权重补充缺失字段。推理、评测和在线探测可用 `--service-session-display-name` 和 `--service-session-description`。这些命令检查所有资源和字段的拼写，只发送会话信息。[资源映射与模板](configuration.md)
 
 ### 数据与保存
 

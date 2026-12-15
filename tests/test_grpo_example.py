@@ -88,6 +88,7 @@ class GRPOExampleTests(unittest.TestCase):
 
                 load.assert_called_once()
                 inputs = trainer.call_args.kwargs
+                self.assertEqual(inputs["args"].algorithm_name, "grpo")
                 self.assertIs(inputs["train_dataset"], train)
                 self.assertIs(inputs["reward_fn"], example.gsm8k_reward)
                 if enabled:

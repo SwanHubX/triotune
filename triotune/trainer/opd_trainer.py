@@ -426,7 +426,6 @@ class OPDTrainer:
         self.train_dataset = train_dataset
         self.eval_dataset = eval_dataset
         self.state = OPDState()
-        self._sampler_checkpoint = SamplerCheckpoint.from_config(self.args, "opd")
         self._last_eval_step: int | None = None
         self._checkpoint = TrainingCheckpoint(
             self.args,
@@ -441,6 +440,7 @@ class OPDTrainer:
                 "teacher_group_key": teacher_group_key,
             },
         )
+        self._sampler_checkpoint = SamplerCheckpoint.from_config(self._checkpoint.config, "opd")
         if self._checkpoint.enabled and execution_plan is not None:
             raise ValueError(
                 "Complete checkpoints require the built-in OPD execution plan."
@@ -455,7 +455,7 @@ class OPDTrainer:
         )
         if not defer_checkpoint_loop_binding and not agent_resume:
             self._checkpoint.bind_loop()
-        self._service_client = trio.ServiceClient(**self.args.session_kwargs())
+        self._service_client = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
         self._training_client = self._checkpoint.create_client(
             self._service_client,
             base_model=self.model,
@@ -795,7 +795,7 @@ class OPDTrainer:
             "opd",
             self.state.global_step,
             error_method="save_state",
-            config=self.args, final=final,
+            config=self._checkpoint.config, final=final,
         )
         self.state.checkpoint_path = path
         self._checkpoint.remote_saved(self, publish=False)
@@ -1187,10 +1187,7 @@ class OPDTrainer:
                     await self._evaluate_async(self.eval_dataset)
                     self._checkpoint.publish(self)
             if self.state.global_step > initial_step:
-                if (
-                    not self.args.save_every
-                    or self.state.global_step % self.args.save_every
-                ):
+                if self._checkpoint.needs_train_save(self.state.global_step):
                     await self._save_state_async(final=not paused)
                 elapsed = time.perf_counter() - started
                 summary = {
@@ -1225,7 +1222,7 @@ class OPDTrainer:
                 and self._last_eval_step != self.state.global_step
             ):
                 await self._evaluate_async(self.eval_dataset)
-            if not paused and self._sampler_checkpoint.due(self.state.global_step, final=True):
+            if not paused and self._checkpoint.needs_final_export(self):
                 self._checkpoint.publish(self)
                 await self._sampler_checkpoint.save_async(
                     self._training_client, self.state, self._metrics_api, final=True

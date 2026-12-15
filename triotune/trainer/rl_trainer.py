@@ -189,7 +189,6 @@ class PPOTrainer:
         self._last_eval_step: int | None = None
         self._rollout_metrics: dict[str, float] = {}
         self.state = PPOState()
-        self._sampler_checkpoint = SamplerCheckpoint.from_config(self.args, "ppo")
         self.args.rollout._validate_async_schedule()
         self._checkpoint = TrainingCheckpoint(
             self.args,
@@ -202,6 +201,7 @@ class PPOTrainer:
                 "reference": self.reference_model,
             },
         )
+        self._sampler_checkpoint = SamplerCheckpoint.from_config(self._checkpoint.config, "ppo")
         self._rollout_schedule = self._checkpoint.rollout_schedule
         self._async_update_failed = False
         self._rollout_input_snapshot = (
@@ -269,7 +269,7 @@ class PPOTrainer:
         # side-effect free for configuration and dependency-injection tests.
         if self._client is None:
             if self._service is None:
-                self._service = trio.ServiceClient(**self.args.session_kwargs())
+                self._service = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
             self._client = await self._checkpoint.create_client_async(
                 self._service,
                 base_model=self.model,
@@ -297,7 +297,7 @@ class PPOTrainer:
                 token_ids = (int(markers[0][0]), int(markers[1][0]))
             if self._critic_client is None:
                 if self._service is None:
-                    self._service = trio.ServiceClient(**self.args.session_kwargs())
+                    self._service = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
                 self._critic_client = await self._checkpoint.create_client_async(
                     self._service,
                     component="critic",
@@ -311,7 +311,7 @@ class PPOTrainer:
                 )
             self.critic = PyTRIOCritic(
                 self._critic_client,
-                self.args,
+                self._checkpoint.config,
                 token_ids,
                 total_steps=self._checkpoint.optimizer_horizons["critic"],
             )
@@ -377,7 +377,7 @@ class PPOTrainer:
             return
         if self._reference is None:
             if self._service is None:
-                self._service = trio.ServiceClient(**self.args.session_kwargs())
+                self._service = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
             # A separate base-model client stays fixed and is never refreshed
             # with policy weights. Callers may inject a frozen reference.
             self._reference = await call_async(
@@ -738,7 +738,7 @@ class PPOTrainer:
 
         async def actor_save():
             self.state.checkpoint_path = await save_checkpoint_async(
-                self._client, "ppo", self.state.global_step, config=self.args, final=final
+                self._client, "ppo", self.state.global_step, config=self._checkpoint.config, final=final
             )
 
         async def critic_save():
@@ -1442,15 +1442,7 @@ class PPOTrainer:
                     )
             if not self.state.global_step:
                 raise ValueError("No trainable rollout batch was collected.")
-            saved_async_boundary = (
-                async_rollouts
-                and self._checkpoint.enabled
-                and self._checkpoint.saved_step == self.state.global_step
-            )
-            if not saved_async_boundary and (
-                not self.args.save_every
-                or self.state.global_step % self.args.save_every
-            ):
+            if self._checkpoint.needs_train_save(self.state.global_step):
                 await self.save_checkpoint(final=not paused)
             if (
                 self.eval_dataset is not None
@@ -1481,7 +1473,7 @@ class PPOTrainer:
                 summary,
                 step=self.state.global_step,
             )
-            if not paused and self._sampler_checkpoint.due(self.state.global_step, final=True):
+            if not paused and self._checkpoint.needs_final_export(self):
                 await self.save_sampler_checkpoint_async(final=True)
             self._checkpoint.publish(self)
             await self.close(flush=not paused, finalize_artifacts=False)

@@ -142,6 +142,7 @@ def load_experiment(
         actor.pop("adv_norm", None)
     # GiGPO uses a critic-free actor while its provider supplies full advantages.
     if selected == "gigpo":
+        trainer_values.setdefault("algorithm_name", "gigpo")
         actor = trainer_values.setdefault("actor", {})
         actor.setdefault("reward_norm", None)
         actor.setdefault("adv_norm", None)

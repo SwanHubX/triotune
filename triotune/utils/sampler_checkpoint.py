@@ -1,7 +1,7 @@
 """Persistent Playground exports with a cadence separate from Train saves."""
 
 from ..api.client_api import call, submit_async, wait_async
-from .checkpoint import checkpoint_path, weight_metadata
+from .checkpoint import checkpoint_path, display_algorithm, weight_metadata
 
 
 class SamplerCheckpoint:
@@ -12,9 +12,10 @@ class SamplerCheckpoint:
     changes happen only after a valid SDK response has been received.
     """
 
-    def __init__(self, config, algorithm, *, metadata=None, resource=None):
+    def __init__(self, config, algorithm, *, metadata=None, resource=None, label=None):
         self.config = config
         self.algorithm = algorithm
+        self.label = label or algorithm
         self.resource = resource
         self._metadata = dict(metadata or {})
         self.saved_step = None
@@ -24,6 +25,7 @@ class SamplerCheckpoint:
     def from_config(cls, config, algorithm):
         return cls(
             config.checkpoint.sampler, algorithm,
+            label=display_algorithm(config, algorithm),
             metadata=config.checkpoint.metadata_kwargs(),
             resource=config.pytrio.sampler_weights,
         )
@@ -56,7 +58,7 @@ class SamplerCheckpoint:
             **self._metadata,
         }
         if self.resource is not None:
-            kwargs.update(weight_metadata(self.resource, self.algorithm, step, final=final))
+            kwargs.update(weight_metadata(self.resource, self.label, step, final=final))
         return kwargs
 
     def _publish(self, saved, state, reporter, step):

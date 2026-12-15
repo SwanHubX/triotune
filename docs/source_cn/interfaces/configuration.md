@@ -200,7 +200,11 @@ output:
 | `pytrio.train_checkpoint` | Train 子项，`save_state` | `sft-trainer-step-00000002` |
 | `pytrio.sampler_weights` | Sampler 子项，`save_weights_for_sampler` | `sft-sampler-step-00000002` |
 
-只有两类权重的 `display_name` 支持模板。`{algorithm}` 是保存前缀（PPO 系列为 `ppo`，critic 为 `ppo-critic`），`{component}` 为 `actor` 或 `critic`，`{step}` 为全局步数，可写成 `{step:08d}`。周期保存、手动保存和暂停时 `{phase}` 为 `step`，成功结束时单独保存为 `final`。建议名称包含步数，例如 `"{algorithm}-{component}-{phase}-{step:08d}"`。描述始终按原文传递。
+Triotune 在发送给 PyTRIO 前将 `display_name` 截至前 200 个字符，将 `description` 截至前 512 个字符。超长文本不会中断训练。权重名称先展开模板再截断。建议将步数放在长名称的前面，以免不同权重显示成同名。配置文件和预览保留原文。
+
+只有 Train 和 sampler 的显示名称支持模板。`{algorithm}` 使用具体算法名，如 `grpo`、`gigpo`、`reinforce-baseline`。直接构造 `PPOConfig` 时默认显示 `ppo`，可以传入 `algorithm_name`。`{component}` 为 `actor` 或 `critic`。`{step:08d}` 将全局步数补齐至八位。`{phase}` 在周期、手动和暂停保存时为 `step`，在收尾单独保存时为 `final`。描述中的占位符保持原样。
+
+例如模板 `"{algorithm}-{component}-{step:08d}"` 会得到 `grpo-actor-00000002` 或 `ppo-critic-00000002`。PPO 系列的内部保存前缀仍用 `ppo` 和 `ppo-critic`，因此续训 URI 的解析规则不变。
 
 在包含 `trainer` 外层的 Agent 或 GiGPO 示例中使用 `trainer.pytrio`。直接调用 SDK 的 `tests/recipes` 示例（`sft_huanhuan.py`、`dpo_rlhf.py`、`grpo_gsm8k.py`、`grpo_sudoku.py`、`opd_async.py`）通过 `--pytrio-config FILE` 读取顶层 `pytrio`，保留各脚本的保存策略。
 

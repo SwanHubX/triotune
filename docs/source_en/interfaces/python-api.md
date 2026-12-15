@@ -56,6 +56,8 @@ Python trainer classes use the PyTRIO service and the active PyTRIO credentials.
 
 SFT, DPO, OPD, PPO presets and Agent trainers accept a `pytrio` mapping or a `PyTRIOConfig` instance. Metadata requires PyTRIO 0.2.12 or newer. TrioTune sets labels when it creates a resource. Injected clients retain their original names. The trainer can still label weights it saves through them. See [resource fields and templates](configuration.md).
 
+Each experiment copies the supplied `PyTRIOConfig` and its `ResourceMetadata` instances. Finish editing the configuration before creating a trainer. The trainer validates templates and SDK compatibility before connecting and takes a snapshot of resource labels and legacy fallbacks. Later edits only affect new trainers. On PyTRIO versions below 0.2.12, omit metadata fields or set them to `None`.
+
 ~~~python
 from triotune.trainer import PyTRIOConfig, ResourceMetadata, SFTConfig
 

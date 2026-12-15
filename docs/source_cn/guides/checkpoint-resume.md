@@ -98,6 +98,8 @@ uv run triotune sft \
 
 最后一步恰逢周期保存时只保存一次，`{phase}` 为 `step`。成功结束时另行保存的权重使用 `final`，内部名称仍含步数。训练中的临时采样权重由 PyTRIO 管理。SwanLab 和 TensorBoard 使用独立的 `reporting.run_name`。
 
+恢复时如果已达到目标步数，Triotune 复用原 Train URI。使用本地清单时，同一步已导出的 sampler 也会复用，启用导出后仍可补齐缺失的 sampler。单独的 Train URI 不含导出记录，因此没有新增训练步时跳过自动导出。PPO 仅从 actor URI 恢复且未继续更新时，不会生成缺少 critic 状态的完整清单。
+
 ### 用 CLI 暂停和恢复训练
 
 仓库自带的样本有三行。以下命令每步训练一行，先在第 2 步写入本地 manifest，再恢复并完成第 3 步。

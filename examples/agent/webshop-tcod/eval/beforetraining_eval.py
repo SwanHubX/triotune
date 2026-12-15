@@ -191,7 +191,7 @@ def load_experiment(path: Path) -> Experiment:
         seed,
         EvaluationSettings(**values.get("evaluation", {})),
         resolve(output),
-        PyTRIOConfig(service_session=values.get("pytrio", {}).get("service_session")),
+        PyTRIOConfig.for_sampling(values.get("pytrio", {})),
     )
 
 

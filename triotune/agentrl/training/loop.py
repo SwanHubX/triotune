@@ -1048,13 +1048,7 @@ class AgentTrainingLoop:
                 # EOF reached before the requested pause. Finish the run at
                 # the last consumed update rather than report a false pause.
                 paused = False
-            saved_boundary = (
-                self._shared_async
-                and checkpoint.saved_step == trainer.state.global_step
-            )
-            if not saved_boundary and (
-                not config.save_every or trainer.state.global_step % config.save_every
-            ):
+            if checkpoint.needs_train_save(trainer.state.global_step):
                 await trainer.save_checkpoint(final=not paused)
             if (
                 trainer.eval_dataset is not None
@@ -1064,9 +1058,7 @@ class AgentTrainingLoop:
             ):
                 # A periodic evaluation may already cover the final weights.
                 await self.evaluate()
-            if not paused and trainer._sampler_checkpoint.due(
-                trainer.state.global_step, final=True
-            ):
+            if not paused and checkpoint.needs_final_export(trainer):
                 if not self._shared_async:
                     checkpoint.publish(trainer)
                 await trainer.save_sampler_checkpoint_async(final=True)

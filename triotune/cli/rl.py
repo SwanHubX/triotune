@@ -29,6 +29,7 @@ from .config import (
     _set_nested,
     apply_overrides,
     load_settings,
+    normalize_pytrio_options,
     render_config,
 )
 
@@ -104,6 +105,7 @@ def _settings_file(namespace, *, agent):
                 "Nested trainer settings must be a mapping with unique sections."
             )
         settings.update(nested)
+    normalize_pytrio_options(settings)
     if path is not None:
         _resolve_file_paths(settings, path.parent, extra_routes=(
             ("agent", "log_path"), ("output", "output_dir"), ("output", "root_dir"),

@@ -701,13 +701,18 @@ class ResourceMetadata:
     description: str | None = None
 
     def __post_init__(self) -> None:
-        for key, value in self.metadata_kwargs().items():
-            _non_empty_string(f"pytrio.{key}", value)
+        for key in ("display_name", "description"):
+            value = getattr(self, key)
+            if value is not None:
+                _non_empty_string(f"pytrio.{key}", value)
 
     def metadata_kwargs(self) -> dict[str, str]:
+        """Apply SDK character limits to literal text or an already rendered name."""
+        self.__post_init__()
         return {
-            key: value for key, value in (
-                ("display_name", self.display_name), ("description", self.description)
+            key: value[:limit] for key, value, limit in (
+                ("display_name", self.display_name, 200),
+                ("description", self.description, 512),
             ) if value is not None
         }
 
@@ -739,14 +744,35 @@ class PyTRIOConfig:
     def __post_init__(self) -> None:
         configured = False
         for item in fields(self):
-            resource = _coerce_module(getattr(self, item.name), ResourceMetadata)
+            resource = _coerce_module(deepcopy(getattr(self, item.name)), ResourceMetadata)
             resource.__post_init__()
-            configured |= bool(resource.metadata_kwargs())
+            configured |= resource.display_name is not None or resource.description is not None
             setattr(self, item.name, resource)
             if item.name in {"train_checkpoint", "sampler_weights"} and resource.display_name:
                 _validate_display_template(item.name, resource.display_name)
         if configured:
             _require_pytrio_0_2_12("pytrio resource metadata")
+
+    @classmethod
+    def for_sampling(cls, value) -> PyTRIOConfig:
+        """Check the whole schema but only use the session on read-only commands."""
+        if isinstance(value, cls):
+            value = asdict(value)
+        if not isinstance(value, Mapping):
+            raise TypeError("pytrio must be a mapping or PyTRIOConfig.")
+        resources = {item.name for item in fields(cls)}
+        keys = {item.name for item in fields(ResourceMetadata)}
+        for name, metadata in value.items():
+            if name not in resources:
+                raise ValueError(f"Unknown resource pytrio.{name}.")
+            if metadata is None or isinstance(metadata, ResourceMetadata):
+                continue
+            if not isinstance(metadata, Mapping):
+                raise TypeError(f"pytrio.{name} must be a mapping.")
+            for key in metadata:
+                if key not in keys:
+                    raise ValueError(f"Unknown field pytrio.{name}.{key}.")
+        return cls(service_session=value.get("service_session"))
 
 
 @dataclass(slots=True)
@@ -1209,7 +1235,7 @@ class BaseTrainerConfig:
             "optimizer",
             _coerce_optimizer(optimizer, learning_rate=learning_rate),
         )
-        object.__setattr__(self, "pytrio", _coerce_module(pytrio, PyTRIOConfig))
+        object.__setattr__(self, "pytrio", _coerce_module(deepcopy(pytrio), PyTRIOConfig))
         object.__setattr__(self, "checkpoint", _coerce_module(checkpoint, CheckpointConfig))
         object.__setattr__(
             self,

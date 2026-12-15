@@ -47,6 +47,19 @@ def invoke(*args):
 
 
 class PolicyConfigTests(unittest.TestCase):
+    def test_misspelled_resource_or_field_fails_before_service_creation(self):
+        for args in (["infer", "--prompt", "hi"], ["eval", "--benchmark", "gsm8k"],
+                     ["agent", "probe"]):
+            for key in ("service_sesion.display_name", "service_session.dispay_name",
+                        "training_run.descripton"):
+                with self.subTest(args=args, key=key), patch("pytrio.ServiceClient") as service:
+                    code, _, error = invoke(
+                        *args, "--base-model", "model", "--print-config", "--set", f"pytrio.{key}=demo"
+                    )
+                    self.assertNotEqual(code, 0)
+                    self.assertIn("pytrio." + key.split(".")[0], error)
+                    service.assert_not_called()
+
     def test_help_separates_infer_and_eval(self):
         status, output, _ = invoke("--help")
         self.assertEqual(status, 0)
@@ -224,7 +237,8 @@ class TextInferTests(unittest.TestCase):
         with patch("pytrio.ServiceClient", return_value=service) as factory:
             code, output, error = invoke(
                 "infer", "--base-model", "base", "--prompt", "hello",
-                "--set", "pytrio.service_session.display_name=Test inference",
+                "--set", "pytrio.service_session.display_name=overridden",
+                "--service-session-display-name", "Test inference",
                 "--set", "pytrio.training_run.description=ignored",
             )
         factory.assert_called_once_with(display_name="Test inference")
@@ -354,7 +368,7 @@ class TextEvalTests(unittest.TestCase):
                 patch("triotune.cli.agent.OPDTrainer") as opd_trainer,
             ):
                 status, _, error = invoke(
-                    "eval", "--set", "pytrio.service_session.description=Test evaluation",
+                    "eval", "--service-session-description", "Test evaluation",
                     "--base-model",
                     "base",
                     "--dataset",

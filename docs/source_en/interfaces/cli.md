@@ -358,7 +358,16 @@ triotune sft \
   --print-config
 ~~~
 
-Dedicated options override files and RL/Agent `--set` values. Repeating an option uses its last value. Legacy `--display-name` and `--description` map to the corresponding `checkpoint` fields and fill missing session and weight fields regardless of option order. Evaluation, inference and live probes read only session metadata, for example `--set pytrio.service_session.display_name=eval`. [Resource mapping and templates](configuration.md)
+You can set labels in `config.yaml` without repeating them on the command line. You can also supply `--training-run-display-name "SFT demo"` on its own. A dedicated option overrides only its matching field. Avoid specifying both the flat alias and the nested field in the same file.
+
+~~~yaml
+pytrio:
+  training_run:
+    display_name: SFT demo
+    description: First experiment
+~~~
+
+Dedicated options take precedence over RL and Agent `--set` values, which override file settings. The last repeated option wins. Legacy `--display-name` and `--description` fill missing session and weight fields only. Inference, evaluation and live probes accept `--service-session-display-name` and `--service-session-description`. They check all resource and field names and send only session metadata. [Resource mapping and templates](configuration.md)
 
 ### Data and saves
 
