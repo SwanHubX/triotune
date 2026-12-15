@@ -27,7 +27,7 @@ def _stable_id(value, *, fallback, location):
     return str(value)
 
 
-def load_policy_rows(config, *, prompt=None):
+def load_policy_rows(config, *, prompt=None, registry=None, adapt_row=None, scoped_ids=False):
     """Load one source and preflight all selected rows before opening a sampler."""
     if prompt is not None:
         validate_prompt(prompt, "--prompt", allow_tokens=False)
@@ -40,7 +40,7 @@ def load_policy_rows(config, *, prompt=None):
         source._split_explicit = original_split
     try:
         loaded = load_registered_dataset(
-            source, role="test", registry=load_dataset_registry(config.dataset_info),
+            source, role="test", registry=registry or load_dataset_registry(config.dataset_info),
             include_source_rows=True,
         )
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
@@ -54,10 +54,16 @@ def load_policy_rows(config, *, prompt=None):
         source_row = row.pop("_triotune_source_row")
         index = source_row["index"]
         location = f"{provenance.dataset_id} [{provenance.split}] row {index}"
+        fallback = f"{provenance.dataset_id}:{provenance.split}:{index}"
+        if adapt_row is not None:
+            row = adapt_row(row | {"_eval_subset": provenance.subset}, location)
+            fallback = f"{provenance.dataset_id}:{provenance.subset}:{provenance.split}:{index}"
         identity = _stable_id(
-            row.get(id_key), fallback=f"{provenance.dataset_id}:{provenance.split}:{index}",
+            row.get(id_key), fallback=fallback,
             location=f"{location}.{id_key}",
         )
+        if scoped_ids and row.get(id_key) is not None:
+            identity = f"{provenance.dataset_id}:{provenance.subset}:{provenance.split}:{identity}"
         if identity in seen:
             raise ValueError(f"{location}: duplicate {id_key} {identity!r}.")
         seen.add(identity)

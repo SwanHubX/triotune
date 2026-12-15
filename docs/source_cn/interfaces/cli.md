@@ -274,6 +274,7 @@ triotune infer --task-type agent --base-model Qwen/Qwen3.5-4B \
 | --model-source、--base-model、--checkpoint | base 或 sampler checkpoint 来源。Checkpoint 必须为 trio:// sampler URI，并提供匹配的 base model。训练 resume manifest 不可用于 infer/eval。 |
 | --dataset、--dataset-split、--dataset-subset、--dataset-provider、--dataset-revision | 数据源与 split/subset/provider/revision。数据源可以是本地文件、Hub ID 或注册 alias。 |
 | --dataset-info、--dataset-columns、--max-examples | 可重复 registry 文件、source-to-target 列映射、样本上限。 |
+| --benchmark、--benchmark-args、--continue-on-error | 选择内置评测项；benchmark-args 为逐项 YAML mapping；continue-on-error true 仅用于组合评测。 |
 | --temperature、--top-p、--seed、--max-tokens | 采样参数；temperature 必须大于 0，top-p 在 (0, 1]，seed 非负，max tokens 为正整数。 |
 | --num-generations | 每条文本输入的候选数。Agent 使用 --episodes-per-task。 |
 | Agent 参数 | --workflow、--episodes-per-task、--max-concurrency、--max-turns、--max-tokens-per-turn、--max-generated-tokens、--max-context-tokens、各 timeout。 |
@@ -302,6 +303,16 @@ triotune eval --base-model Qwen/Qwen3.5-4B --benchmark gsm8k \
 
 GSM8K 固定使用 Hugging Face openai/gsm8k、main subset 和官方 test split，CLI 会负责 answer 映射和评分；不要通过通用数据参数替换它的 split、subset 或列映射。
 
+### MMLU 与组合评测
+
+~~~bash
+triotune eval --base-model Qwen/Qwen3.5-4B \
+  --benchmark gsm8k mmlu --max-examples 10 --seed 42 \
+  --output-dir output/eval/basic-suite
+~~~
+
+MMLU 使用 Hugging Face cais/mmlu 的 all 配置和 test 分片，按选项字母评分并报告总体及学科准确率。gsm8k 与 mmlu 可单独运行，也可在一次评测中组合运行。组合运行共享模型和采样会话，每项分别限制题数并写入独立子目录，套件根目录保存运行状态和汇总指标。多基准评测不接受全局指定单一数据源、split、subset 或列映射。先用 --print-config 检查解析后的计划。
+
 ### WebShop Agent benchmark
 
 ```bash
@@ -319,7 +330,7 @@ Eval 支持 infer 的共享策略、数据、采样和 Agent 参数，但不支�
 
 | 参数 | 说明 |
 | --- | --- |
-| --benchmark | 目前为 gsm8k（文本）或 webshop（Agent workflow）。 |
+| --benchmark | 32 个别名：gsm8k、mmlu、cmath、mgsm、math_qa、ceval、cmmlu、arc、boolq、gsm_symbolic、mmlu_pro、truthful_qa、math_500、competition_math、gsm8k_indic、svamp、asdiv、tabmwp、sciq、hellaswag、winogrande、piqa、commonsense_qa、race、logi_qa、drop、bbh、trivia_qa、ifeval、humaneval、mbpp 和 webshop。前 31 项是文本基准，可单独或组合运行；webshop 使用 Agent workflow，需独立运行。可选依赖与运行要求见[基准评测数据集](../guides/evaluation.md)。 |
 | --evaluator | exact_match、gsm8k 或 module:callable，仅文本任务。 |
 | --reference-key | 指定 reference 字段，例如 answer、response。 |
 | --evaluator-config | evaluator settings 的 YAML mapping。 |

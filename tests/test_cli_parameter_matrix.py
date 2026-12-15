@@ -16,6 +16,7 @@ from triotune.agentrl import AgentConfig
 from triotune.cli.agent import OPTIONS as AGENT_OPTIONS
 from triotune.cli.config import build_sft_config, render_config
 from triotune.cli.eval import EvalConfig, _OPTIONS as EVAL_OPTIONS
+from triotune.utils.cli.eval_config import resolve_evaluation
 from triotune.cli.infer import InferConfig, _OPTIONS as INFER_OPTIONS
 from triotune.cli.main import build_parser
 from triotune.cli.probe import ProbeConfig, _resolve as resolve_probe_settings
@@ -298,6 +299,10 @@ class CLIParameterMatrixTests(unittest.TestCase):
         parser = build_parser()
         with tempfile.TemporaryDirectory() as directory:
             config_path = Path(directory) / "policy.yaml"
+            dataset_path = Path(directory) / "data.jsonl"
+            dataset_path.touch()
+            registry_path = Path(directory) / "registry.json"
+            registry_path.write_text("[]", encoding="utf-8")
             for command, options, config_type in (
                 ("eval", EVAL_OPTIONS, EvalConfig),
                 ("infer", INFER_OPTIONS, InferConfig),
@@ -323,6 +328,10 @@ class CLIParameterMatrixTests(unittest.TestCase):
                                 value = "sampling.seed=7"
                             if action.dest == "config":
                                 value = str(config_path)
+                            if action.dest == "dataset":
+                                value = str(dataset_path)
+                            if action.dest == "dataset_info":
+                                value = str(registry_path)
                             agent_option = action.dest in {
                                 "workflow",
                                 "max_concurrency",
@@ -358,7 +367,10 @@ class CLIParameterMatrixTests(unittest.TestCase):
                                 else:
                                     args.extend(["--prompt", "hello"])
                             else:
-                                args.extend(["--dataset", "data.jsonl", "--dataset-split", "test"])
+                                if action.dest == "continue_on_error":
+                                    args.extend(["--benchmark", "gsm8k", "mmlu"])
+                                elif action.dest != "benchmark":
+                                    args.extend(["--dataset", str(dataset_path), "--dataset-split", "test"])
                                 if agent_option:
                                     args.extend(["--task-type", "agent", "--workflow", WORKFLOW])
                                     args[args.index("test")] = "eval"
@@ -367,6 +379,8 @@ class CLIParameterMatrixTests(unittest.TestCase):
                                         [
                                             "--task-type",
                                             "agent",
+                                            "--dataset",
+                                            str(dataset_path),
                                             "--dataset-split",
                                             "eval",
                                             "--workflow",
@@ -383,13 +397,10 @@ class CLIParameterMatrixTests(unittest.TestCase):
                             with contextlib.redirect_stderr(io.StringIO()):
                                 namespace = parser.parse_args(args)
                                 settings = load_policy_settings(namespace, options=options)
-                                if command == "eval" and settings.get("benchmark") == "webshop":
-                                    settings["dataset"]["split"] = "eval"
-                                config = config_type(
-                                    **resolve_policy_fields(
-                                        settings, require_split=command == "eval"
-                                    )
-                                )
+                                if command == "eval":
+                                    config = resolve_evaluation(settings)[0].config
+                                else:
+                                    config = config_type(**resolve_policy_fields(settings))
                             self.assertIsInstance(config, config_type)
 
     def test_every_agent_probe_option_builds_a_typed_configuration(self):

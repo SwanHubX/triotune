@@ -274,6 +274,7 @@ triotune infer --task-type agent --base-model Qwen/Qwen3.5-4B \
 | --model-source, --base-model, --checkpoint | Base model or sampler checkpoint source. A checkpoint must be a trio:// sampler URI and requires the matching base model. Training resume manifests cannot be used for infer/eval. |
 | --dataset, --dataset-split, --dataset-subset, --dataset-provider, --dataset-revision | Dataset source and split/subset/provider/revision. Sources may be local files, Hub IDs, or registered aliases. |
 | --dataset-info, --dataset-columns, --max-examples | Repeatable registry paths, source-to-target column mapping, and row limit. |
+| --benchmark, --benchmark-args, --continue-on-error | Select built-in benchmarks; benchmark-args is a per-benchmark YAML mapping; continue-on-error true is for suites. |
 | --temperature, --top-p, --seed, --max-tokens | Sampling settings; temperature must be positive, top-p in (0, 1], seed nonnegative, and max tokens a positive integer. |
 | --num-generations | Text candidates per input. Agent runs use --episodes-per-task. |
 | Agent options | --workflow, --episodes-per-task, --max-concurrency, --max-turns, --max-tokens-per-turn, --max-generated-tokens, --max-context-tokens, and timeouts. |
@@ -302,6 +303,16 @@ triotune eval --base-model Qwen/Qwen3.5-4B --benchmark gsm8k \
 
 GSM8K is fixed to the Hugging Face openai/gsm8k dataset, main subset, and official test split. The CLI handles answer mapping and scoring; do not override its split, subset, or column mapping with generic dataset options.
 
+### MMLU and benchmark suites
+
+~~~bash
+triotune eval --base-model Qwen/Qwen3.5-4B \
+  --benchmark gsm8k mmlu --max-examples 10 --seed 42 \
+  --output-dir output/eval/basic-suite
+~~~
+
+MMLU uses the all configuration and test split from Hugging Face cais/mmlu. It scores generated option letters and reports overall and per-subject accuracy. Run gsm8k and mmlu separately or combine them in one evaluation. A suite shares the model and sampling session, applies the row limit to each benchmark, and writes each result to its own subdirectory. The suite root stores run status and aggregated metrics. Multi-benchmark runs do not accept one global dataset source, split, subset, or column mapping. Use --print-config to inspect the resolved plan.
+
 ### WebShop Agent benchmark
 
 ```bash
@@ -319,7 +330,7 @@ Eval supports the policy, dataset, sampling, and Agent options described for inf
 
 | Option | Description |
 | --- | --- |
-| --benchmark | Currently gsm8k (text) or webshop (Agent workflow). |
+| --benchmark | 32 aliases: gsm8k, mmlu, cmath, mgsm, math_qa, ceval, cmmlu, arc, boolq, gsm_symbolic, mmlu_pro, truthful_qa, math_500, competition_math, gsm8k_indic, svamp, asdiv, tabmwp, sciq, hellaswag, winogrande, piqa, commonsense_qa, race, logi_qa, drop, bbh, trivia_qa, ifeval, humaneval, mbpp, and webshop. The first 31 are text benchmarks and can run individually or together. Webshop uses an Agent workflow and runs independently. See the [benchmark dataset guide](../guides/evaluation.md) for optional dependencies and runtime requirements. |
 | --evaluator | exact_match, gsm8k, or module:callable; text tasks only. |
 | --reference-key | Reference field, such as answer or response. |
 | --evaluator-config | YAML mapping of evaluator settings. |

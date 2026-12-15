@@ -24,7 +24,7 @@ Triotune 通过 PyTRIO 训练文本模型和使用工具的 Agent。先用仓库
 
 ## 生成、评测与 API 接入
 
-想看模型回答时运行推理。想量化效果时，为文本样本提供参考答案，或为 Agent workflow 提供评分器。评测指南中有可复制的示例，也说明应该打开哪些文件看结果。[评测文本和 Agent](./guides/training-and-evaluation.md)
+想看模型回答时运行推理。想量化效果时，可选择内置基准、提供带参考答案的文本样本，或为 Agent 工作流提供评分器。[评测数据集](./guides/evaluation.md) · [推理与评测示例](./guides/training-and-evaluation.md)
 
 要把训练接入应用，可以先阅读 [Python API 指南](./interfaces/python-api.md)。如果应用已有 OpenAI 兼容服务，可按 [OpenAI 接入指南](./services/agentrl/openai-integration.md)复用客户端调用工具，或用单独的工作流接入 PyTRIO 训练快照。
 

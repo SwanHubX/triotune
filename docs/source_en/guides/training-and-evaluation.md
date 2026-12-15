@@ -37,6 +37,53 @@ Exact match normalizes case and whitespace before comparing the strings. Extra w
 
 For GSM8K, select the built-in benchmark with the benchmark option. It loads the official Hugging Face test split and extracts numerical answers. A custom text evaluator can be selected with a module:callable reference, as described in the CLI guide. [Benchmark and evaluator options](../interfaces/cli.md#eval-text-and-agent-evaluation)
 
+## Compare base and trained weights on one test set
+
+Set `DEMO_SAMPLER_URI` to the `sampler_checkpoint_path` returned by training. These two runs use the same rows, seed, and generation limit. Use a fresh output directory for each run.
+
+~~~bash
+DEMO_SAMPLER_URI='trio://replace-with-your-sampler-uri'
+
+uv run triotune eval --base-model Qwen/Qwen3.5-4B \
+  --benchmark gsm8k --max-examples 10 --seed 42 --max-tokens 256 \
+  --output-dir output/eval/gsm8k-base
+
+uv run triotune eval --base-model Qwen/Qwen3.5-4B \
+  --checkpoint "$DEMO_SAMPLER_URI" \
+  --benchmark gsm8k --max-examples 10 --seed 42 --max-tokens 256 \
+  --output-dir output/eval/gsm8k-tuned
+~~~
+
+Compare `accuracy` and `parse_failures` in each `metrics.json`, then inspect incorrect answers in `predictions.jsonl`. Keep the evaluation data independent from training data.
+
+## Evaluate exported weights from Python
+
+The sampler URI is required when this helper evaluates trained weights. It raises before creating a client when the URI is absent.
+
+~~~python
+import pytrio
+from triotune.dataset import render_prompt
+
+
+def evaluate_answers(rows, sampler_uri):
+    if not sampler_uri:
+        raise ValueError("sampler_uri is required for trained-weight evaluation")
+    service = pytrio.ServiceClient()
+    sampler = service.create_sampling_client("Qwen/Qwen3.5-4B", model_path=sampler_uri)
+    tokenizer = sampler.get_tokenizer()
+    correct = []
+    for index, row in enumerate(rows):
+        prompt = render_prompt(row["prompt"], tokenizer)
+        result = sampler.sample(
+            prompt=pytrio.ModelInput.from_ints(prompt.tokens),
+            sampling_params=pytrio.SamplingParams(max_tokens=32, seed=42 + index),
+        ).result()
+        sequence = result.sequences[0]
+        answer = sequence.text or tokenizer.decode(sequence.tokens)
+        correct.append(answer.strip().casefold() == row["answer"].strip().casefold())
+    return sum(correct) / len(correct)
+~~~
+
 ## Agent evaluation
 
 Try the Calculator workflow on two bundled tasks. Each row supplies messages for the runner and an answer for the scorer. The CLI derives an ID from the source and row index when task_id is omitted. Add a unique task_id to each row if you want to match results after reordering the dataset.

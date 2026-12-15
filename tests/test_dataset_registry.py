@@ -16,6 +16,15 @@ from triotune.dataset import (
 
 
 class DatasetRegistryTests(unittest.TestCase):
+    def test_mmlu_is_visible_only_in_the_evaluation_registry(self):
+        registry = load_dataset_registry()
+        self.assertIsNone(registry.find("mmlu"))
+        self.assertIsNone(registry.find("cais/mmlu"))
+        evaluation_registry = load_dataset_registry(include_eval_only=True)
+        self.assertIs(evaluation_registry.find("mmlu"), evaluation_registry.find("cais/mmlu"))
+        self.assertEqual(evaluation_registry.find("mmlu").default_split, "test")
+        self.assertEqual(evaluation_registry.find("gsm8k").default_split, "train")
+
     def test_default_gsm8k_alias_uses_huggingface_main_and_response_format(self) -> None:
         with patch(
             "triotune.dataset.sources._load_hugging_face",

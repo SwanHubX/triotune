@@ -148,6 +148,31 @@ class PolicyConfigTests(unittest.TestCase):
             self.assertEqual(status, 1)
             self.assertIn("training", error.lower())
 
+    def test_gsm8k_print_config_preserves_source_and_sample_precedence(self):
+        with patch("pytrio.ServiceClient") as client:
+            status, output, error = invoke(
+                "eval", "--base-model", "test", "--benchmark", "gsm8k",
+                "--benchmark", "gsm8k", "--set", "dataset.sample=3",
+                "--max-examples", "4", "--print-config",
+            )
+        self.assertEqual(status, 0, error)
+        config = yaml.safe_load(output)
+        self.assertEqual(config["benchmark"], "gsm8k")
+        self.assertEqual(config["dataset"]["source"], "openai/gsm8k")
+        self.assertEqual(config["dataset"]["subset"], "main")
+        self.assertEqual(config["dataset"]["format"], "response")
+        self.assertEqual(config["dataset"]["sample"], 4)
+        self.assertEqual(config["evaluation"]["reference_key"], "response")
+        client.assert_not_called()
+
+        for flag, value in (("--temperature", "0"), ("--dataset-split", "train")):
+            with self.subTest(flag=flag):
+                status, _, _ = invoke(
+                    "eval", "--base-model", "test", "--benchmark", "gsm8k",
+                    flag, value, "--print-config",
+                )
+                self.assertEqual(status, 1)
+
 
 class ProbeConfigTests(unittest.TestCase):
     def test_probe_config_and_tokenizer_only(self):

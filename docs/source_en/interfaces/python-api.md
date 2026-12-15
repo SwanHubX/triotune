@@ -52,6 +52,24 @@ The two training rows are one batch. The separate evaluation row supplies a vali
 
 Python trainer classes use the PyTRIO service and the active PyTRIO credentials. Use the AgentRL OpenAI integration when your goal is to call Chat Completions or Responses through an external provider and run local tools. The integration also documents how to use a PyTRIO sampling snapshot for training and how to pass an existing SDK client. [Connect an OpenAI-compatible client](../services/agentrl/openai-integration.md#supply-your-own-provider-client)
 
+## Run benchmark evaluations from Python
+
+~~~python
+from triotune.utils.evaluation import EvalRequest, evaluate, evaluate_async
+
+request = EvalRequest.from_dict({
+    "model": {"base_model": "Qwen/Qwen3.5-4B"},
+    "benchmark": ["gsm8k", "mmlu"],
+    "dataset": {"sample": 10},
+    "sampling": {"seed": 42},
+    "output_dir": "output/eval/python-suite",
+})
+result = evaluate(request)
+print(result.metrics["mmlu"]["accuracy"])
+~~~
+
+Run gsm8k, mmlu, cmath, mgsm, math_qa, ceval, cmmlu, arc, boolq, gsm_symbolic, mmlu_pro, truthful_qa, math_500, competition_math, gsm8k_indic, svamp, asdiv, tabmwp, sciq, hellaswag, winogrande, piqa, commonsense_qa, race, logi_qa, drop, bbh, trivia_qa, ifeval, humaneval, and mbpp separately or together. Configure webshop as a standalone Agent task with the eval split and a workflow. Set per-item subsets, few_shot, max_examples, hub, revision, and restricted loader_options in benchmark_args. continue_on_error applies only to multi-item text evaluations. EvalRequest uses the same fields as eval YAML. Inside an active event loop, use await evaluate_async(request). To evaluate trained sampler weights, set model.checkpoint to the exported sampler URI and provide the training model in model.base_model. The result contains run status, output directory, per-benchmark results, and metrics. See the [benchmark dataset guide](../guides/evaluation.md) for optional dependencies and runtime requirements.
+
 ## Minimal PPO-family example
 
 The following example runs one GRPO update with an inline prompt. A real run requires PyTRIO credentials and access to the configured model.
