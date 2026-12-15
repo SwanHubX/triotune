@@ -94,7 +94,7 @@ evaluation:
 | model.name、model.lora_rank | PyTRIO 基础模型 ID 和正整数 LoRA rank。 |
 | training.batch_size | 每批的样本数。SFT 按序列计，DPO 按偏好对计，文本 RL 按提示词计，Agent 训练按任务计。 |
 | training.epochs | 完整遍历训练数据的轮数，正整数或 null，默认 null。可用于可重建的 iterable，即使它没有长度或下标；每轮在 EOF 结束并保留独立尾批。设置后优先于 max_steps。 |
-| training.max_steps、training.seed | 更新步数目标为正整数或 null。未设置 epochs 时，可重建的 iterable 会在 EOF 后从头继续，直到总更新数；两者都为 null 时遍历一次。未知长度 iterable 配合线性或余弦 scheduler 时，需显式设置 `scheduler.total_steps`。随机种子为非负整数或 null。 |
+| training.max_steps、training.seed | 更新步数目标为正整数或 null。未设置 epochs 时，可重建的 iterable 会在 EOF 后从头继续，直到总更新数。一次性 iterator 可在首轮内达到目标，若先遇到 EOF 则报错。两者都为 null 时遍历一次。未知长度 iterable 配合线性或余弦 scheduler 时，需显式设置 `scheduler.total_steps`。随机种子为非负整数或 null。 |
 | optimizer.scheduler.type | constant、linear 或 cosine。 |
 | optimizer.scheduler.warmup_steps、total_steps、min_lr | 预热步数和总步数均按优化器更新计。total_steps 为 null 时从训练计划推算。linear 和 cosine 至少需要一次预热后的更新，显式设置 min_lr 时须为正值。 |
 | evaluation.steps、before_train、after_train | 按训练更新步数设置评估间隔，0 表示关闭周期评估。两个布尔开关分别控制训练前、训练后的验证。 |

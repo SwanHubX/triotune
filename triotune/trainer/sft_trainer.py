@@ -27,10 +27,10 @@ from ..utils.dataloader import (
     iter_batches,
     iter_replayable_batches,
     iter_training_batches,
-    is_reiterable,
     is_sized_random_access,
     num_batches,
     planned_update_total,
+    validate_iterable_replay,
 )
 from ..utils.lifecycle import RunReporter
 from ..utils.metrics import MetricsAPI
@@ -528,28 +528,15 @@ class SFTTrainer:
         ):
             raise ValueError("SFT training dataset is empty.")
         sized_random_access = is_sized_random_access(self.train_dataset)
-        stream_replay = not sized_random_access and (
-            self.args.epochs is not None or self.args.max_steps is not None
+        stream_replay = validate_iterable_replay(
+            self.train_dataset,
+            epochs=self.args.epochs,
+            max_steps=self.args.max_steps,
+            state=self.state,
+            checkpoint_enabled=self._checkpoint.enabled,
+            stop_after_step=stop_after_step,
+            algorithm="SFT",
         )
-        if stream_replay:
-            if self._checkpoint.enabled:
-                raise ValueError(
-                    "SFT replay of an unknown-length iterable does not support complete checkpoints."
-                )
-            if stop_after_step is not None:
-                raise ValueError(
-                    "SFT replay of an unknown-length iterable cannot pause at stop_after_step."
-                )
-            if self.state.global_step or self.state.data_cursor:
-                raise ValueError(
-                    "SFT replay of an unknown-length iterable must start from a fresh trainer."
-                )
-            if (
-                self.args.epochs is None or self.args.epochs > 1
-            ) and not is_reiterable(self.train_dataset):
-                raise ValueError(
-                    "SFT replay requires a training iterable that creates a fresh iterator for each epoch."
-                )
         limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
         self._ensure_run_started()
         self._checkpoint.begin()

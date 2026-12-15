@@ -21,6 +21,7 @@ from triotune.utils.dataloader import (
     iter_replayable_batches,
     iter_training_batches,
     num_batches,
+    validate_iterable_replay,
 )
 from triotune.utils.datums import causal_datum, materialize_datum
 from triotune.utils.metrics import (
@@ -435,6 +436,31 @@ class LoggingTests(unittest.TestCase):
         )
         exact = list(iter_replayable_batches(Rows(), 5, epochs=1))
         self.assertEqual(exact[-1].completed_epochs, 1)
+
+    def test_one_shot_iterators_can_meet_max_steps_in_one_pass(self):
+        rows = iter([0, 1, 2])
+        state = SimpleNamespace(global_step=0, data_cursor=0)
+        self.assertFalse(
+            validate_iterable_replay(
+                rows,
+                epochs=None,
+                max_steps=2,
+                state=state,
+                checkpoint_enabled=False,
+                stop_after_step=None,
+                algorithm="PPO",
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "fresh iterator"):
+            validate_iterable_replay(
+                rows,
+                epochs=2,
+                max_steps=None,
+                state=state,
+                checkpoint_enabled=False,
+                stop_after_step=None,
+                algorithm="PPO",
+            )
 
     def test_num_batches_reports_known_totals_without_consuming_streams(self):
         self.assertEqual(num_batches(range(5), 2), 3)

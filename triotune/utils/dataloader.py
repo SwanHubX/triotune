@@ -77,22 +77,28 @@ def validate_iterable_replay(
         raise ValueError(
             f"{algorithm} replay of an unknown-length iterable does not support complete checkpoints."
         )
-    if stop_after_step is not None:
+    can_create_epochs = callable(getattr(rows, "rows_for_epoch", None))
+    can_replay = is_reiterable(rows) or can_create_epochs
+    if stop_after_step is not None and can_replay:
         raise ValueError(
-            f"{algorithm} replay of an unknown-length iterable cannot pause at stop_after_step."
+            f"{algorithm} cannot pause unknown-length replay without a resumable iterator state."
         )
-    if state.global_step or state.data_cursor:
+    if (state.global_step or state.data_cursor) and can_replay:
         raise ValueError(
             f"{algorithm} replay of an unknown-length iterable must start from a fresh trainer."
         )
-    can_create_epochs = callable(getattr(rows, "rows_for_epoch", None))
-    if (epochs is None or epochs > 1) and not (
-        is_reiterable(rows) or can_create_epochs
-    ):
+    if epochs is not None and epochs > 1 and not can_replay:
         raise ValueError(
             f"{algorithm} replay requires a training iterable that creates a fresh iterator for each epoch."
         )
-    return True
+    if epochs == 1 and stop_after_step is not None and not can_replay:
+        raise ValueError(
+            f"{algorithm} cannot pause a one-shot iterable during epoch training."
+        )
+    # max_steps does not reveal whether a pass will be enough for an unknown-
+    # length one-shot source. Let it train once, then let the trainer report EOF
+    # if the requested global-step target was not reached.
+    return can_replay or epochs is not None
 
 
 def iter_replayable_batches(rows, batch_size: int, *, epochs: int | None):

@@ -109,6 +109,11 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --save-steps, --state-dir | Set the interval for periodic Train checkpoints and the local directory for training-state manifests. |
 | --resume-from, --weights-from | Use --resume-from to resume training from a local training-state manifest or a PyTRIO Train URI. A Train URI restores optimizer state and estimates data position, so it only supports resumes that do not replay data. Use a local manifest for multiple epochs or runs that pass the first dataset length. Use --weights-from to load existing sampler weights and start training with a fresh optimizer. |
 | --sampler-enabled, --sampler-save-steps | Enable or disable sampler weight exports and set the interval. When enabled, 0 exports only at successful completion. A positive interval also exports every N updates. |
+| --service-session-display-name, --service-session-description | Set the PyTRIO service session name and description. |
+| --training-run-display-name, --training-run-description | Set the parent training run name and description on the PyTRIO weights page. |
+| --train-checkpoint-display-name, --train-checkpoint-description | Set labels for saved Train checkpoints, which contain optimizer state. The name accepts `{algorithm}`, `{component}`, `{step}` and `{phase}` templates. |
+| --sampler-weights-display-name, --sampler-weights-description | Set labels for exported sampler weights used for inference. The name accepts `{algorithm}`, `{component}`, `{step}` and `{phase}` templates. |
+| --display-name, --description | Legacy aliases that fill unset PyTRIO session and saved-weight labels. Prefer the resource-specific options above. |
 | --report-to, --run-name, --log-dir, --logging-steps, --record-histograms | SwanLab/TensorBoard/disabled reporting, run name, log directory, logging frequency, and TensorBoard input-length histograms. Boolean options use true/false. |
 | --stop-after-step | End the current training call after the specified global step. Resuming later requires a compatible full training-state checkpoint. |
 | --print-config | Print the effective SFT configuration without constructing a trainer. |
@@ -172,6 +177,11 @@ See how to prepare prompt-only rows, choose the token budget, and read validatio
 | --eval-steps, --save-steps | Intervals for evaluation and periodic Train checkpoints. |
 | --sampler-enabled, --sampler-save-steps | Use `--sampler-enabled true` to export sampler weights. An interval of 0 exports only at successful completion. A positive interval also exports every N updates. |
 | --state-dir, --resume-from, --weights-from | Training checkpoint directory, resume manifest or PyTRIO Train URI, and sampler-weight initialization URI. Use a local manifest when resuming replayed data. Agent loop resume also requires a local manifest. |
+| --service-session-display-name, --service-session-description | Set the PyTRIO service session name and description. |
+| --training-run-display-name, --training-run-description | Set the parent training run name and description on the PyTRIO weights page. |
+| --train-checkpoint-display-name, --train-checkpoint-description | Set labels for saved Train checkpoints, which contain optimizer state. The name accepts `{algorithm}`, `{component}`, `{step}` and `{phase}` templates. |
+| --sampler-weights-display-name, --sampler-weights-description | Set labels for exported sampler weights used for inference. The name accepts `{algorithm}`, `{component}`, `{step}` and `{phase}` templates. |
+| --display-name, --description | Legacy aliases that fill unset PyTRIO session and saved-weight labels. Prefer the resource-specific options above. |
 | --output-dir, --run-name, --report-to | Run artifact directory, run name, and reporting target. |
 | --stop-after-step | Pause after the specified update count. Pausing asynchronous training requires a full training-state checkpoint. |
 | --async-rollouts | Enable rollout prefetch. |
@@ -348,7 +358,7 @@ Agent evaluation requires a workflow scorer/verifier and reports task/episode su
 
 ### PyTRIO resource options
 
-`sft`, `rl train` and `agent train` accept any of these eight text options with PyTRIO 0.2.12 or newer. `--print-config` preserves templates. Naming sampler weights leaves export settings unchanged.
+`sft`, `rl train` and `agent train` accept these eight text options with PyTRIO 0.2.12 or newer. `--print-config` preserves templates. Naming Train checkpoints or sampler weights leaves their save schedules unchanged.
 
 ~~~bash
 triotune sft \

@@ -1246,6 +1246,16 @@ class PrefetchedTrainerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.trace.count("submit:forward"), 2)
         self.assertEqual(trainer.state.metrics["train/policy_staleness_max"], 1)
 
+    async def test_one_shot_iterator_reports_early_eof_after_training_available_rows(self):
+        trainer = self.make_trainer(
+            TrainingClient(), [{"messages": [11]}], max_steps=2
+        )
+
+        with self.assertRaisesRegex(ValueError, "reached the end.*before max_steps"):
+            await trainer.train()
+
+        self.assertEqual(trainer.state.global_step, 1)
+
     async def test_short_final_batch_keeps_all_generations(self):
         client = TrainingClient()
         trainer = self.make_trainer(

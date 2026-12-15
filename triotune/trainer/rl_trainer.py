@@ -864,7 +864,6 @@ class PPOTrainer:
         *,
         start_cursor: int,
         first_group: int,
-        completed_epochs: int | None = None,
     ) -> _CollectedRollout:
         """Collect from a fixed snapshot with batch-local metrics and usage."""
 
@@ -899,7 +898,6 @@ class PPOTrainer:
             end_cursor,
             first_group,
             next_group,
-            completed_epochs,
         )
 
     async def _collect_rollout_groups(
@@ -1221,12 +1219,9 @@ class PPOTrainer:
                 policy,
                 start_cursor=read_cursor,
                 first_group=read_group,
-                completed_epochs=(
-                    None
-                    if completed_epochs is None
-                    else completed_epochs - 1 + int(rows.exhausted)
-                ),
             )
+            if completed_epochs is not None and rows.exhausted:
+                batch.completed_epochs = completed_epochs
             read_cursor, read_group = batch.end_cursor, batch.next_group
             return batch
 
@@ -1397,6 +1392,11 @@ class PPOTrainer:
             raise ValueError(
                 "train() requires train_dataset and reward_fn; use step() for custom trajectories."
             )
+        if hasattr(self.train_dataset, "__len__") and len(self.train_dataset) == 0:
+            raise ValueError(
+                "No trainable PPO rollout batch can be collected because the training dataset is empty."
+            )
+        self._validate_train_rollouts(stop_after_step)
         stream_replay = validate_iterable_replay(
             self.train_dataset,
             epochs=self.args.epochs,
@@ -1406,11 +1406,6 @@ class PPOTrainer:
             stop_after_step=stop_after_step,
             algorithm="PPO",
         )
-        if hasattr(self.train_dataset, "__len__") and len(self.train_dataset) == 0:
-            raise ValueError(
-                "No trainable PPO rollout batch can be collected because the training dataset is empty."
-            )
-        self._validate_train_rollouts(stop_after_step)
         self._checkpoint.bind_loop()
         started = time.perf_counter()
         progress = None
