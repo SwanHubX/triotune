@@ -210,6 +210,19 @@ class NumericEvaluator(MultipleChoiceEvaluator):
     def _extract(text):
         return _final_value(text, _number)
 
+    def _score_item_answer(self, item, text):
+        return self._score_answer(text, self.expected[item.id])
+
+    def _score_answer(self, text, expected):
+        actual = self._extract(text)
+        return actual, actual is not None and self._compare(actual, expected)
+
+    def _compare(self, actual, expected):
+        return actual == expected
+
+    def _serialize_answer(self, actual):
+        return actual
+
     def score(self, item, generations):
         # Keep the original reference in the predictions.
         subject = item.row["subject"]
@@ -217,12 +230,11 @@ class NumericEvaluator(MultipleChoiceEvaluator):
         counts["samples"] += 1
         scores = []
         for generation in generations:
-            actual = self._extract(generation.text)
-            correct = actual == self.expected[item.id]
+            actual, correct = self._score_item_answer(item, generation.text)
             counts["generations"] += 1
             counts["correct"] += correct
             counts["parse_failures"] += actual is None
-            scores.append(dict(exact_match=correct, parsed=actual, reference=item.row[self.reference_key],
+            scores.append(dict(exact_match=correct, parsed=self._serialize_answer(actual), reference=item.row[self.reference_key],
                                prediction=generation.text, subject=subject))
         return scores
 
@@ -318,6 +330,14 @@ def build_evaluator(name: str, rows, *, settings: dict[str, Any] | None = None):
         return BooleanEvaluator(rows, **settings)
     if name == "numeric":
         return NumericEvaluator(rows, **settings)
+    if name == "code_execution":
+        from .code_evaluator import CodeEvaluator
+
+        return CodeEvaluator(rows, **settings)
+    from .advanced_evaluators import ADVANCED_EVALUATORS
+
+    if name in ADVANCED_EVALUATORS:
+        return ADVANCED_EVALUATORS[name](rows, **settings)
     module, separator, symbol = name.partition(":")
     if not separator or not module or not symbol:
         raise ValueError("Custom evaluator must use module:callable syntax.")

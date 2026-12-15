@@ -54,9 +54,7 @@ class EvalConfig(PolicyConfig):
 class _BenchmarkEvaluationSettings(EvaluationSettings):
     """Allow additional scorers for registered text benchmarks."""
 
-    _builtins = EvaluationSettings._builtins | {
-        "multiple_choice", "boolean", "numeric", "truthfulqa_mc1",
-    }
+    _builtins = EvaluationSettings._builtins | {spec.evaluator for spec in TEXT_BENCHMARKS.values()}
 
 
 @dataclass(frozen=True)
@@ -130,9 +128,12 @@ def _resolve_item(settings, registry, args, continue_on_error):
             allowed = {"sample", "max_examples", "hub", "revision"} | (args.keys() & {"loader_options"})
             if set(dataset) - allowed:
                 raise ValueError(f"{benchmark} fixes the data source, subset, split, format and columns.")
-            if dataset.get("hub", "huggingface") != "huggingface":
-                raise ValueError(f"{benchmark} requires the Hugging Face data source.")
-            settings["dataset"] = dataset | spec.dataset
+            hub = spec.dataset["hub"]
+            if dataset.get("hub", hub) != hub:
+                raise ValueError(f"{benchmark} requires the {hub} data source.")
+            if hub == "local" and "revision" in dataset:
+                raise ValueError(f"{benchmark} uses a fixed asset revision.")
+            settings["dataset"] = spec.dataset | dataset
         settings["evaluation"] = {
             "evaluator": spec.evaluator,
             "reference_key": spec.reference_key,
@@ -166,7 +167,13 @@ def _resolve_item(settings, registry, args, continue_on_error):
     )
     if subsets:
         metadata["subsets"] = list(subsets)
-    rendered = effective_config(config, registry=registry, **metadata)
+    if benchmark == "tabmwp":
+        from ...cli.config import render_config
+        from .eval_assets import TABMWP_ASSET
+
+        rendered = render_config(config, asset=TABMWP_ASSET, **metadata)
+    else:
+        rendered = effective_config(config, registry=registry, **metadata)
     return EvaluationItem(config, rendered, registry, continue_on_error, subsets, shots)
 
 

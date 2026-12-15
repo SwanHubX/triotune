@@ -97,6 +97,141 @@
     "eval_only": true
   },
   {
+    "dataset_name": "math_500",
+    "hf_dataset_id": "HuggingFaceH4/MATH-500",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "competition_math",
+    "hf_dataset_id": "EleutherAI/hendrycks_math",
+    "default_subset": "algebra",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "gsm8k_indic",
+    "hf_dataset_id": "sarvamai/gsm8k-indic",
+    "default_subset": "bn",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "svamp",
+    "hf_dataset_id": "MU-NLPC/Calc-svamp",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "asdiv",
+    "hf_dataset_id": "EleutherAI/asdiv",
+    "default_subset": "asdiv",
+    "default_split": "validation",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "sciq",
+    "hf_dataset_id": "extraordinarylab/sciq",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "hellaswag",
+    "hf_dataset_id": "Rowan/hellaswag",
+    "default_split": "validation",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "winogrande",
+    "hf_dataset_id": "allenai/winogrande",
+    "default_subset": "winogrande_xl",
+    "default_split": "validation",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "piqa",
+    "hf_dataset_id": "extraordinarylab/piqa",
+    "default_split": "validation",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "commonsense_qa",
+    "hf_dataset_id": "extraordinarylab/commonsense-qa",
+    "default_split": "validation",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "race",
+    "hf_dataset_id": "ehovy/race",
+    "default_subset": "high",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "logi_qa",
+    "hf_dataset_id": "EleutherAI/logiqa",
+    "default_subset": "logiqa",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "drop",
+    "hf_dataset_id": "EleutherAI/drop",
+    "default_split": "validation",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "bbh",
+    "hf_dataset_id": "lukaemon/bbh",
+    "default_subset": "boolean_expressions",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "trivia_qa",
+    "hf_dataset_id": "mandarjoshi/trivia_qa",
+    "default_subset": "rc.nocontext",
+    "default_split": "validation",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "ifeval",
+    "hf_dataset_id": "google/IFEval",
+    "default_split": "train",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "humaneval",
+    "hf_dataset_id": "openai/openai_humaneval",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
+    "dataset_name": "mbpp",
+    "hf_dataset_id": "google-research-datasets/mbpp",
+    "default_subset": "full",
+    "default_split": "test",
+    "format": "native",
+    "eval_only": true
+  },
+  {
     "dataset_name": "alpaca_gpt4_zh",
     "hf_dataset_id": "llamafactory/alpaca_gpt4_zh",
     "ms_dataset_id": "AI-ModelScope/alpaca-gpt4-data-zh",

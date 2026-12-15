@@ -295,7 +295,10 @@ async def _prepare_evaluation(item, writer):
     ).hexdigest()
     metadata["selected_ids"] = [row.id for row in rows]
     writer.meta.update(metadata)
-    return _prepare(config, writer, rows, provenance, factory)
+    rows, evaluator = _prepare(config, writer, rows, provenance, factory)
+    if config.benchmark in ("humaneval", "mbpp"):
+        await evaluator.preflight()
+    return rows, evaluator
 
 
 def _load_evaluation_rows(item, spec):
@@ -309,8 +312,15 @@ def _load_evaluation_rows(item, spec):
         )
 
     if not item.subsets and not item.few_shot:
-        rows, source = load(config.dataset)
-        return rows, source, {}
+        dataset = config.dataset
+        metadata = {}
+        if config.benchmark == "tabmwp":
+            from .eval_assets import TABMWP_ASSET, prepare_tabmwp
+
+            dataset = replace(dataset, source=str(prepare_tabmwp(dataset.loader_options.get("cache_dir"))))
+            metadata["asset"] = TABMWP_ASSET
+        rows, source = load(dataset)
+        return rows, source, metadata
 
     rows, coverage, examples, sources = [], {}, {}, []
     remaining = config.dataset.sample

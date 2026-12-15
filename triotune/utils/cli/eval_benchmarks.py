@@ -1,5 +1,6 @@
 """Native text benchmark definitions and row adapters."""
 
+import re
 from dataclasses import dataclass
 from string import ascii_uppercase
 from typing import Callable
@@ -148,9 +149,139 @@ def truthful_qa_row(row, location):
                       location, subject="mc1")
 
 
-def native(name, split, adapter, scorer, *, subset=None, subsets=(), example_split=None, default_subsets=()):
+def math_row(row, location):
+    answer = row.get("answer")
+    if answer is None:
+        from .advanced_evaluators import last_boxed
+
+        answer = last_boxed(required_text(row, "solution", location))
+    if not isinstance(answer, str) or not answer.strip():
+        raise ValueError(f"{location} requires a final math answer.")
+    return numeric_row(
+        required_text(row, "problem", location) + "\nGive the final answer in a LaTeX box.",
+        answer, row.get("subject", row.get("type", row.get("_eval_subset"))),
+        identity=row.get("unique_id"),
+    ) | {"level": row.get("level")}
+
+
+def gsm8k_indic_row(row, location):
+    answer_key = "original_answer" if "original_answer" in row else "answer"
+    return numeric_row(required_text(row, "question", location),
+                       required_text(row, answer_key, location), row["_eval_subset"])
+
+
+def svamp_row(row, location):
+    return numeric_row(required_text(row, "question", location), required_text(row, "result", location),
+                       required_text(row, "problem_type", location), identity=row.get("id"))
+
+
+def context_question(row, context, location):
+    return required_text(row, context, location) + "\nQuestion: " + required_text(row, "question", location)
+
+
+def asdiv_row(row, location):
+    answer = re.sub(r"\s*\([^()]*\)", "", required_text(row, "answer", location)).strip()
+    prompt = context_question(row, "body", location) + "\nGive only the answer. Omit units from numeric answers."
+    return numeric_row(prompt, answer, required_text(row, "solution_type", location))
+
+
+def tabmwp_row(row, location):
+    prompt = context_question(row, "table", location)
+    if row.get("table_title"):
+        prompt = required_text(row, "table_title", location) + "\n" + prompt
+    answer = required_text(row, "answer", location)
+    options = row.get("choices")
+    if options:
+        if not isinstance(options, list) or options.count(answer) != 1:
+            raise ValueError(f"{location}.answer must identify a unique table answer option.")
+        return choice_row(prompt, options, options.index(answer), location,
+                          subject="multiple_choice", identity=row.get("id"))
+    return numeric_row(prompt + "\nGive only the answer.", answer, "free_text", identity=row.get("id"))
+
+
+def indexed_choice(row, location):
+    return choice_row(required_text(row, "question", location), row.get("choices"),
+                      row.get("answer_index"), location, subject=row["_eval_subset"] or "default")
+
+
+def hellaswag_row(row, location):
+    label = row.get("label")
+    answer = int(label) if label in ("0", "1", "2", "3") else label
+    return choice_row(required_text(row, "ctx", location) + "\nSelect the most plausible continuation.",
+                      row.get("endings"), answer, location,
+                      subject=required_text(row, "activity_label", location), identity=row.get("ind"))
+
+
+def winogrande_row(row, location):
+    label = row.get("answer")
+    answer = int(label) - 1 if label in ("1", "2") else None
+    return choice_row(required_text(row, "sentence", location), [row.get("option1"), row.get("option2")],
+                      answer, location, subject=row["_eval_subset"])
+
+
+def race_row(row, location):
+    return choice_row(context_question(row, "article", location), row.get("options"), row.get("answer"),
+                      location, subject=row["_eval_subset"], identity=row.get("example_id"))
+
+
+def logiqa_row(row, location):
+    label = required_text(row, "label", location).strip().upper()
+    return choice_row(context_question(row, "context", location), row.get("options"),
+                      label, location, subject="logic")
+
+
+def triviaqa_row(row, location):
+    answer = row.get("answer")
+    if not isinstance(answer, dict) or not isinstance(answer.get("aliases"), list):
+        raise ValueError(f"{location}.answer requires a value and an alias list.")
+    return dict(id=row.get("question_id"), prompt=required_text(row, "question", location) + "\nGive a short answer.",
+                reference=[required_text(answer, "value", location), *answer["aliases"]])
+
+
+def drop_row(row, location):
+    from .advanced_evaluators import drop_references
+
+    return dict(id=row.get("query_id"), reference=drop_references(row, location),
+                prompt=context_question(row, "passage", location) +
+                "\nGive only the answer. Separate multiple spans with a semicolon.")
+
+
+def bbh_row(row, location):
+    return dict(prompt=required_text(row, "input", location) + "\nGive only the final answer.",
+                reference=required_text(row, "target", location), subject=row["_eval_subset"])
+
+
+def ifeval_row(row, location):
+    return dict(id=row.get("key"), prompt=required_text(row, "prompt", location),
+                reference=row.get("instruction_id_list"), rule_args=row.get("kwargs"))
+
+
+def humaneval_row(row, location):
+    prefix = required_text(row, "prompt", location)
+    entry = required_text(row, "entry_point", location)
+    if not entry.isidentifier():
+        raise ValueError(f"{location}.entry_point must be a Python identifier.")
+    return dict(id=required_text(row, "task_id", location), prompt=prefix, code_prefix=prefix, entry_point=entry,
+                reference=required_text(row, "test", location) + f"\ncheck({entry})\n")
+
+
+def mbpp_row(row, location):
+    tests = row.get("test_list")
+    if not isinstance(tests, list) or not tests or any(not isinstance(test, str) or not test.strip() for test in tests):
+        raise ValueError(f"{location}.test_list requires test statements.")
+    setup = row.get("test_setup_code") or ""
+    if not isinstance(setup, str):
+        raise ValueError(f"{location}.test_setup_code must be text.")
+    return dict(id=row.get("task_id"), prompt=required_text(row, "text", location) + "\nWrite the Python function.",
+                code_setup=setup, reference="\n".join(tests))
+
+
+def native(name, split, adapter, scorer, *, subset=None, subsets=(), example_split=None, default_subsets=(), revision=None):
+    dataset = dict(source=f"hf::{name}", hub="huggingface", subset=subset, split=split, format="native")
+    if revision is not None:
+        dataset["revision"] = revision
     return TextBenchmark(
-        dict(source=f"hf::{name}", hub="huggingface", subset=subset, split=split, format="native"),
+        dataset,
         scorer, "reference", adapter, f"{name}_v1", subsets, example_split, default_subsets,
     )
 
@@ -185,6 +316,20 @@ veterinary_medicine
 """.split())
 
 
+MATH_SUBSETS = tuple("algebra counting_and_probability geometry intermediate_algebra number_theory prealgebra precalculus".split())
+INDIC_SUBSETS = ("en", *tuple("bn gu hi kn ml mr or pa ta te".split()))
+INDIC_SUBSETS += tuple(f"{language}_roman" for language in INDIC_SUBSETS if language != "en")
+BBH_SUBSETS = tuple("""
+boolean_expressions causal_judgement date_understanding disambiguation_qa dyck_languages
+formal_fallacies geometric_shapes hyperbaton logical_deduction_five_objects
+logical_deduction_seven_objects logical_deduction_three_objects movie_recommendation
+multistep_arithmetic_two navigate object_counting penguins_in_a_table reasoning_about_colored_objects
+ruin_names salient_translation_error_detection snarks sports_understanding temporal_sequences
+tracking_shuffled_objects_five_objects tracking_shuffled_objects_seven_objects
+tracking_shuffled_objects_three_objects web_of_lies word_sorting
+""".split())
+
+
 TEXT_BENCHMARKS = {
     "gsm8k": TextBenchmark(
         dict(source="hf::gsm8k", hub="huggingface", subset="main", split="test", format="response"),
@@ -210,5 +355,31 @@ TEXT_BENCHMARKS = {
     "mmlu_pro": native("mmlu_pro", "test", mmlu_pro_row, "multiple_choice"),
     "truthful_qa": native("truthful_qa", "validation", truthful_qa_row, "truthfulqa_mc1",
                           subset="multiple_choice"),
+    "math_500": native("math_500", "test", math_row, "math_equivalence"),
+    "competition_math": native("competition_math", "test", math_row, "math_equivalence",
+                               subsets=MATH_SUBSETS, default_subsets=MATH_SUBSETS),
+    "gsm8k_indic": native("gsm8k_indic", "test", gsm8k_indic_row, "numeric", subset="bn", subsets=INDIC_SUBSETS),
+    "svamp": native("svamp", "test", svamp_row, "numeric", subset="default",
+                    revision="1895931ce53425d46db1ffeb055d74ca1d912f17"),
+    "asdiv": native("asdiv", "validation", asdiv_row, "numeric_list", subset="asdiv",
+                    revision="8f95807222d87b4c688c3c22a6ba2801e1fa03e2"),
+    "tabmwp": TextBenchmark(dict(source="tabmwp", hub="local", split="test", format="native"),
+                           "table_answer", "reference", tabmwp_row, "tabmwp_v1"),
+    "sciq": native("sciq", "test", indexed_choice, "multiple_choice"),
+    "hellaswag": native("hellaswag", "validation", hellaswag_row, "multiple_choice"),
+    "winogrande": native("winogrande", "validation", winogrande_row, "multiple_choice", subset="winogrande_xl"),
+    "piqa": native("piqa", "validation", indexed_choice, "multiple_choice"),
+    "commonsense_qa": native("commonsense_qa", "validation", indexed_choice, "multiple_choice"),
+    "race": native("race", "test", race_row, "multiple_choice", subsets=("high", "middle"),
+                   default_subsets=("high", "middle")),
+    "logi_qa": native("logi_qa", "test", logiqa_row, "multiple_choice", subset="logiqa",
+                       revision="6da0b4e3e0888504fa6d8224ccec27a95a2df66e"),
+    "drop": native("drop", "validation", drop_row, "drop",
+                   revision="619386fc7ffe6dace3cc6d3483c69b164ebf6bf3"),
+    "bbh": native("bbh", "test", bbh_row, "bbh", subsets=BBH_SUBSETS, default_subsets=BBH_SUBSETS),
+    "trivia_qa": native("trivia_qa", "validation", triviaqa_row, "qa_alias", subset="rc.nocontext"),
+    "ifeval": native("ifeval", "train", ifeval_row, "ifeval"),
+    "humaneval": native("humaneval", "test", humaneval_row, "code_execution"),
+    "mbpp": native("mbpp", "test", mbpp_row, "code_execution", subset="full"),
 }
 BENCHMARK_NAMES = (*TEXT_BENCHMARKS, "webshop")
