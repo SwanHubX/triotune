@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import itertools
 import json
 import math
 import time
@@ -75,11 +74,18 @@ async def main() -> None:
     rows = json.loads(DATA_FILE.read_text(encoding="utf-8"))
     if args.limit is not None:
         rows = rows[: args.limit]
-    iterator = iter(itertools.chain.from_iterable(rows for _ in range(args.epochs)))
     resources = load_pytrio_config(args.pytrio_config)
     service = trio.ServiceClient(**resources.service_session.metadata_kwargs())
     client = await service.create_lora_training_client_async(
         **resources.training_run.metadata_kwargs(),
+    iterator = iter(
+        (batch, end_cursor)
+        for epoch in range(args.epochs)
+        for start in range(0, len(rows), args.batch_size)
+        for batch in [rows[start : start + args.batch_size]]
+        for end_cursor in [epoch * len(rows) + start + len(batch)]
+    )
+    client = await service.create_lora_training_client_async(
         base_model=args.model, rank=args.lora_rank, seed=args.seed
     )
     tokenizer = await asyncio.to_thread(client.get_tokenizer)
@@ -100,12 +106,17 @@ async def main() -> None:
     step = 0
     checkpoint = None
     metrics = {}
-    progress = tqdm(total=args.steps, desc="SFT direct", unit="step")
+    expected_steps = (
+        args.epochs * ((len(rows) + args.batch_size - 1) // args.batch_size)
+        if args.epochs is not None
+        else args.steps
+    )
+    progress = tqdm(total=expected_steps, desc="SFT direct", unit="step")
     pending = []
     previous = None
     clock = [time.perf_counter()] * 2
 
-    async def collect(forward_future, optim_future, token_count, index, started, saved, previous):
+    async def collect(forward_future, optim_future, token_count, index, end_cursor, started, saved, previous):
         nonlocal metrics, checkpoint
         forward = await forward_future
         optim = await optim_future
@@ -123,6 +134,7 @@ async def main() -> None:
         now = time.perf_counter()
         metrics.update({
             "train/tokens": float(token_count),
+            "train/epoch": end_cursor / len(rows),
             "train/learning_rate": args.learning_rate,
             "time/request_latency": latency,
             "time/step": now - clock[1],
@@ -137,14 +149,18 @@ async def main() -> None:
         progress.update(1)
 
     try:
-        while args.steps is None or step < args.steps:
+        while (
+            args.epochs is not None
+            or (args.epochs is None and (args.steps is None or step < args.steps))
+        ):
             if len(pending) >= args.max_in_flight:
                 await pending.pop(0)
             while pending and pending[0].done():
                 pending.pop(0).result()
-            batch = list(itertools.islice(iterator, args.batch_size))
-            if not batch:
+            batch_item = next(iterator, None)
+            if batch_item is None:
                 break
+            batch, end_cursor = batch_item
             started = time.perf_counter()
             prepared = [datum(item, tokenizer, args.max_length) for item in batch]
             forward_future = await client.forward_backward_async(
@@ -160,7 +176,7 @@ async def main() -> None:
                 )
             previous = asyncio.create_task(collect(
                 forward_future, optim_future, sum(count for _, count in prepared),
-                step, started, saved, previous,
+                step, end_cursor, started, saved, previous,
             ))
             pending.append(previous)
         await asyncio.gather(*pending)

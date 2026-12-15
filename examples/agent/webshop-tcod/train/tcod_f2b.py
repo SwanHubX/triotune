@@ -87,6 +87,7 @@ def load_experiment(
     path: Path,
     *,
     steps: int | None = None,
+    epochs: int | None = None,
 ) -> Experiment:
     """Validate the schedule and existing OPD settings without remote calls."""
 
@@ -96,7 +97,7 @@ def load_experiment(
         raise ValueError("curriculum must declare k_start and growth_interval.")
     curriculum = CurriculumConfig(**curriculum_values)
     experiment = experiment_from_settings(
-        values, root=path.resolve().parent, steps=steps
+        values, root=path.resolve().parent, steps=steps, epochs=epochs
     )
     agent = TCODAgentConfig(**asdict(experiment.agent), curriculum=curriculum)
     return replace(experiment, agent=agent)
@@ -247,6 +248,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--steps", type=int, help="Override total training updates.")
+    parser.add_argument("--epochs", type=int, help="Override training.epochs.")
     parser.add_argument(
         "--check-config",
         action="store_true",
@@ -256,6 +258,7 @@ def main() -> None:
     experiment = load_experiment(
         args.config,
         steps=args.steps,
+        epochs=args.epochs,
     )
     if args.check_config:
         print(json.dumps(asdict(experiment), indent=2, default=str))

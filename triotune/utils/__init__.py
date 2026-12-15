@@ -20,7 +20,7 @@ from .checkpoint import (
     save_checkpoint,
     save_checkpoint_async,
 )
-from .dataloader import iter_batches
+from .dataloader import EpochAwareRows, iter_batches, iter_training_batches
 from .datums import causal_datum, materialize_datum, materialize_model_input
 from .lifecycle import RunReporter
 from .metrics import MetricsAPI, metric_name, normalize_metrics
@@ -35,6 +35,7 @@ sys.modules[f"{__name__}.client"] = client
 
 __all__ = [
     "MetricsAPI",
+    "EpochAwareRows",
     "RunArtifacts",
     "RunPaths",
     "RunReporter",
@@ -50,6 +51,7 @@ __all__ = [
     "compute_sample_tokens",
     "compute_train_tokens",
     "iter_batches",
+    "iter_training_batches",
     "isolated_metrics",
     "materialize_datum",
     "materialize_model_input",

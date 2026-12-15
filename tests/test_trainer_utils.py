@@ -15,7 +15,12 @@ from triotune.utils.checkpoint import (
     save_checkpoint,
     save_checkpoint_async,
 )
-from triotune.utils.dataloader import iter_batches, num_batches
+from triotune.utils.dataloader import (
+    EpochAwareRows,
+    iter_batches,
+    iter_training_batches,
+    num_batches,
+)
 from triotune.utils.datums import causal_datum, materialize_datum
 from triotune.utils.metrics import (
     MetricsAPI,
@@ -380,6 +385,35 @@ class LoggingTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "batch_size"):
             list(iter_batches([], 0))
+
+    def test_training_batches_keep_epoch_tails_and_absolute_cursors(self):
+        rows = list("abcde")
+        batches = iter_training_batches(rows, 2)
+        first_epoch = [next(batches) for _ in range(3)]
+        second_epoch = [next(batches) for _ in range(3)]
+
+        self.assertEqual(
+            [batch for batch, _, _ in first_epoch],
+            [["a", "b"], ["c", "d"], ["e"]],
+        )
+        self.assertEqual([end for _, end, _ in first_epoch], [2, 4, 5])
+        self.assertEqual([end for _, end, _ in second_epoch], [7, 9, 10])
+        self.assertEqual([ended for _, _, ended in first_epoch], [False, False, True])
+        self.assertEqual([ended for _, _, ended in second_epoch], [False, False, True])
+
+    def test_training_batches_use_deterministic_epoch_row_factory(self):
+        rows = list("abcd")
+
+        def factory(epoch):
+            offset = epoch % len(rows)
+            return rows[offset:] + rows[:offset]
+
+        dataset = EpochAwareRows(rows, factory, identity={"seed": 7})
+        batches = iter_training_batches(dataset, 2)
+
+        self.assertEqual(next(batches), (["a", "b"], 2, False))
+        self.assertEqual(next(batches), (["c", "d"], 4, True))
+        self.assertEqual(next(batches), (["b", "c"], 6, False))
 
     def test_num_batches_reports_known_totals_without_consuming_streams(self):
         self.assertEqual(num_batches(range(5), 2), 3)

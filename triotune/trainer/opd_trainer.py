@@ -23,7 +23,7 @@ from ..api.client_api import call_async, optimizer_params
 from ..dataset import dataset_provenance_metadata, prepare_prompt
 from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, training_limit
-from ..utils.dataloader import iter_batches, num_batches
+from ..utils.dataloader import iter_batches, iter_training_batches, num_batches, planned_update_total
 from ..utils.lifecycle import RunReporter
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
@@ -758,6 +758,14 @@ class OPDTrainer:
                 "usage/sample_output_tokens_total": float(self._sample_output_tokens),
             }
         )
+        if (
+            self._checkpoint.in_train_loop
+            and self.train_dataset is not None
+            and hasattr(self.train_dataset, "__len__")
+        ):
+            metrics["train/epoch"] = self.state.data_cursor / max(
+                1, len(self.train_dataset)
+            )
         self.state.metrics = metrics
         save_started = time.perf_counter()
         if self.args.save_every and self.state.global_step % self.args.save_every == 0:
@@ -1140,6 +1148,20 @@ class OPDTrainer:
 
     async def train_async(self, *, stop_after_step: int | None = None) -> OPDState:
         """Consume one pass of the dataset, with strictly fresh rollouts per update."""
+        if self.train_dataset is None:
+            raise ValueError("train_dataset is required for train_async().")
+        if (
+            hasattr(self.train_dataset, "__len__")
+            and len(self.train_dataset) == 0
+            and (self.args.epochs is not None or self.args.max_steps is not None)
+        ):
+            raise ValueError("OPD training dataset is empty.")
+        if self.args.epochs is not None and (
+            not hasattr(self.train_dataset, "__len__")
+            or not hasattr(self.train_dataset, "__getitem__")
+            or iter(self.train_dataset) is self.train_dataset
+        ):
+            raise ValueError("OPD epoch training requires a sized, random-access training dataset.")
         limit, paused = training_limit(
             self.args, self.state.global_step, stop_after_step
         )
@@ -1149,11 +1171,12 @@ class OPDTrainer:
             artifact_paths=self._artifacts.display_paths(include_result=False),
         )
         self._checkpoint.begin()
+        self._checkpoint.in_train_loop = True
         self._enter()
         started = time.perf_counter()
         initial_step, initial_tokens = self.state.global_step, self._total_tokens
         progress = tqdm(
-            total=self.args.max_steps,
+            total=planned_update_total(self.args, self.train_dataset),
             initial=initial_step,
             desc="OPD train",
             unit="step",
@@ -1165,12 +1188,37 @@ class OPDTrainer:
                 raise ValueError("train_dataset is required for train_async().")
             if self._checkpoint.evaluation_due(self, self._last_eval_step):
                 await self._evaluate_async(self.eval_dataset)
-            batches = iter_batches(self._checkpoint.rows(self), self.args.batch_size)
-            while limit is None or self.state.global_step < limit:
-                rows = next(batches, None)
-                if not rows:
+            if hasattr(self.train_dataset, "__len__") and hasattr(self.train_dataset, "__getitem__") and len(self.train_dataset) > 0:
+                batches = iter_training_batches(self.train_dataset, self.args.batch_size, self.state.data_cursor)
+            else:
+                batches = iter_batches(self._checkpoint.rows(self), self.args.batch_size)
+            while (
+                (limit is None or self.state.global_step < limit)
+                and (self.args.epochs is None or self.state.data_cursor < self.args.epochs * len(self.train_dataset))
+                and (
+                    self.args.epochs is not None
+                    or self.args.max_steps is not None
+                    or not hasattr(self.train_dataset, "__len__")
+                    or len(self.train_dataset) == 0
+                    or self.state.data_cursor < len(self.train_dataset)
+                )
+            ):
+                item = next(batches, None)
+                if item is None:
                     break
-                result = await self._step_async(rows)
+                if isinstance(item, tuple) and len(item) == 3:
+                    rows, end_cursor, _ = item
+                    previous_cursor = self.state.data_cursor
+                    self.state.data_cursor = end_cursor
+                else:
+                    rows = item
+                    previous_cursor = None
+                try:
+                    result = await self._step_async(rows)
+                except BaseException:
+                    if previous_cursor is not None:
+                        self.state.data_cursor = previous_cursor
+                    raise
                 progress.update(1)
                 write_step_progress(
                     progress,
@@ -1186,6 +1234,18 @@ class OPDTrainer:
                 ):
                     await self._evaluate_async(self.eval_dataset)
                     self._checkpoint.publish(self)
+            if (
+                not hasattr(self.train_dataset, "__getitem__")
+                and self.args.epochs is None
+                and self.args.max_steps is not None
+                and self.state.global_step < self.args.max_steps
+            ):
+                raise ValueError(
+                    "OPD reached the end of a non-indexed dataset before max_steps. "
+                    "Use a replayable sized dataset to cycle training rows."
+                )
+            if self.args.epochs is not None and self.state.data_cursor >= self.args.epochs * len(self.train_dataset):
+                paused = False
             if self.state.global_step > initial_step:
                 if self._checkpoint.needs_train_save(self.state.global_step):
                     await self._save_state_async(final=not paused)

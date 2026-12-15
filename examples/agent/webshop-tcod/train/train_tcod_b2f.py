@@ -33,11 +33,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--steps", type=int)
+    parser.add_argument("--epochs", type=int)
     parser.add_argument("--expert-max-tasks", type=int,
                         help="Collect at most N missing goals and exit before training.")
     parser.add_argument("--check-config", action="store_true")
     args = parser.parse_args()
-    experiment = load_experiment(args.config, steps=args.steps)
+    experiment = load_experiment(args.config, steps=args.steps, epochs=args.epochs)
     if args.check_config:
         print(json.dumps(asdict(experiment), indent=2, default=str))
         return

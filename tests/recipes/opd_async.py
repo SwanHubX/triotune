@@ -64,6 +64,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--teacher-model-path", default=None)
 
     parser.add_argument("--steps", type=int, default=10)
+    parser.add_argument("--epochs", type=int)
     parser.add_argument("--batch-size", type=int, default=2)
     parser.add_argument("--group-size", type=int, default=2)
     parser.add_argument("--max-tokens", type=int, default=512)
@@ -102,6 +103,8 @@ def parse_args() -> argparse.Namespace:
     for name in ("steps", "batch_size", "group_size", "sampler_refresh_steps"):
         if getattr(args, name) < 1:
             raise ValueError(f"--{name.replace('_', '-')} must be >= 1")
+    if args.epochs is not None and args.epochs < 1:
+        raise ValueError("--epochs must be >= 1")
     return args
 
 
@@ -351,6 +354,8 @@ async def main(args: argparse.Namespace) -> None:
 
     # DeepMath 在这里作为 prompt pool 使用，只取 question 字段。
     dataset = load_deepmath(args)
+    if len(dataset) == 0:
+        raise ValueError("DeepMath training dataset is empty.")
     print(f"Loaded {len(dataset)} DeepMath prompts")
 
     resources = load_pytrio_config(args.pytrio_config)
@@ -395,14 +400,23 @@ async def main(args: argparse.Namespace) -> None:
         swanlab_run = start_swanlab(args, len(dataset))
         student_sampler = None
 
-        for step in range(args.steps):
+        batches_per_epoch = (len(dataset) + args.batch_size - 1) // args.batch_size
+        total_steps = (
+            args.epochs * batches_per_epoch
+            if args.epochs is not None
+            else args.steps
+        )
+        for step in range(total_steps):
             step_start = time.time()
             if student_sampler is None or step % args.sampler_refresh_steps == 0:
                 # 严格 on-policy：用当前 student 权重采样。
                 student_sampler = await training_client.save_weights_and_get_sampling_client_async()
 
-            # dataset 已经提前随机打乱；这里按 step 循环取 batch，超出后回绕。
-            indices = [(step * args.batch_size + i) % len(dataset) for i in range(args.batch_size)]
+            epoch = step // batches_per_epoch
+            batch_index = step % batches_per_epoch
+            row_start = batch_index * args.batch_size
+            row_end = min(row_start + args.batch_size, len(dataset))
+            indices = list(range(row_start, row_end))
             batch_rows = dataset.select(indices)
 
             # batch 内每道题的 rollout 彼此独立，可以并发请求远端 sampler。
@@ -454,6 +468,7 @@ async def main(args: argparse.Namespace) -> None:
 
             # 记录最关键的 OPD 和训练指标，方便在 SwanLab 上看趋势。
             metrics = {
+                "train/epoch": (epoch * len(dataset) + row_end) / len(dataset),
                 "data/datums": len(datums),
                 "data/completion_tokens_mean": float(np.mean(completion_token_counts)),
                 "data/completion_tokens_total": completion_tokens_total,
@@ -468,7 +483,7 @@ async def main(args: argparse.Namespace) -> None:
             if swanlab_run is not None:
                 swanlab.log(metrics, step=step)
             tqdm.write(
-                f"step {step:03d}/{args.steps} | datums {len(datums)} | "
+                f"step {step + 1:03d}/{total_steps} | datums {len(datums)} | "
                 f"completion tokens mean {metrics['data/completion_tokens_mean']:.1f} | "
                 f"tokens/s {metrics['data/completion_tokens_per_second']:.1f} | "
                 f"reverse_kl {metrics['opd/reverse_kl_mean']:.4f} | "

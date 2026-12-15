@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-import itertools
 import json
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -14,7 +14,7 @@ from triotune.utils.config import load_yaml_config
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_CONFIG = ROOT / "triotune" / "configs" / "sft_huanhuan.yaml"
+DEFAULT_CONFIG = ROOT / "tests" / "configs" / "sft_huanhuan.yaml"
 SYSTEM_PROMPT = "现在你要扮演皇帝身边的女人--甄嬛"
 
 
@@ -24,7 +24,7 @@ def load_config(path: Path) -> dict[str, Any]:
     settings = load_yaml_config(path)
     for section, fields in {
         "model": ("name", "lora_rank"),
-        "data": ("file", "epochs"),
+        "data": ("file",),
         "sft": ("batch_size", "max_steps"),
     }.items():
         values = settings.get(section)
@@ -60,7 +60,25 @@ async def main() -> None:
     settings = load_config(args.config)
 
     data = settings["data"]
-    epochs = args.epochs if args.epochs is not None else data["epochs"]
+    legacy_epochs = data.pop("epochs", None)
+    configured_epochs = settings["sft"].pop("epochs", None)
+    if legacy_epochs is not None:
+        warnings.warn(
+            "data.epochs is deprecated; set sft.epochs instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+    if (
+        legacy_epochs is not None
+        and configured_epochs is not None
+        and legacy_epochs != configured_epochs
+    ):
+        raise ValueError("data.epochs and sft.epochs disagree.")
+    epochs = args.epochs
+    if epochs is None:
+        epochs = configured_epochs if configured_epochs is not None else legacy_epochs
+    if epochs is None:
+        epochs = 1
     limit = args.limit if args.limit is not None else data.get("limit")
     if epochs < 1 or (limit is not None and limit < 1):
         parser.error("--epochs and --limit must be positive")
@@ -82,6 +100,7 @@ async def main() -> None:
         for item in source
     ]
     sft = dict(settings["sft"])
+    sft["epochs"] = epochs
     if "pytrio" in settings:
         sft["pytrio"] = settings["pytrio"]
     for option, field in (
@@ -103,7 +122,7 @@ async def main() -> None:
         SFTTrainer,
         model=args.model or settings["model"]["name"],
         args=SFTConfig(**sft, **logging),
-        train_dataset=itertools.chain.from_iterable(rows for _ in range(epochs)),
+        train_dataset=rows,
         lora_rank=args.lora_rank if args.lora_rank is not None else settings["model"]["lora_rank"],
     )
     state = await trainer.train()

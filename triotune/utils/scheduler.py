@@ -61,10 +61,10 @@ def optimizer_horizons(config: Any, dataset: Any = None) -> dict[str, int | None
     """Resolve planned optimizer counts without consuming a training iterable.
 
     Explicit scheduler.total_steps already counts optimizer updates. Otherwise
-    max_steps supplies the rollout/batch budget, or a sized dataset supplies
-    its batch count. PPO multiplies that budget by the component's own epochs
-    and minibatches. Dynamic sampling cannot infer accepted batches from raw
-    dataset length, so it requires max_steps or an explicit decay horizon.
+    A configured training epoch count takes precedence and multiplies the
+    sized dataset's batches. Otherwise max_steps supplies the update budget,
+    or a sized dataset supplies one pass. PPO multiplies that budget by the
+    component's optimizer epochs and minibatches.
     Constant/warmup policies do not depend on a horizon and store None.
     """
     optimizers = {"actor": config.optimizer}
@@ -83,12 +83,14 @@ def optimizer_horizons(config: Any, dataset: Any = None) -> dict[str, int | None
             continue
         total = optimizer.scheduler.total_steps
         if total is None:
-            batches = config.max_steps
-            if (
-                batches is None
-                and dataset is not None
-                and not getattr(config, "dynamic_sampling", False)
-            ):
+            if config.epochs is not None:
+                per_epoch = None if dataset is None else num_batches(
+                    dataset, config.batch_size
+                )
+                batches = None if per_epoch is None else config.epochs * per_epoch
+            else:
+                batches = config.max_steps
+            if batches is None and config.epochs is None and dataset is not None:
                 batches = num_batches(dataset, config.batch_size)
             total = None if batches is None else batches * multipliers[name]
         # Validate the resolved horizon before a trainer creates remote clients.

@@ -7,10 +7,10 @@ import asyncio
 import copy
 import json
 import math
+import random
 import re
 import sys
 from dataclasses import asdict, dataclass, replace
-from itertools import cycle, islice
 from pathlib import Path
 from statistics import mean
 from uuid import uuid4
@@ -30,6 +30,7 @@ from triotune.agentrl import (
     EpisodeCollectionError,
 )
 from triotune.utils.config import load_yaml_config
+from triotune.utils.dataloader import EpochAwareRows
 from webshop_env.environment import (
     INSTRUCTIONS,
     ShoppingEpisodeExecutor,
@@ -114,6 +115,7 @@ def load_experiment(
     path: Path,
     *,
     steps: int | None = None,
+    epochs: int | None = None,
 ) -> B2FExperiment:
     """Validate B2F, OPD, and expert-cache settings without remote calls."""
 
@@ -129,7 +131,7 @@ def load_experiment(
     expert_values["path"] = resolve_path(expert_values["path"], root)
     curriculum = CurriculumConfig(**curriculum_values)
     experts = ExpertConfig(**expert_values)
-    base = experiment_from_settings(values, root=root, steps=steps)
+    base = experiment_from_settings(values, root=root, steps=steps, epochs=epochs)
     if base.trainer.teacher is None or base.trainer.teacher.model_path is None:
         raise ValueError(
             "TCOD-B2F requires the teacher sampler URI in trainer.teacher.model_path."
@@ -183,8 +185,8 @@ def prepare_training_rows(
     train_rows: list[dict],
     eval_rows: list[dict],
     experiment: B2FExperiment,
-) -> tuple[list[dict], list[dict]]:
-    """Retain teacher-success tasks and deterministically fill the update plan."""
+) -> tuple[EpochAwareRows, list[dict]]:
+    """Retain one row per teacher-success task for trainer-managed replay."""
 
     experts = load_expert_actions(experiment.experts.path)
     for actions in experts.values():
@@ -203,16 +205,16 @@ def prepare_training_rows(
             "TCOD-B2F needs at least one full batch of successful expert tasks; "
             f"found {len(eligible)}, need {experiment.trainer.batch_size}."
         )
-    required = (
-        experiment.trainer.max_steps * experiment.trainer.batch_size
-        if experiment.trainer.max_steps is not None
-        else len(eligible)
-    )
-    planned = [
-        {**row, "expert_cycle": index // len(eligible)}
-        for index, row in enumerate(islice(cycle(eligible), required))
-    ]
-    return planned, eval_rows
+    def rows_for_epoch(epoch_index: int) -> list[dict]:
+        order = list(range(len(eligible)))
+        random.Random(experiment.data.seed + epoch_index).shuffle(order)
+        return [eligible[index] for index in order]
+
+    return EpochAwareRows(
+        eligible,
+        rows_for_epoch,
+        identity={"kind": "webshop-tcod-b2f-shuffle", "seed": experiment.data.seed},
+    ), eval_rows
 
 
 class B2FShoppingEpisodeExecutor:
@@ -410,11 +412,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--steps", type=int, help="Override total training updates.")
+    parser.add_argument("--epochs", type=int, help="Override training.epochs.")
     parser.add_argument("--check-config", action="store_true")
     args = parser.parse_args()
     experiment = load_experiment(
         args.config,
         steps=args.steps,
+        epochs=args.epochs,
     )
     if args.check_config:
         print(json.dumps(asdict(experiment), indent=2, default=str))

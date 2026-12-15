@@ -50,7 +50,7 @@ The table lists example values, not all library defaults.
 | train_dataset.seed, valid_dataset.seed | 42, 42 | Shuffle seed; null falls back to training.seed. |
 | train_dataset.loader_options, valid_dataset.loader_options | {}, {} | Extra JSON-loader kwargs; do not duplicate data_files or split. |
 
-max_steps counts optimizer updates, and each batch item is one chosen/rejected pair. The data is traversed once, so exhaustion can end training before max_steps; there is no implicit cycling or repeated epoch. The example loader applies row limits and shuffling.
+max_steps counts total optimizer updates, and each batch item is one chosen/rejected pair. Without training.epochs, reusable datasets are replayed until max_steps. Set training.epochs to stop after complete passes, which takes precedence over max_steps. Each pass keeps its own short tail batch. The example loader applies row limits and shuffling.
 
 ### Prepare GSM8K Data
 

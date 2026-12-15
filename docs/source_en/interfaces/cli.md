@@ -71,6 +71,11 @@ triotune sft --config examples/sft/gsm8k_sft_args.yaml
 # Override selected configuration values
 triotune sft --config train.yaml --learning-rate 5e-5 --max-steps 200
 
+# Run three complete passes. epochs takes precedence over max-steps.
+triotune sft --config train.yaml --epochs 3
+triotune rl train --config train.yaml --epochs 3
+triotune agent train --config train.yaml --epochs 3
+
 # Specify a model and one or more datasets
 triotune sft --base-model Qwen/Qwen3.5-4B \
   --train-dataset data/train.jsonl \

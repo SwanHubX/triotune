@@ -169,10 +169,9 @@ class B2FConfigurationTests(unittest.TestCase):
 
             planned, evaluated = prepare_training_rows(train, eval_rows, experiment)
 
-            self.assertEqual(len(planned), 32)
+            self.assertEqual(len(planned), 16)
             self.assertEqual(planned[0]["goal_index"], 0)
-            self.assertEqual(planned[16]["goal_index"], 0)
-            self.assertEqual(planned[16]["expert_cycle"], 1)
+            self.assertEqual(planned[-1]["goal_index"], 15)
             self.assertEqual(evaluated, eval_rows)
             self.assertEqual(len(load_expert_actions(path)), 16)
 

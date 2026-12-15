@@ -110,6 +110,7 @@ def load_experiment(
     *,
     algorithm: str | None = None,
     steps: int | None = None,
+    epochs: int | None = None,
     train_limit: int | None = None,
 ) -> Experiment:
     """Load one reproducible algorithm variant without opening remote clients."""
@@ -129,6 +130,10 @@ def load_experiment(
         if type(steps) is not int or steps < 1:
             raise ValueError("steps must be a positive integer.")
         trainer_values.setdefault("training", {})["max_steps"] = steps
+    if epochs is not None:
+        if type(epochs) is not int or epochs < 1:
+            raise ValueError("epochs must be a positive integer.")
+        trainer_values.setdefault("training", {})["epochs"] = epochs
 
     # The article uses CISPO ratio bounds [0.8, 1.2]. Triotune represents
     # these as deviations from one, so both explicit deviations are 0.2.

@@ -20,7 +20,12 @@ from typing import Any
 
 from ..api.cli_args import BaseTrainerConfig, CheckpointConfig, ResourceMetadata
 from ..api.client_api import call, call_async
-from .dataloader import dataset_identity, training_rows, training_rows_from_cursor
+from .dataloader import (
+    dataset_identity,
+    num_batches,
+    training_rows,
+    training_rows_from_cursor,
+)
 from .scheduler import optimizer_horizons, scheduler_state
 
 
@@ -112,7 +117,7 @@ async def save_checkpoint_async(
 # ---------------------------------------------------------------------------
 
 
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 _RUNTIME_FIELDS = (
     "_last_eval_step",
     "_train_tokens",
@@ -231,13 +236,13 @@ def load_training_checkpoint(path):
         "loop",
         "reporting",
     }
-    if isinstance(payload, dict) and payload.get("format_version") == FORMAT_VERSION:
+    if isinstance(payload, dict) and payload.get("format_version", 1) >= 2:
         required.add("schedulers")
     if (
         not isinstance(payload, dict)
         or set(payload) != required
         or type(payload["format_version"]) is not int
-        or payload["format_version"] not in (1, FORMAT_VERSION)
+        or payload["format_version"] not in (1, 2, FORMAT_VERSION)
     ):
         raise ValueError("Unsupported or incomplete training checkpoint manifest.")
     _json_bytes(payload)
@@ -306,7 +311,7 @@ def load_training_checkpoint(path):
                 raise ValueError("Checkpoint sampler export metadata is invalid.")
             if state.get("sampler_checkpoint_path", sampler["uri"]) != sampler["uri"]:
                 raise ValueError("Checkpoint sampler URI does not match trainer state.")
-    if payload["format_version"] == FORMAT_VERSION:
+    if payload["format_version"] >= 2:
         if set(payload["schedulers"]) != set(payload["components"]):
             raise ValueError("Checkpoint scheduler components are incomplete.")
         for name, schedule in payload["schedulers"].items():
@@ -422,20 +427,29 @@ def load_training_checkpoint(path):
 
 
 def training_limit(config, step, stop_after_step=None):
-    """Keep the planned horizon fixed while allowing an orderly K-step pause.
+    """Resolve the update ceiling for this call and any requested pause.
 
     A pause skips final-only evaluation/sampling, so a resumed run observes the
     same evaluation and RNG schedule as an uninterrupted run targeting N steps.
-    max_steps remains the total target, never an additional update count.
+    Epoch targets end at a data boundary, so max_steps is ignored in that mode.
+    A stop_after_step remains a per-call pause point within the epoch target.
     """
     if stop_after_step is not None:
         if type(stop_after_step) is not int or stop_after_step <= step:
             raise ValueError("stop_after_step must exceed the completed global_step.")
-        if config.max_steps is not None and stop_after_step > config.max_steps:
+        if (
+            config.epochs is None
+            and config.max_steps is not None
+            and stop_after_step > config.max_steps
+        ):
             raise ValueError("stop_after_step cannot exceed max_steps.")
-    limit = stop_after_step if stop_after_step is not None else config.max_steps
+    limit = stop_after_step if stop_after_step is not None else (
+        None if config.epochs is not None else config.max_steps
+    )
     paused = stop_after_step is not None and (
-        config.max_steps is None or stop_after_step < config.max_steps
+        config.epochs is not None
+        or config.max_steps is None
+        or stop_after_step < config.max_steps
     )
     return limit, paused
 
@@ -595,6 +609,11 @@ class TrainingCheckpoint:
                             "min_lr": None,
                         },
                     )
+            # Versions 1 and 2 predate the public epoch target. Their stored
+            # identity hash was checked above, so its absent field means null.
+            previous_identity["config"].setdefault("training", {}).setdefault(
+                "epochs", None
+            )
             if self.loaded["algorithm"] != algorithm or previous_identity != json.loads(
                 _json_bytes(self.identity)
             ):
@@ -655,17 +674,38 @@ class TrainingCheckpoint:
                 raise ValueError(
                     "Checkpoint critic optimizer state is missing or inconsistent."
                 )
-            if train_dataset is None or self.loaded["state"]["data_cursor"] > len(
-                train_dataset
-            ):
-                raise ValueError("Checkpoint data cursor exceeds the training dataset.")
+            if train_dataset is None:
+                raise ValueError("Checkpoint training dataset is missing.")
             if (
-                config.max_steps is not None
+                config.epochs is None
+                and config.max_steps is not None
                 and config.max_steps < self.loaded["state"]["global_step"]
             ):
                 raise ValueError("max_steps cannot precede the restored global_step.")
         elif self.remote_resume_step is not None:
-            if config.max_steps is not None and config.max_steps < self.remote_resume_step:
+            one_pass_steps = (
+                None
+                if train_dataset is None
+                else num_batches(train_dataset, config.batch_size)
+            )
+            requires_replay = (
+                config.epochs is not None and config.epochs > 1
+            ) or (
+                config.epochs is None
+                and config.max_steps is not None
+                and one_pass_steps is not None
+                and config.max_steps > one_pass_steps
+            )
+            if requires_replay:
+                raise ValueError(
+                    "A PyTRIO Train URI cannot restore the data cursor for replayed training. "
+                    "Use a local resume manifest instead."
+                )
+            if (
+                config.epochs is None
+                and config.max_steps is not None
+                and config.max_steps < self.remote_resume_step
+            ):
                 raise ValueError("max_steps cannot precede the restored global_step.")
             if algorithm == "ppo" and config.dynamic_sampling:
                 raise ValueError(

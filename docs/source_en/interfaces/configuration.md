@@ -93,7 +93,8 @@ evaluation:
 | --- | --- |
 | model.name, model.lora_rank | PyTRIO base model ID and positive LoRA rank. |
 | training.batch_size | Sequences for SFT, pairs for DPO, prompts for text RL, and tasks for Agent training. |
-| training.max_steps, training.seed | Positive update limit or null to consume the dataset once. A seed is a nonnegative integer or null. |
+| training.epochs | Complete passes over the training rows, as a positive integer or null, defaulting to null. When set, epochs takes precedence over max_steps. Each pass keeps its own short tail batch. |
+| training.max_steps, training.seed | Positive total update target or null. Without epochs, max_steps replays a reusable dataset until the target. With both targets null, training consumes one pass. A seed is a nonnegative integer or null. |
 | optimizer.scheduler.type | constant, linear, or cosine. |
 | optimizer.scheduler.warmup_steps, total_steps, min_lr | Warmup and total count optimizer updates. Null total_steps infers the horizon from the training plan. Linear and cosine require a positive explicit min_lr if supplied and at least one update after warmup. |
 | evaluation.steps, before_train, after_train | Periodic interval in trainer updates, with 0 disabling periodic evaluation. Boolean switches control the initial and final validation runs. |

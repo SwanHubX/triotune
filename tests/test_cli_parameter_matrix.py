@@ -76,6 +76,8 @@ def _sample_value(action, *, algorithm=None):
         return "true"
     if destination == "max_length":
         return "16"
+    if destination == "epochs":
+        return "2"
     if destination == "num_generations":
         return "2"
     if destination == "max_tokens":

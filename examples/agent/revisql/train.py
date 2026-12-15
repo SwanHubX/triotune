@@ -138,6 +138,7 @@ def main() -> None:
         help="Override the algorithm while keeping data and rewards fixed.",
     )
     parser.add_argument("--steps", type=int, help="Override optimizer updates.")
+    parser.add_argument("--epochs", type=int, help="Override training.epochs.")
     parser.add_argument(
         "--train-limit", type=int, help="Limit rows for a remote smoke run."
     )
@@ -151,6 +152,7 @@ def main() -> None:
         args.config,
         algorithm=args.algorithm,
         steps=args.steps,
+        epochs=args.epochs,
         train_limit=args.train_limit,
     )
     if args.check_config:

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import gzip
-import itertools
 import json
 import random
 import re
@@ -41,6 +40,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train HH-RLHF with PyTRIO DPOTrainer")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--steps", type=positive_int)
+    parser.add_argument("--epochs", type=positive_int)
     parser.add_argument("--batch-size", type=positive_int)
     parser.add_argument("--sample-size", type=positive_int)
     parser.add_argument("--data-file", type=Path)
@@ -248,6 +248,8 @@ def main(argv: list[str] | None = None) -> None:
         dpo["pytrio"] = settings["pytrio"]
     if args.steps is not None:
         dpo["max_steps"] = args.steps
+    if args.epochs is not None:
+        dpo["epochs"] = args.epochs
     if args.batch_size is not None:
         dpo["batch_size"] = args.batch_size
     swanlab = dict(settings.get("swanlab", {}))
@@ -260,7 +262,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     rows = usable_rows(trainer, rows)
     print(f"Training on {len(rows)} pairs after token-length filtering")
-    trainer.train_dataset = itertools.cycle(rows)
+    trainer.train_dataset = rows
     trainer.train()
 
 

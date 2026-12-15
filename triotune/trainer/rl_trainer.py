@@ -27,7 +27,7 @@ from ..api.client_api import call_async
 from ..dataset import dataset_provenance_metadata
 from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, training_limit
-from ..utils.dataloader import iter_batches, num_batches
+from ..utils.dataloader import iter_batches, num_batches, planned_update_total
 from ..utils.exception_compat import add_exception_note
 from ..utils.lifecycle import RunReporter
 from ..utils.metrics import MetricsAPI
@@ -664,6 +664,13 @@ class PPOTrainer:
             )
         metrics.update(self._rollout_metrics)
         self._rollout_metrics = {}
+        if (
+            self._checkpoint.in_train_loop
+            and self.train_dataset is not None
+            and hasattr(self.train_dataset, "__len__")
+            and len(self.train_dataset) > 0
+        ):
+            metrics["train/epoch"] = self.state.data_cursor / len(self.train_dataset)
         action_weight = metrics["train/action_tokens"]
         loss_weight = (
             action_weight
@@ -808,9 +815,10 @@ class PPOTrainer:
             self._sampling = await call_async(
                 self._client, "save_weights_and_get_sampling_client"
             )
-        trajectories, metrics, _, _, _ = await self._collect_rollout_groups(
+        trajectories, metrics, _, _, raw_rows = await self._collect_rollout_groups(
             rows, self._record_sample_usage
         )
+        self._last_collected_rows = raw_rows
         if metrics:
             self._rollout_metrics = metrics
         return trajectories
@@ -855,7 +863,7 @@ class PPOTrainer:
         )
         end_cursor = start_cursor + raw_rows
         try:
-            exhausted = exhausted or end_cursor >= len(self.train_dataset)
+            exhausted = exhausted or end_cursor % len(self.train_dataset) == 0
         except TypeError:
             pass
         return _CollectedRollout(
@@ -1166,9 +1174,6 @@ class PPOTrainer:
     async def _train_prefetched(self, rows, progress, limit: int | None) -> None:
         """Collect the next batch during updates outside eval and save boundaries."""
 
-        if self._checkpoint.enabled and self.state.data_cursor >= len(self.train_dataset):
-            return
-
         snapshot: _RolloutSnapshot | None = None
         read_cursor = self.state.data_cursor
         read_group = self._next_group
@@ -1242,8 +1247,8 @@ class PPOTrainer:
             if not batch.exhausted and len(group_sizes) != self.args.batch_size:
                 raise ValueError("A non-final rollout batch must fill batch_size groups.")
 
-        def commit_batch(batch: _CollectedRollout) -> None:
-            if batch.start_cursor != self.state.data_cursor:
+        def commit_batch(batch: _CollectedRollout, *, cursor_advanced: bool = False) -> None:
+            if not cursor_advanced and batch.start_cursor != self.state.data_cursor:
                 raise ValueError("Rollout batch does not start at the committed data cursor.")
             if batch.first_group != self._next_group:
                 raise ValueError("Rollout batch does not start at the committed group ID.")
@@ -1258,14 +1263,17 @@ class PPOTrainer:
             self._rollout_metrics = batch.metrics
             started = time.perf_counter()
             self._checkpoint.defer_publication(True)
+            previous_cursor = self.state.data_cursor
+            self.state.data_cursor = batch.end_cursor
             try:
                 await self.step(
                     batch.trajectories,
                     max_staleness=self._rollout_schedule[2],
                 )
                 finished = time.perf_counter()
-                commit_batch(batch)
+                commit_batch(batch, cursor_advanced=True)
             except BaseException:
+                self.state.data_cursor = previous_cursor
                 self._async_update_failed = True
                 raise
             finally:
@@ -1355,6 +1363,14 @@ class PPOTrainer:
             raise ValueError(
                 "train() requires train_dataset and reward_fn; use step() for custom trajectories."
             )
+        if self.args.epochs is not None and (
+            not hasattr(self.train_dataset, "__len__")
+            or not hasattr(self.train_dataset, "__getitem__")
+            or iter(self.train_dataset) is self.train_dataset
+        ):
+            raise ValueError("PPO epoch training requires a sized, random-access training dataset.")
+        if hasattr(self.train_dataset, "__len__") and len(self.train_dataset) == 0:
+            raise ValueError("PPO training dataset is empty.")
         self._validate_train_rollouts(stop_after_step)
         self._checkpoint.bind_loop()
         started = time.perf_counter()
@@ -1388,6 +1404,7 @@ class PPOTrainer:
                 self.args, self.state.global_step, stop_after_step
             )
             self._checkpoint.begin()
+            self._checkpoint.in_train_loop = True
             if self._checkpoint.loaded is not None:
                 saved = self._checkpoint.loaded["state"]
                 self._metrics.log_text(
@@ -1407,7 +1424,7 @@ class PPOTrainer:
                 )
             initial_step = self.state.global_step
             progress = tqdm(
-                total=self.args.max_steps,
+                total=planned_update_total(self.args, self.train_dataset),
                 initial=initial_step,
                 desc="PPO train",
                 unit="step",
@@ -1416,21 +1433,111 @@ class PPOTrainer:
             )
             if self._checkpoint.evaluation_due(self, self._last_eval_step):
                 await self.evaluate()
-            rows = self._checkpoint.rows(
-                self, speculative=async_rollouts
-            )
             if async_rollouts:
-                await self._train_prefetched(rows, progress, limit)
+                replayable = (
+                    hasattr(self.train_dataset, "__len__")
+                    and hasattr(self.train_dataset, "__getitem__")
+                    and len(self.train_dataset) > 0
+                )
+                if self.args.epochs is not None and not replayable:
+                    raise ValueError("PPO epoch training requires a sized, random-access training dataset.")
+                while (
+                    (limit is None or self.state.global_step < limit)
+                    and (
+                        self.args.epochs is None
+                        or self.state.data_cursor < self.args.epochs * len(self.train_dataset)
+                    )
+                    and (
+                        self.args.epochs is not None
+                        or self.args.max_steps is not None
+                        or not replayable
+                        or self.state.data_cursor < len(self.train_dataset)
+                    )
+                ):
+                    before = self.state.data_cursor
+                    if replayable:
+                        position = before % len(self.train_dataset)
+                        epoch_index = before // len(self.train_dataset)
+                        epoch_rows = (
+                            self.train_dataset.rows_for_epoch(epoch_index)
+                            if callable(getattr(self.train_dataset, "rows_for_epoch", None))
+                            else self.train_dataset
+                        )
+                        rows = (
+                            epoch_rows[index]
+                            for index in range(position, len(self.train_dataset))
+                        )
+                    else:
+                        rows = self._checkpoint.rows(self, speculative=True)
+                    await self._train_prefetched(rows, progress, limit)
+                    if self.state.data_cursor == before:
+                        break
             else:
-                while limit is None or self.state.global_step < limit:
+                replayable = (
+                    hasattr(self.train_dataset, "__len__")
+                    and hasattr(self.train_dataset, "__getitem__")
+                    and len(self.train_dataset) > 0
+                )
+                read_cursor = self.state.data_cursor
+                consecutive_empty_rollouts = 0
+                while (
+                    (limit is None or self.state.global_step < limit)
+                    and (
+                        not replayable
+                        or self.args.epochs is None
+                        or read_cursor < self.args.epochs * len(self.train_dataset)
+                    )
+                    and (
+                        not replayable
+                        or self.args.epochs is not None
+                        or self.args.max_steps is not None
+                        or read_cursor < len(self.train_dataset)
+                    )
+                ):
                     start = time.perf_counter()
                     initial_sample_input = self._sample_input_tokens
                     initial_sample_output = self._sample_output_tokens
+                    if replayable:
+                        position = read_cursor % len(self.train_dataset)
+                        epoch_index = read_cursor // len(self.train_dataset)
+                        epoch_rows = (
+                            self.train_dataset.rows_for_epoch(epoch_index)
+                            if callable(getattr(self.train_dataset, "rows_for_epoch", None))
+                            else self.train_dataset
+                        )
+                        rows = (
+                            epoch_rows[index]
+                            for index in range(position, len(self.train_dataset))
+                        )
+                    else:
+                        rows = self._checkpoint.rows(self)
                     trajectories = await self._collect(rows)
                     rollout_time = time.perf_counter() - start
                     if not trajectories:
+                        if replayable and self._last_collected_rows:
+                            read_cursor += self._last_collected_rows
+                            self.state.data_cursor = read_cursor
+                            consecutive_empty_rollouts += 1
+                            if consecutive_empty_rollouts >= self.args.max_empty_batches:
+                                raise RuntimeError(
+                                    "PPO collected too many consecutive rollout batches without a trainable group."
+                                )
+                            continue
                         break
-                    await self.step(trajectories)
+                    consecutive_empty_rollouts = 0
+                    row_end_cursor = (
+                        read_cursor + self._last_collected_rows
+                        if replayable
+                        else self.state.data_cursor
+                    )
+                    previous_cursor = self.state.data_cursor
+                    self.state.data_cursor = row_end_cursor
+                    try:
+                        await self.step(trajectories)
+                    except BaseException:
+                        self.state.data_cursor = previous_cursor
+                        raise
+                    read_cursor = row_end_cursor
                     await self._finish_train_step(
                         progress,
                         usage=SampleTokens(
@@ -1442,6 +1549,22 @@ class PPOTrainer:
                     )
             if not self.state.global_step:
                 raise ValueError("No trainable rollout batch was collected.")
+            if (
+                not paused
+                and self.args.epochs is None
+                and self.args.max_steps is not None
+                and self.state.global_step < self.args.max_steps
+                and not (
+                    hasattr(self.train_dataset, "__len__")
+                    and hasattr(self.train_dataset, "__getitem__")
+                )
+            ):
+                raise ValueError(
+                    "PPO reached the end of a non-indexed dataset before max_steps. "
+                    "Use a replayable sized dataset to cycle training rows."
+                )
+            if self.args.epochs is not None and self.state.data_cursor >= self.args.epochs * len(self.train_dataset):
+                paused = False
             if self._checkpoint.needs_train_save(self.state.global_step):
                 await self.save_checkpoint(final=not paused)
             if (

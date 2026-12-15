@@ -49,7 +49,7 @@ Trainer 会按以下顺序处理这些信息：
 
 $$actor.update_epochs × actor.ppo_n_minibatches$$
 
-上述公式决定每轮可能发生多少次 actor optimizer step。训练数据只遍历一次，因此数据提前耗尽时，实际 rollout step 可以少于 max_steps。
+上述公式决定每轮可能发生多少次 actor optimizer step。未设置 training.epochs 时，可重放数据集循环到 max_steps；设置 training.epochs 后按 prompt 数据轮数结束，并优先于 max_steps。actor.update_epochs 不会增加数据 epoch。
 
 ## PPO 训练案例
 

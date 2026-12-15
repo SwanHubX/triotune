@@ -7,6 +7,7 @@ import asyncio
 import json
 import sys
 import time
+import warnings
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -46,7 +47,7 @@ def resolve_path(value: str | Path, root: Path) -> Path:
     return target.resolve() if target.is_absolute() else (root / target).resolve()
 
 
-def load_experiment(path: Path, *, steps: int | None = None) -> Experiment:
+def load_experiment(path: Path, *, steps: int | None = None, epochs: int | None = None) -> Experiment:
     """Build the GRPO preset and validate local paths without remote calls."""
 
     values = load_yaml_config(path)
@@ -67,6 +68,10 @@ def load_experiment(path: Path, *, steps: int | None = None) -> Experiment:
         if type(steps) is not int or steps < 1:
             raise ValueError("steps must be a positive integer.")
         trainer_values.setdefault("training", {})["max_steps"] = steps
+    if epochs is not None:
+        if type(epochs) is not int or epochs < 1:
+            raise ValueError("epochs must be a positive integer.")
+        trainer_values.setdefault("training", {})["epochs"] = epochs
     for section, names in (
         ("reporting", ("log_dir",)),
         ("checkpoint", ("state_dir",)),
@@ -90,6 +95,20 @@ def load_experiment(path: Path, *, steps: int | None = None) -> Experiment:
         agent = replace(agent, log_path=str(resolve_path(agent.log_path, root)))
 
     data_values = dict(values.get("data", {}))
+    legacy_epochs = data_values.pop("train_epochs", None)
+    if legacy_epochs is not None:
+        warnings.warn(
+            "data.train_epochs is deprecated; use trainer.training.epochs.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        if epochs is None and trainer.epochs is not None and trainer.epochs != legacy_epochs:
+            raise ValueError("data.train_epochs and trainer.training.epochs disagree.")
+        if trainer.epochs is None:
+            trainer = replace(
+                trainer,
+                training=replace(trainer.training, epochs=legacy_epochs),
+            )
     data_values["directory"] = resolve_path(data_values["directory"], root)
     data = DataConfig(**data_values)
     environment = dict(values["environment"])
@@ -172,17 +191,6 @@ async def run(experiment: Experiment) -> dict:
         pool = SessionPool(backend)
         train_rows = task_rows(backend.goals, experiment.data, "train")
         eval_rows = task_rows(backend.goals, experiment.data, "eval")
-        required = (
-            experiment.trainer.max_steps * experiment.trainer.batch_size
-            if experiment.trainer.max_steps is not None
-            else 0
-        )
-        if len(train_rows) < required:
-            raise ValueError(
-                "Training rows are fewer than max_steps * batch_size; "
-                "increase data.train_epochs."
-            )
-
         trainer = PPOTrainer(
             args=experiment.trainer,
             train_dataset=train_rows,
@@ -235,13 +243,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--steps", type=int, help="Override total training steps.")
+    parser.add_argument("--epochs", type=int, help="Override training.epochs.")
     parser.add_argument(
         "--check-config",
         action="store_true",
         help="Validate configuration without opening WebShop or PyTRIO.",
     )
     args = parser.parse_args()
-    experiment = load_experiment(args.config, steps=args.steps)
+    experiment = load_experiment(args.config, steps=args.steps, epochs=args.epochs)
     if args.check_config:
         print(json.dumps(asdict(experiment), indent=2, default=str))
         return

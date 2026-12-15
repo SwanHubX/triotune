@@ -218,6 +218,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train GSM8K with the PPO trainer's GRPO preset")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--steps", type=positive_int, help="override grpo.max_steps")
+    parser.add_argument("--epochs", type=positive_int, help="override training.epochs")
     parser.add_argument("--batch-size", type=positive_int, help="override grpo.batch_size")
     parser.add_argument("--group-size", type=group_size, help="override grpo.num_generations")
     parser.add_argument("--report-to", choices=("swanlab",))
@@ -260,6 +261,7 @@ def main() -> None:
     modules = dict(settings)
     for flag, section, field in (
         ("steps", "training", "max_steps"),
+        ("epochs", "training", "epochs"),
         ("batch_size", "training", "batch_size"),
         ("group_size", "rollout", "num_generations"),
     ):

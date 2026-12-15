@@ -71,6 +71,11 @@ triotune sft --config examples/sft/gsm8k_sft_args.yaml
 # 显式参数覆盖配置
 triotune sft --config train.yaml --learning-rate 5e-5 --max-steps 200
 
+# 完整训练数据 3 轮，epochs 优先于 max-steps
+triotune sft --config train.yaml --epochs 3
+triotune rl train --config train.yaml --epochs 3
+triotune agent train --config train.yaml --epochs 3
+
 # 直接指定模型和一个或多个数据源
 triotune sft --base-model Qwen/Qwen3.5-4B \
   --train-dataset data/train.jsonl \

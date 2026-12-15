@@ -317,6 +317,13 @@ class RunReporter:
         self._info("seed", self.args.seed)
         self._write()
         self._info("max_steps", self.args.max_steps)
+        self._info("epochs", self.args.epochs)
+        if self.args.epochs is not None:
+            self._info("effective_stop", "training.epochs (max_steps ignored)")
+        elif self.args.max_steps is not None:
+            self._info("effective_stop", "training.max_steps")
+        else:
+            self._info("effective_stop", "one training data pass")
         self._info("batch_size", self.args.batch_size)
         self._training_fields()
 
@@ -369,7 +376,25 @@ class RunReporter:
             and Path(self.agent_config.log_path).expanduser().exists()
         ):
             self._info("episodes", self.agent_config.log_path)
-        self._log("INFO", "run started", algorithm=self.algorithm)
+        target_kind = (
+            "epochs"
+            if self.args.epochs is not None
+            else "max_steps"
+            if self.args.max_steps is not None
+            else "single_pass"
+        )
+        target_value = (
+            self.args.epochs
+            if self.args.epochs is not None
+            else self.args.max_steps
+        )
+        self._log(
+            "INFO",
+            "run started",
+            algorithm=self.algorithm,
+            target_kind=target_kind,
+            target_value=target_value,
+        )
 
     def _artifact_fields(
         self,
@@ -418,9 +443,17 @@ class RunReporter:
         self._write()
         self._write(f"***** TrioTune {self._display_name} {title_status} *****")
         self._info("status", run_status)
-        maximum = self.args.max_steps
         step = state.global_step
-        self._info("global_step", f"{step}/{maximum}" if maximum is not None else step)
+        if self.args.epochs is not None:
+            self._info("global_step", step)
+            row_count = _row_count(self.train_dataset)
+            if isinstance(row_count, int) and row_count > 0:
+                completed_epochs = getattr(state, "data_cursor", 0) / row_count
+                self._info("train_epoch", completed_epochs)
+            self._info("target_epochs", self.args.epochs)
+        else:
+            maximum = self.args.max_steps
+            self._info("global_step", f"{step}/{maximum}" if maximum is not None else step)
         if hasattr(state, "optimizer_steps"):
             self._info("optimizer_steps", state.optimizer_steps)
         self._write()

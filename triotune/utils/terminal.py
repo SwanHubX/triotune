@@ -24,6 +24,7 @@ ProgressField: TypeAlias = tuple[str, MetricNames, str]
 
 
 SFT_TRAIN_FIELDS: tuple[ProgressField, ...] = (
+    ("epoch", "train/epoch", ".3f"),
     ("loss", "train/loss", ".4f"),
     ("token_acc", "train/token_accuracy", ".4f"),
     ("lr", "train/learning_rate", ".2e"),
@@ -36,6 +37,7 @@ SFT_EVAL_FIELDS: tuple[ProgressField, ...] = (
 )
 
 DPO_TRAIN_FIELDS: tuple[ProgressField, ...] = (
+    ("epoch", "train/epoch", ".3f"),
     ("loss", "train/loss", ".4f"),
     ("accuracy", "reward/accuracy", ".4f"),
     ("margin", "reward/margin", ".4f"),
@@ -50,6 +52,7 @@ DPO_EVAL_FIELDS: tuple[ProgressField, ...] = (
 )
 
 PPO_TRAIN_FIELDS: tuple[ProgressField, ...] = (
+    ("epoch", "train/epoch", ".3f"),
     ("reward", "reward/mean", ".4f"),
     ("loss", "train/loss", ".4f"),
     (
@@ -67,6 +70,7 @@ PPO_EVAL_FIELDS: tuple[ProgressField, ...] = (
 )
 
 OPD_TRAIN_FIELDS: tuple[ProgressField, ...] = (
+    ("epoch", "train/epoch", ".3f"),
     ("loss", "train/loss", ".4f"),
     ("reverse_kl", "distill/reverse_kl_sampled", ".4f"),
     ("lr", ("train/learning_rate", "optim/lr"), ".2e"),
@@ -78,6 +82,7 @@ OPD_EVAL_FIELDS: tuple[ProgressField, ...] = (
 )
 
 AGENT_PPO_TRAIN_FIELDS: tuple[ProgressField, ...] = (
+    ("epoch", "train/epoch", ".3f"),
     ("reward", ("agent/reward_mean", "reward/mean"), ".4f"),
     ("success", "agent/success_rate", ".4f"),
     ("loss", "train/loss", ".4f"),
@@ -93,6 +98,7 @@ AGENT_EVAL_FIELDS: tuple[ProgressField, ...] = (
     ("success", "eval/agent/success_rate", ".4f"),
 )
 AGENT_OPD_TRAIN_FIELDS: tuple[ProgressField, ...] = (
+    ("epoch", "train/epoch", ".3f"),
     ("loss", "train/loss", ".4f"),
     ("reverse_kl", "distill/reverse_kl_sampled", ".4f"),
     ("train_tokens_total", "usage/train_tokens_total", ".0f"),

@@ -93,7 +93,8 @@ evaluation:
 | --- | --- |
 | model.name、model.lora_rank | PyTRIO 基础模型 ID 和正整数 LoRA rank。 |
 | training.batch_size | 每批的样本数。SFT 按序列计，DPO 按偏好对计，文本 RL 按提示词计，Agent 训练按任务计。 |
-| training.max_steps、training.seed | 更新步数上限为正整数，设为 null 时遍历数据集一次。随机种子为非负整数或 null。 |
+| training.epochs | 完整遍历训练数据的轮数，正整数或 null，默认 null。设置后优先于 max_steps。每轮保留不足 batch_size 的尾批，batch 计数单位与算法数据行一致。 |
+| training.max_steps、training.seed | 更新步数目标为正整数或 null。未设置 epochs 时，max_steps 会在可重放数据上循环到总更新数；两者都为 null 时遍历一次。随机种子为非负整数或 null。 |
 | optimizer.scheduler.type | constant、linear 或 cosine。 |
 | optimizer.scheduler.warmup_steps、total_steps、min_lr | 预热步数和总步数均按优化器更新计。total_steps 为 null 时从训练计划推算。linear 和 cosine 至少需要一次预热后的更新，显式设置 min_lr 时须为正值。 |
 | evaluation.steps、before_train、after_train | 按训练更新步数设置评估间隔，0 表示关闭周期评估。两个布尔开关分别控制训练前、训练后的验证。 |

@@ -47,6 +47,18 @@ def pytrio_option_help(name: str) -> str:
     return help_text
 
 
+def _positive_int(value: str) -> int:
+    """Parse a positive integer for CLI fields that cannot be disabled."""
+
+    try:
+        parsed = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("value must be a positive integer") from error
+    if str(parsed) != value.strip() or parsed < 1:
+        raise argparse.ArgumentTypeError("value must be a positive integer")
+    return parsed
+
+
 SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     **PYTRIO_OPTION_ROUTES,
     "base_model": ("model", "name"),
@@ -70,6 +82,8 @@ SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "eval_max_examples": ("valid_dataset", "max_examples"),
     "batch_size": ("training", "batch_size"),
     "max_steps": ("training", "max_steps"),
+    "epochs": ("training", "epochs"),
+    "epochs": ("training", "epochs"),
     "seed": ("training", "seed"),
     "learning_rate": ("optimizer", "learning_rate"),
     "adam_beta1": ("optimizer", "beta1"),
