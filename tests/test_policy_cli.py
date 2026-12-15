@@ -47,6 +47,19 @@ def invoke(*args):
 
 
 class PolicyConfigTests(unittest.TestCase):
+    def test_misspelled_resource_or_field_fails_before_service_creation(self):
+        for args in (["infer", "--prompt", "hi"], ["eval", "--benchmark", "gsm8k"],
+                     ["agent", "probe"]):
+            for key in ("service_sesion.display_name", "service_session.dispay_name",
+                        "training_run.descripton"):
+                with self.subTest(args=args, key=key), patch("pytrio.ServiceClient") as service:
+                    code, _, error = invoke(
+                        *args, "--base-model", "model", "--print-config", "--set", f"pytrio.{key}=demo"
+                    )
+                    self.assertNotEqual(code, 0)
+                    self.assertIn("pytrio." + key.split(".")[0], error)
+                    service.assert_not_called()
+
     def test_help_separates_infer_and_eval(self):
         status, output, _ = invoke("--help")
         self.assertEqual(status, 0)
@@ -221,8 +234,14 @@ class TextInferTests(unittest.TestCase):
 
         service = Service()
         service.sampler.get_tokenizer = _Tokenizer
-        with patch("pytrio.ServiceClient", return_value=service):
-            code, output, error = invoke("infer", "--base-model", "base", "--prompt", "hello")
+        with patch("pytrio.ServiceClient", return_value=service) as factory:
+            code, output, error = invoke(
+                "infer", "--base-model", "base", "--prompt", "hello",
+                "--set", "pytrio.service_session.display_name=overridden",
+                "--service-session-display-name", "Test inference",
+                "--set", "pytrio.training_run.description=ignored",
+            )
+        factory.assert_called_once_with(display_name="Test inference")
         self.assertEqual(code, 0, error)
         self.assertEqual(json.loads(output)["generations"][0]["text"], "answer")
         self.assertEqual(json.loads(error)["status"], "completed")
@@ -344,12 +363,12 @@ class TextEvalTests(unittest.TestCase):
             )
             output_dir = Path(directory, "run")
             with (
-                patch("pytrio.ServiceClient", return_value=service),
+                patch("pytrio.ServiceClient", return_value=service) as factory,
                 patch("triotune.cli.agent.PPOTrainer") as ppo_trainer,
                 patch("triotune.cli.agent.OPDTrainer") as opd_trainer,
             ):
                 status, _, error = invoke(
-                    "eval",
+                    "eval", "--service-session-description", "Test evaluation",
                     "--base-model",
                     "base",
                     "--dataset",
@@ -362,6 +381,7 @@ class TextEvalTests(unittest.TestCase):
                     str(output_dir),
                 )
             self.assertEqual(status, 0, error)
+            factory.assert_called_once_with(description="Test evaluation")
             predictions = [
                 json.loads(line)
                 for line in (output_dir / "predictions.jsonl").read_text().splitlines()

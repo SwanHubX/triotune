@@ -402,7 +402,7 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.training.optim_calls, 2)
         self.assertEqual(self.service.training.events.count("forward"), 2)
         self.assertEqual(self.service.training.events.count("save"), 1)
-        self.assertEqual(state.checkpoint_path, "checkpoint://opd-step-00000002")
+        self.assertEqual(state.checkpoint_path, "checkpoint://opd-trainer-step-00000002")
         paths = trainer._artifacts.paths
         self.assertEqual(paths.run_dir.parent.name, "agent-opd")
         self.assertTrue(paths.episodes.is_file())

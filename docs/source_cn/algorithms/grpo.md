@@ -9,6 +9,8 @@ Triotune 使用同一个异步 PPOTrainer 运行 GRPO 算法：选择配置预�
 
 ## 运行示例
 
+在训练命令中添加 `--train-checkpoint-display-name "grpo-{component}-{step:08d}"`，即可按组件和步数命名 Train checkpoint。详见[资源名称配置](../interfaces/configuration.md)。
+
 ### 环境安装
 
 在仓库根目录按[安装指南](../get-started/installation.md)准备依赖并登录 PyTRIO。训练还需要配置模型的访问权限。

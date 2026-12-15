@@ -14,7 +14,7 @@ import yaml
 from triotune.api import CheckpointConfig, DPOConfig, OPDConfig, PPOConfig, SFTConfig
 from triotune.agentrl import AgentConfig
 from triotune.cli.agent import OPTIONS as AGENT_OPTIONS
-from triotune.cli.config import build_sft_config, render_config
+from triotune.cli.config import PYTRIO_OPTION_ROUTES, build_sft_config, render_config
 from triotune.cli.eval import EvalConfig, _OPTIONS as EVAL_OPTIONS
 from triotune.utils.cli.eval_config import resolve_evaluation
 from triotune.cli.infer import InferConfig, _OPTIONS as INFER_OPTIONS
@@ -169,6 +169,34 @@ def _trainer_args(path, algorithm, option, value):
 
 
 class CLIParameterMatrixTests(unittest.TestCase):
+    def test_file_labels_are_optional_and_dedicated_flags_win_over_flat_aliases(self):
+        parser = build_parser()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.yaml"
+            for command in (["sft"], ["rl", "train"], ["agent", "train"]):
+                def resolve(*flags):
+                    ns = parser.parse_args([*command, "--base-model", "model", *flags])
+                    if command == ["sft"]:
+                        return build_sft_config(ns)
+                    return resolve_settings(ns, agent=command[0] == "agent")[0]
+
+                with self.subTest(command=command):
+                    values = {"training_run_display_name": "file",
+                              "pytrio": {"training_run": {"description": "kept"}}}
+                    path.write_text(yaml.safe_dump({"trainer": values} if command[0] == "agent" else values))
+                    args = ["--config", str(path)]
+                    self.assertEqual(resolve(*args).training_run_display_name, "file")
+                    if command != ["sft"]:
+                        args += ["--set", "training_run_display_name=alias"]
+                        self.assertEqual(resolve(*args).training_run_display_name, "alias")
+                    flags = ["--training-run-display-name", "SFT demo"]
+                    self.assertEqual(resolve(*flags).training_run_display_name, "SFT demo")
+                    self.assertEqual(resolve(*args, *flags).pytrio.training_run.metadata_kwargs(),
+                                     {"display_name": "SFT demo", "description": "kept"})
+                    path.write_text("training_run_display_name: flat\npytrio: {training_run: {display_name: nested}}\n")
+                    with self.assertRaisesRegex(ValueError, "training_run_display_name"):
+                        resolve(*args)
+
     def test_every_sft_option_builds_a_typed_configuration(self):
         parser = build_parser()
         option_parser = _subparser(parser, ("sft",))
@@ -190,7 +218,10 @@ class CLIParameterMatrixTests(unittest.TestCase):
                             namespace = parser.parse_args(args)
                         config = build_sft_config(namespace)
                         self.assertIsInstance(config, SFTConfig)
-                        if action.dest in {"display_name", "description"}:
+                        if action.dest in PYTRIO_OPTION_ROUTES:
+                            _, resource, key = PYTRIO_OPTION_ROUTES[action.dest]
+                            self.assertEqual(getattr(config.pytrio, resource).metadata_kwargs(), {key: value})
+                        elif action.dest in {"display_name", "description"}:
                             self.assertEqual(config.checkpoint.metadata_kwargs(), {action.dest: value})
 
     def test_every_rl_and_agent_train_option_builds_typed_configs(self):
@@ -228,12 +259,56 @@ class CLIParameterMatrixTests(unittest.TestCase):
                                 if namespace.algorithm == "opd"
                                 else PPOConfig,
                             )
-                            if action.dest in {"display_name", "description"}:
+                            if action.dest in PYTRIO_OPTION_ROUTES:
+                                _, resource, key = PYTRIO_OPTION_ROUTES[action.dest]
+                                self.assertEqual(getattr(config.pytrio, resource).metadata_kwargs(), {key: value})
+                            elif action.dest in {"display_name", "description"}:
                                 self.assertEqual(config.checkpoint.metadata_kwargs(), {action.dest: value})
                             elif action.dest == "sampler_enabled":
                                 self.assertTrue(config.checkpoint.sampler.enabled)
                             elif action.dest == "sampler_save_steps":
                                 self.assertEqual(config.checkpoint.sampler.save_every, int(value))
+
+    def test_pytrio_options_and_precedence(self):
+        parser = build_parser()
+        resources = ("service_session", "training_run", "train_checkpoint", "sampler_weights")
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / "config.yaml"
+            file.write_text(yaml.safe_dump({"pytrio": {
+                key: {"display_name": "YAML", "description": "note"} for key in resources
+            }}))
+            for path in (("sft",), ("rl", "train"), ("agent", "train")):
+                help_text = _subparser(parser, path).format_help()
+
+                def resolve(*flags):
+                    ns = parser.parse_args([*path, "--base-model", "model", "--print-config", *flags])
+                    if path == ("sft",):
+                        return build_sft_config(ns)
+                    agent = path[0] == "agent"
+                    return resolve_settings(ns, agent=agent, options=AGENT_OPTIONS if agent else None)[0]
+
+                self.assertNotIn("pytrio", yaml.safe_load(render_config(resolve())))
+                for resource in resources:
+                    for key in ("display_name", "description"):
+                        flag = "--" + f"{resource}_{key}".replace("_", "-")
+                        with self.subTest(path=path, flag=flag):
+                            self.assertIn(flag + " TEXT", help_text)
+                            with self.assertRaisesRegex(ValueError, "non-empty"):
+                                resolve(flag, "  ")
+                            args = ["--config", str(file)]
+                            if path != ("sft",):
+                                args += ["--set", f"pytrio.{resource}.{key}=override"]
+                                self.assertEqual(getattr(getattr(resolve(*args).pytrio, resource), key), "override")
+                            text = "中文 名称 {step:08d}" if resource in resources[2:] else "中文 名称"
+                            legacy = ["--" + key.replace("_", "-"), "legacy"]
+                            explicit = [flag, "first", flag, text]
+                            for options in (legacy + explicit, explicit + legacy):
+                                config = resolve(*args, *options)
+                                preview = yaml.safe_load(render_config(config))
+                                self.assertEqual(preview["pytrio"][resource][key], text)
+                                self.assertFalse(config.checkpoint.sampler.enabled)
+                                if resource == "service_session":
+                                    self.assertEqual(config.session_kwargs()[key], text)
 
     def test_training_metadata_defaults_and_overrides(self):
         parser = build_parser()

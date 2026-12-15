@@ -212,6 +212,8 @@ async def main(argv: list[str] | None = None) -> None:
     validate_data_settings(data)
 
     opd = dict(settings["opd"])
+    if "pytrio" in settings:
+        opd["pytrio"] = settings["pytrio"]
     for option, field in (
         ("steps", "max_steps"), ("batch_size", "batch_size"), ("group_size", "num_generations"),
         ("max_tokens", "max_completion_length"), ("max_length", "max_length"),

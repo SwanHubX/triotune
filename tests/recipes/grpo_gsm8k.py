@@ -60,6 +60,9 @@ import swanlab
 from datasets import Dataset, load_dataset
 from tqdm import tqdm
 
+from triotune.utils.config import load_pytrio_config
+from triotune.utils.checkpoint import weight_metadata
+
 LOSS_FNS = ("importance_sampling", "ppo")
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATA_FILE = REPOSITORY_ROOT / "data" / "gsm8k_train.jsonl"
@@ -88,6 +91,7 @@ class Arguments:
     swanlab_project: str
     workspace: str
     exp_name: str | None = None
+    pytrio_config: str | None = None
 
     def __post_init__(self) -> None:
         if self.steps < 1 or self.batch_size < 1 or self.max_tokens < 1 or self.lora_rank < 1:
@@ -162,9 +166,11 @@ def parse_args() -> Arguments:
     parser.add_argument("--swanlab-project", default="cookbook-grpo-test", help="SwanLab project")
     parser.add_argument("--workspace", default="pytrio", help="SwanLab 组织或工作空间")
     parser.add_argument("--exp-name", help="SwanLab 实验名称；默认按训练参数自动生成")
+    parser.add_argument("--pytrio-config", help="YAML file with a pytrio resource metadata section.")
     args = parser.parse_args()
 
     return Arguments(
+        pytrio_config=args.pytrio_config,
         base_model=args.base_model,
         data_file=args.data_file,
         lora_rank=args.lora_rank,
@@ -585,8 +591,10 @@ def main(config: Arguments) -> None:
         )
 
     print("Creating PyTRIO clients...")
-    service_client = trio.ServiceClient()
+    resources = load_pytrio_config(config.pytrio_config)
+    service_client = trio.ServiceClient(**resources.service_session.metadata_kwargs())
     training_client = service_client.create_lora_training_client(
+        **resources.training_run.metadata_kwargs(),
         base_model=config.base_model,
         rank=config.lora_rank,
         seed=config.seed,
@@ -705,7 +713,8 @@ def main(config: Arguments) -> None:
 
         print("Saving final LoRA weights for sampler...")
         final_weights = training_client.save_weights_for_sampler(
-            name=run_name
+            name=run_name,
+            **weight_metadata(resources.sampler_weights, "grpo", effective_steps, final=True),
         ).result()
         print(f"Saved weights name: {run_name}, path: {final_weights.path}")
         run_time = time.perf_counter() - run_started

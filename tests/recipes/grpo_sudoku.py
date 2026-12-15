@@ -47,6 +47,9 @@ import swanlab
 from datasets import Dataset, load_dataset
 from tqdm import tqdm
 
+from triotune.utils.config import load_pytrio_config
+from triotune.utils.checkpoint import weight_metadata
+
 LOSS_FNS = ("importance_sampling", "ppo")
 ANSWER_PATTERN = re.compile(
     r"^<think>[\s\S]*?</think>\s*<answer>([\s\S]*?)</answer>$"
@@ -136,6 +139,7 @@ class Arguments:
     swanlab_project: str
     run_name: str | None
     print_samples: bool
+    pytrio_config: str | None = None
 
 
 @dataclass(slots=True)
@@ -248,6 +252,7 @@ def parse_args() -> Arguments:
         default=True,
         help="每步打印第一条模型回答",
     )
+    parser.add_argument("--pytrio-config", help="YAML file with a pytrio resource metadata section.")
     args = parser.parse_args()
 
     positive_values = {
@@ -270,6 +275,7 @@ def parse_args() -> Arguments:
         parser.error("--temperature 不能小于 0")
 
     return Arguments(
+        pytrio_config=args.pytrio_config,
         base_model=args.base_model,
         data_file=args.data_file.expanduser().resolve(),
         difficulty=args.difficulty,
@@ -741,8 +747,10 @@ def main(config: Arguments) -> None:
     run_name = build_run_name(config, effective_steps)
     print(f"Loaded {len(train_data)} training examples; run name: {run_name}")
 
-    service_client = trio.ServiceClient()
+    resources = load_pytrio_config(config.pytrio_config)
+    service_client = trio.ServiceClient(**resources.service_session.metadata_kwargs())
     training_client = service_client.create_lora_training_client(
+        **resources.training_run.metadata_kwargs(),
         base_model=config.base_model,
         rank=config.lora_rank,
         seed=config.seed,
@@ -903,7 +911,10 @@ def main(config: Arguments) -> None:
             )
 
         print("Saving final LoRA weights for sampler...")
-        final_weights = training_client.save_weights_for_sampler(name=run_name).result()
+        final_weights = training_client.save_weights_for_sampler(
+            name=run_name,
+            **weight_metadata(resources.sampler_weights, "grpo", effective_steps, final=True),
+        ).result()
         print(f"Saved weights name: {run_name}, path: {final_weights.path}")
     except BaseException as error:
         if swanlab_run is not None:

@@ -344,6 +344,7 @@ class DataTests(unittest.TestCase):
 
     def test_config_reuses_existing_gigpo_contract_and_rejects_conflicts(self):
         experiment = load_experiment(CONFIG, steps=1, algorithm="gigpo")
+        self.assertEqual(experiment.trainer.algorithm_name, "gigpo")
         self.assertEqual(experiment.trainer.max_steps, 1)
         self.assertFalse(experiment.trainer.use_critic)
         self.assertIsNone(experiment.trainer.adv_norm)

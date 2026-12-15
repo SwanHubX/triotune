@@ -63,6 +63,8 @@ The PPO and GRPO examples use the same GSM8K JSONL format, with at least `messag
 
 ### Start Training
 
+Add `--train-checkpoint-display-name "ppo-{component}-{step:08d}"` to the TrioTune training command to label Train checkpoints by component and step. See [resource naming](../interfaces/configuration.md).
+
 ```bash
 uv run python examples/ppo/gsm8k_ppo.py \
   --config examples/ppo/gsm8k_ppo_args.yaml

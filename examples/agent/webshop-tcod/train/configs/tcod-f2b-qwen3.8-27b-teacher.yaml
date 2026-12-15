@@ -37,6 +37,12 @@ trainer:
   optimizer:
     learning_rate: 0.000001
     grad_clip_norm: 1.0
+  pytrio:
+    service_session: {display_name: null, description: null}
+    training_run: {display_name: null, description: null}
+    train_checkpoint: {display_name: null, description: null}
+    sampler_weights: {display_name: null, description: null}
+
   checkpoint:
     save_every: 20
     state_dir: $PROJECT_ROOT/output/webshop-opd/train/tcod-f2b-qwen3.5-4b-qwen3.8-27b-k1-g4-s200-b16-t15-eval1-e20-lr1e-6-kl1-seed42/state

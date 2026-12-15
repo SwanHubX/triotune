@@ -7,6 +7,8 @@ SFT 学习 GSM8K 的标准解答，并屏蔽题目部分的训练损失。首次
 
 ## 运行示例
 
+在训练命令中添加 `--train-checkpoint-display-name "sft-{component}-{step:08d}"`，即可按组件和步数命名 Train checkpoint。详见[资源名称配置](../interfaces/configuration.md)。
+
 ### 环境安装
 
 在仓库根目录按[安装指南](../get-started/installation.md)准备依赖并登录 PyTRIO。训练还需要配置模型的访问权限。

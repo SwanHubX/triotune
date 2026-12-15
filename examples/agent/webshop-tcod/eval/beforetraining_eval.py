@@ -54,6 +54,7 @@ from triotune.utils.asyncio_compat import (
     gather_cancel_on_error,
     timeout,
 )
+from triotune.api import PyTRIOConfig
 from triotune.utils.config import load_yaml_config
 from triotune.utils.token_usage import compute_sample_tokens
 
@@ -124,6 +125,7 @@ class Experiment:
     environment_seed: int
     evaluation: EvaluationSettings
     output_dir: Path
+    pytrio: PyTRIOConfig = field(default_factory=PyTRIOConfig)
 
 
 def load_experiment(path: Path) -> Experiment:
@@ -131,6 +133,7 @@ def load_experiment(path: Path) -> Experiment:
     unknown = set(values) - {
         "model",
         "role",
+        "pytrio",
         "data",
         "environment",
         "evaluation",
@@ -188,6 +191,7 @@ def load_experiment(path: Path) -> Experiment:
         seed,
         EvaluationSettings(**values.get("evaluation", {})),
         resolve(output),
+        PyTRIOConfig.for_sampling(values.get("pytrio", {})),
     )
 
 
@@ -539,7 +543,9 @@ async def run(experiment):
             goal_indices=[row["goal_index"] for row in rows],
             metric_definition=f"Pass@{experiment.evaluation.pass_k} = fraction of tasks with at least one success in {experiment.evaluation.pass_k} independent attempts; success = terminal WebShop score exactly 1.",
         )
-        service = await asyncio.to_thread(pytrio.ServiceClient)
+        service = await asyncio.to_thread(
+            pytrio.ServiceClient, **experiment.pytrio.service_session.metadata_kwargs()
+        )
         client = await call_async(
             service, "create_sampling_client", base_model=experiment.model
         )

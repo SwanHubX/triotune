@@ -142,6 +142,7 @@ def load_experiment(
         actor.pop("adv_norm", None)
     # GiGPO uses a critic-free actor while its provider supplies full advantages.
     if selected == "gigpo":
+        trainer_values.setdefault("algorithm_name", "gigpo")
         actor = trainer_values.setdefault("actor", {})
         actor.setdefault("reward_norm", None)
         actor.setdefault("adv_norm", None)
@@ -439,7 +440,7 @@ async def run(args) -> dict:
                 raise ValueError(
                     "Not enough task rows for max_steps * batch_size; increase data.train_epochs."
                 )
-            service = await asyncio.to_thread(pytrio.ServiceClient)
+            service = await asyncio.to_thread(pytrio.ServiceClient, **config.session_kwargs())
             if experiment.continuation and args.mode not in {"train", "probe"}:
                 raise ValueError(
                     "continuation is supported in train and probe modes only."

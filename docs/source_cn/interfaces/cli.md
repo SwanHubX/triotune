@@ -340,7 +340,37 @@ Agent eval 要求 workflow 提供 scorer/verifier，按 task/episode 统计 succ
 
 ## 数据、checkpoint 与输出注意事项
 
-- `sft`、`rl train` 和 `agent train` 的所有算法均支持 `--display-name TEXT` 和 `--description TEXT`，使用时需要 PyTRIO 0.2.12 或更高版本。填写的值同时用于 PyTRIO 服务会话、Train checkpoint 和持久 sampler 权重。也可以在 YAML 中设置 `checkpoint.display_name` 和 `checkpoint.description`。省略的字段由 PyTRIO 按默认行为处理。
+### PyTRIO 资源参数
+
+`sft`、`rl train` 和 `agent train` 均支持以下八个独立文本参数，设置时需要 PyTRIO 0.2.12 或更高版本。`--print-config` 保留模板原文。只填写 sampler 名称不会开启导出。
+
+~~~bash
+triotune sft \
+  --service-session-display-name "SFT session" \
+  --service-session-description "GSM8K experiment" \
+  --training-run-display-name "GSM8K run" \
+  --training-run-description "First run" \
+  --train-checkpoint-display-name "{algorithm}-{component}-{step:08d}" \
+  --train-checkpoint-description "Weights and optimizer" \
+  --sampler-enabled true \
+  --sampler-weights-display-name "{algorithm}-sample-{phase}-{step}" \
+  --sampler-weights-description "Inference weights" \
+  --print-config
+~~~
+
+可直接在 `config.yaml` 设置名称，使用文件时无需在命令行重复填写。也可以单独传入 `--training-run-display-name "SFT demo"`。专用长参数只覆盖同名字段，其他字段保留文件中的值。扁平别名与嵌套字段在同一文件中不能重复指定。
+
+~~~yaml
+pytrio:
+  training_run:
+    display_name: SFT demo
+    description: 第一轮实验
+~~~
+
+专用参数优先于 RL 和 Agent 的 `--set`，后者优先于文件。重复传入同一长参数时取最后一次。旧 `--display-name` 和 `--description` 仅为会话和两类权重补充缺失字段。推理、评测和在线探测可用 `--service-session-display-name` 和 `--service-session-description`。这些命令检查所有资源和字段的拼写，只发送会话信息。[资源映射与模板](configuration.md)
+
+### 数据与保存
+
 - 数据源支持本地文件、Hugging Face、ModelScope 和 registry alias；SFT/RL 的数据参数说明见[数据集文档](../guides/datasets.md)。列映射始终是 source_column -> target_column。
 - SFT 和 RL trainer 的 --resume-from 可接收完整状态 manifest 或 PyTRIO Train URI；Agent 恢复需要包含 loop 状态的 manifest。eval、infer、live probe 的 --checkpoint 指 trio:// sampler checkpoint。这些 checkpoint 用途不同。
 - Agent task rows 必须符合 workflow 输入 schema；文本 prompt rows 和 DPO preference rows 不能直接替代 Agent task payload。RL/Agent CLI 会在创建训练 client 前检查基本数据契约。

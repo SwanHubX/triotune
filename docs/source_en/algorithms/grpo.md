@@ -11,6 +11,8 @@ are listed in the [configuration table](#core-configuration-parameters). For the
 
 ## Example Usage
 
+Add `--train-checkpoint-display-name "grpo-{component}-{step:08d}"` to the TrioTune training command to label Train checkpoints by component and step. See [resource naming](../interfaces/configuration.md).
+
 ### Environment Setup
 
 From the repository root, follow the [installation guide](../get-started/installation.md) to install dependencies and authenticate with PyTRIO. Training also requires access to the configured model.

@@ -42,6 +42,7 @@ def main() -> None:
     args = parser.parse_args()
 
     settings = load_yaml_config(args.config)
+    settings.setdefault("algorithm_name", "grpo")
     config = PPOConfig(**settings)
     bundle = load_dataset_bundle(config.data, seed=config.training.seed)
     if bundle.train is None:

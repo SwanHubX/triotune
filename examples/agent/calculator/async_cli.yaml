@@ -18,6 +18,12 @@ agent:
     max_turns: 6
 workflow:
   factory: examples.agent.calculator.agent:calculator_workflow
+pytrio:
+  service_session: {display_name: null, description: null}
+  training_run: {display_name: null, description: null}
+  train_checkpoint: {display_name: null, description: null}
+  sampler_weights: {display_name: null, description: null}
+
 checkpoint:
   state_dir: ../../../output/calculator-agent-async/state
   save_every: 0

@@ -136,7 +136,7 @@ The final CLI JSON and the Python output should both show global_step as 1. Chec
 
 Setting checkpoint.save_every to 0 disables periodic Train saves. Successful completion still saves the final Train checkpoint. With checkpoint.sampler enabled, its save_every value of 0 exports weights once at successful completion. The default run directory is under output/sft/, where you can inspect config.json, run.json, and result.json. [Save and resume training](../guides/checkpoint-resume.md) · [Run artifacts and metrics](../guides/logging-and-metrics.md)
 
-With PyTRIO 0.2.12 or newer, use --display-name and --description in the CLI, or set display_name and description under checkpoint in YAML or Python, to identify the session and checkpoints in PyTRIO. [Naming and export examples](../guides/checkpoint-resume.md)
+With PyTRIO 0.2.12 or newer, add `--training-run-display-name "GSM8K SFT"` and `--sampler-weights-display-name "demo-{step:08d}"` to the training command. These label the parent run and its exported weights. [Naming and export examples](../guides/checkpoint-resume.md)
 
 ## Generate with the exported checkpoint
 

@@ -187,7 +187,8 @@ async def compare(recipe, output, report):
     report["probe"] = probe
     report["phase"] = "model_and_optimizer_probes"
     report["components"] = {}
-    service = await asyncio.to_thread(baseline.pytrio.ServiceClient)
+    service = await asyncio.to_thread(baseline.pytrio.ServiceClient, **full.args.session_kwargs())
+    run_metadata = full.args.pytrio.training_run.metadata_kwargs()
     for name in full_clients:
         component = "actor" if name == "policy" else name
         algorithm = continuous["manifest"]["algorithm"]
@@ -200,7 +201,7 @@ async def compare(recipe, output, report):
         ]
         controls = [
             await call_async(
-                service, "create_training_client_from_state_with_optimizer", path=uri
+                service, "create_training_client_from_state_with_optimizer", path=uri, **run_metadata
             )
             for uri in control_uris
         ]
@@ -221,7 +222,7 @@ async def compare(recipe, output, report):
                 await call_async(
                     service,
                     "create_training_client_from_state_with_optimizer",
-                    path=uri,
+                    path=uri, **run_metadata,
                 )
                 for uri in replica_uris
             ]
@@ -240,7 +241,7 @@ async def compare(recipe, output, report):
         right_uri = tail["manifest"]["components"][component]["uri"]
         clones = [
             await call_async(
-                service, "create_training_client_from_state_with_optimizer", path=uri
+                service, "create_training_client_from_state_with_optimizer", path=uri, **run_metadata
             )
             for uri in (left_uri, right_uri)
         ]

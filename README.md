@@ -86,7 +86,7 @@ uv run trio login
 
 TensorBoard, OpenAI integration, and the ReViSQL environment each have their own extras. [Installation and optional dependencies](./docs/source_en/get-started/installation.md)
 
-Starting with PyTRIO 0.2.12, you can set display_name and description when creating a service session, a TrainingRun, or sampler weights to make each resource easier to identify in PyTRIO.
+Starting with PyTRIO 0.2.12, you can set display_name and description when creating a service session, a TrainingRun, a Train checkpoint, or sampler weights to make each resource easier to identify in PyTRIO.
 
 ### Supported models
 
@@ -198,15 +198,17 @@ training_client = service.create_lora_training_client(
 )
 ```
 
-With PyTRIO 0.2.12 or newer, every training algorithm available through sft, rl train, and agent train supports --display-name and --description for the PyTRIO service session. Omit these flags to use PyTRIO's defaults.
+With PyTRIO 0.2.12 or newer, `sft`, `rl train` and `agent train` can label the service session, TrainingRun, Train checkpoint and sampler weights independently. This example names the session and run separately and includes the step in each saved checkpoint label. [Resource settings and default names](./docs/source_en/interfaces/configuration.md)
 
 ```bash
 uv run triotune sft \
   --base-model Qwen/Qwen3.5-4B \
   --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
   --max-steps 1 \
-  --display-name "SFT demo" \
-  --description "One update on sample data"
+  --service-session-display-name "SFT session" \
+  --training-run-display-name "SFT demo" \
+  --training-run-description "One update on sample data" \
+  --train-checkpoint-display-name "{algorithm}-{step:08d}"
 ```
 
 ### Reinforcement learning

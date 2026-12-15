@@ -523,8 +523,8 @@ class OPDTrainerTests(unittest.TestCase):
         self.assertEqual(state.global_step, 2)
         self.assertEqual([sampler.version for sampler in self.service.training.samplers], [0, 1])
         self.assertEqual(self.service.training.samplers[1].requests[0][1].seed, 12)
-        self.assertEqual(self.service.training.saved, ["opd-step-00000002"])
-        self.assertEqual(state.checkpoint_path, "checkpoint://opd-step-00000002")
+        self.assertEqual(self.service.training.saved, ["opd-trainer-step-00000002"])
+        self.assertEqual(state.checkpoint_path, "checkpoint://opd-trainer-step-00000002")
 
     def test_empty_dataset_and_step_limits(self):
         trainer = self.trainer()
@@ -534,7 +534,7 @@ class OPDTrainerTests(unittest.TestCase):
         trainer = self.trainer(max_steps=1, batch_size=1, save_every=1)
         trainer.train_dataset = [{"messages": "P"}] * 3
         self.assertEqual(trainer.train().global_step, 1)
-        self.assertEqual(self.service.training.saved, ["opd-step-00000001"])
+        self.assertEqual(self.service.training.saved, ["opd-trainer-step-00000001"])
 
     def test_invalid_prompts_fail_before_snapshot(self):
         for rows in ([], [{}], [{"messages": []}], [{"messages": [-1]}], [{"messages": "LONG"}]):

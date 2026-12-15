@@ -1,11 +1,20 @@
 # Checkpoint configuration fixture for SFT, DPO, OPD, PPO/GRPO and AgentRL.
-# Copy this checkpoint mapping into the trainer configuration in your own YAML.
+# Copy these mappings into the trainer configuration in your own YAML.
+pytrio:
+  # Null lets PyTRIO name the session and run. Metadata requires PyTRIO >= 0.2.12.
+  service_session: {display_name: null, description: null}
+  training_run: {display_name: null, description: null}
+  # Null keeps step-based names. Try "{algorithm}-{component}-{step:08d}".
+  train_checkpoint: {display_name: null, description: null}
+  sampler_weights: {display_name: null, description: null}
+
 checkpoint:
   # Train checkpoints: weights + optimizer state, with the existing save policy.
   save_every: 0
   state_dir: null
   resume_from: null
   weights_from: null
+  # Legacy fallbacks for session and saved weights only.
   display_name: null
   description: null
   # Playground exports: actor/student weights, independently scheduled.

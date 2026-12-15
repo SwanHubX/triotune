@@ -153,11 +153,12 @@ async def run(args) -> dict:
             renderer=agent_config.renderer,
         )
     else:
-        service = await asyncio.to_thread(pytrio.ServiceClient)
+        service = await asyncio.to_thread(pytrio.ServiceClient, **config.session_kwargs())
         training_client = None
         if args.checkpoint:
             training_client = await call_async(
-                service, "create_training_client_from_state", path=args.checkpoint
+                service, "create_training_client_from_state", path=args.checkpoint,
+                **config.pytrio.training_run.metadata_kwargs(),
             )
         train_rows = generated_rows(data.train_tasks, split="train", seed=data.seed)
         eval_rows = generated_rows(data.eval_tasks, split="eval", seed=data.seed)

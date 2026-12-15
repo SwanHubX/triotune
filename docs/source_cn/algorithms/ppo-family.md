@@ -63,6 +63,8 @@ PPO 示例与 GRPO 示例共用 GSM8K JSONL 格式，每行至少包含 `message
 
 ### 启动训练
 
+在训练命令中添加 `--train-checkpoint-display-name "ppo-{component}-{step:08d}"`，即可按组件和步数命名 Train checkpoint。详见[资源名称配置](../interfaces/configuration.md)。
+
 ```bash
 uv run python examples/ppo/gsm8k_ppo.py \
   --config examples/ppo/gsm8k_ppo_args.yaml

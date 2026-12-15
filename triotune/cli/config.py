@@ -17,7 +17,7 @@ from typing import Any
 
 import yaml
 
-from ..api.cli_args import SFTConfig
+from ..api.cli_args import BaseTrainerConfig, SFTConfig
 from ..utils.config import load_yaml_config
 
 
@@ -32,7 +32,23 @@ def _boolean(value: str) -> bool:
     raise argparse.ArgumentTypeError("value must be true or false")
 
 
+PYTRIO_OPTION_ROUTES = {
+    key: route for key, route in BaseTrainerConfig._COMMON_ROUTES.items()
+    if route[0] == "pytrio"
+}
+
+
+def pytrio_option_help(name: str) -> str:
+    _, resource, key = PYTRIO_OPTION_ROUTES[name]
+    target = resource.replace("_", " ")
+    help_text = f"{key.replace('_', ' ').capitalize()} for PyTRIO {target}."
+    if key == "display_name" and resource in {"train_checkpoint", "sampler_weights"}:
+        help_text += " Templates support {algorithm}, {step}, {phase} and {component}."
+    return help_text
+
+
 SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
+    **PYTRIO_OPTION_ROUTES,
     "base_model": ("model", "name"),
     "lora_rank": ("model", "lora_rank"),
     "dataset": ("train_dataset", "path"),
@@ -255,11 +271,21 @@ def load_settings(path: Path) -> dict[str, Any]:
     return deepcopy(settings)
 
 
+def normalize_pytrio_options(settings: dict[str, Any]) -> None:
+    """Resolve flat aliases before a higher-priority source overlays the file."""
+    for alias, route in PYTRIO_OPTION_ROUTES.items():
+        if alias in settings:
+            resource = _nested_value(settings, route[:-1])
+            if isinstance(resource, Mapping) and route[-1] in resource:
+                raise ValueError(f"Specify only one of {alias} and {'.'.join(route)}.")
+            _set_nested(settings, route, settings.pop(alias))
+
+
 def apply_overrides(settings: dict[str, Any], overrides: Sequence[str]) -> None:
     """Apply ordered dotted configuration overrides with YAML value types."""
     for override in overrides:
         key, separator, value = override.partition("=")
-        route = key.split(".")
+        route = PYTRIO_OPTION_ROUTES.get(key, key.split("."))
         if not separator or any(not part for part in route):
             raise ValueError(f"Expected --set SECTION.KEY=VALUE, got {override!r}.")
         _set_nested(settings, route, yaml.safe_load(value))
@@ -280,6 +306,7 @@ def load_sft_settings(path: Path) -> dict[str, Any]:
     """
 
     result = load_settings(path)
+    normalize_pytrio_options(result)
     _resolve_file_paths(result, path.parent)
     return result
 
@@ -363,6 +390,10 @@ def render_config(config, **sections: Any) -> str:
         return value
 
     payload = public(asdict(config))
+    for resource, fields in payload.pop("pytrio", {}).items():
+        explicit = {key: value for key, value in fields.items() if value is not None}
+        if explicit:
+            payload.setdefault("pytrio", {})[resource] = explicit
     checkpoint = payload.get("checkpoint", {})
     for name in ("display_name", "description"):
         if checkpoint.get(name) is None:

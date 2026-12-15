@@ -15,7 +15,7 @@ from .policy_data import load_policy_rows
 from .eval_benchmarks import TEXT_BENCHMARKS
 from .evaluators import build_evaluator
 from .policy_output import PolicyOutput, SuiteOutput
-from .policy_runtime import open_policy
+from .policy_runtime import open_configured_policy
 
 
 class _BenchmarkError(Exception):
@@ -261,7 +261,7 @@ async def _run_with_policy(config, output, policy, rows, evaluator, *, evaluate,
 async def _execute(config, output, prompt, evaluator_factory, evaluate):
     rows, provenance = load_policy_rows(config, prompt=prompt)
     rows, evaluator = _prepare(config, output, rows, provenance, evaluator_factory)
-    async with open_policy(config.model, config.sampling) as policy:
+    async with open_configured_policy(config) as policy:
         await _run_with_policy(config, output, policy, rows, evaluator, evaluate=evaluate)
 
 
@@ -381,7 +381,7 @@ async def run_evaluation(items, rendered):
         item = items[0]
         with PolicyOutput(first, item.rendered, evaluate=True).open() as writer:
             rows, evaluator = await _prepare_evaluation(item, writer)
-            async with open_policy(first.model, first.sampling) as policy:
+            async with open_configured_policy(first) as policy:
                 await _run_with_policy(first, writer, policy, rows, evaluator, evaluate=True)
         metrics = {item.name: writer.metrics} if writer.metrics is not None else {}
         return writer.meta["status"], {item.name: writer.summary()}, metrics
@@ -396,7 +396,7 @@ async def run_evaluation(items, rendered):
                     with _benchmark_errors(item.continue_on_error):
                         rows, evaluator = await _prepare_evaluation(item, writer)
                     if policy is None:
-                        policy = await resources.enter_async_context(open_policy(first.model, first.sampling))
+                        policy = await resources.enter_async_context(open_configured_policy(first))
                     await _run_with_policy(
                         item.config, writer, policy, rows, evaluator,
                         evaluate=True, continue_on_error=item.continue_on_error,

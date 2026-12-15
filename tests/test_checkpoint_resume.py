@@ -656,7 +656,7 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
                 actor_saved.set()
                 return result
 
-            async def fail_critic_save(critic, step):
+            async def fail_critic_save(critic, step, *, final=False):
                 await actor_saved.wait()
                 raise RuntimeError("critic save failed")
 
@@ -698,7 +698,7 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
                         def sampler_due(step, *, final=False):
                             return step == 2
 
-                        async def fail_sampler_save(*args):
+                        async def fail_sampler_save(*args, **kwargs):
                             raise RuntimeError("sampler export failed")
 
                         stack.enter_context(

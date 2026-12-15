@@ -9,14 +9,24 @@ from pathlib import Path
 import yaml
 
 from ...agentrl import AgentConfig
-from ...api.cli_args import DatasetConfig, _integer, _non_empty_string, _positive, _probability
+from ...api.cli_args import DatasetConfig, PyTRIOConfig, _integer, _non_empty_string, _positive, _probability
 from ...dataset.registry import load_dataset_registry
 from ...dataset.sources import _resolve_config
 from ...cli.agent import OPTIONS as AGENT_OPTIONS
-from ...cli.config import _config_path, _resolve_file_paths, _set_nested, apply_overrides, load_settings, render_config
+from ...cli.config import (
+    PYTRIO_OPTION_ROUTES, _config_path, _resolve_file_paths, _set_nested,
+    apply_overrides, load_settings, pytrio_option_help, render_config,
+)
 from ...cli.rl import factory_spec
 
+SESSION_OPTIONS = {
+    name: (str, route, pytrio_option_help(name))
+    for name, route in PYTRIO_OPTION_ROUTES.items()
+    if route[1] == "service_session"
+}
+
 _OPTIONS = {
+    **SESSION_OPTIONS,
     "task_type": (str, ("task_type",), "text or agent (default: text)"),
     "model_source": (str, ("model", "source"), "base or checkpoint (inferred if omitted)"),
     "base_model": (str, ("model", "base_model"), "PyTRIO base model ID, also required with a checkpoint"),
@@ -90,6 +100,7 @@ class PolicyConfig:
     """The policy, dataset and Agent options common to read-only commands."""
 
     model: ModelSource
+    pytrio: PyTRIOConfig = field(default_factory=PyTRIOConfig, kw_only=True)
     task_type: str = "text"
     dataset: DatasetConfig | None = None
     dataset_info: list[str] = field(default_factory=list)
@@ -101,6 +112,7 @@ class PolicyConfig:
     omit_fields: list[str] = field(default_factory=list)
 
     def __post_init__(self):
+        self.pytrio = PyTRIOConfig.for_sampling(self.pytrio)
         if self.output_dir is not None:
             _non_empty_string("output_dir", self.output_dir)
         for name in ("dataset_info", "omit_fields"):

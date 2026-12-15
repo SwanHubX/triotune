@@ -136,7 +136,7 @@ CLI 的最终 JSON 和 Python 的打印输出都应显示 global_step 为 1。�
 
 checkpoint.save_every 为 0 时关闭周期性 Train 保存，正常结束仍保存最终 Train checkpoint。启用 checkpoint.sampler 后，其 save_every 为 0 表示只在成功结束时导出一次。默认运行目录在 output/sft/ 下，可查看 config.json、run.json 和 result.json。 [保存与断点续训](../guides/checkpoint-resume.md) · [运行产物与指标](../guides/logging-and-metrics.md)
 
-使用 PyTRIO 0.2.12 或更高版本时，可以在 CLI 中传入 --display-name 和 --description，或在 YAML 和 Python 的 checkpoint 配置段中设置 display_name 和 description，便于在 PyTRIO 中定位会话和检查点。 [命名与导出示例](../guides/checkpoint-resume.md)
+使用 PyTRIO 0.2.12 或更高版本时，可在训练命令中加上 `--training-run-display-name "GSM8K SFT"` 和 `--sampler-weights-display-name "demo-{step:08d}"`。前者命名权重页的父级任务，后者命名导出的权重。 [命名与导出示例](../guides/checkpoint-resume.md)
 
 ## 使用导出的 checkpoint 生成文本
 

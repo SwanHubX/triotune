@@ -3,7 +3,7 @@
 [English](../../source_en/guides/checkpoint-resume.md)
 [文档目录](../index.md)
 
-PyTRIO 将训练 checkpoint 和 sampler 权重保存在云端。checkpoint.resume_from 可以接收本地 JSON manifest，也可以接收 PyTRIO Train checkpoint URI，例如 trio://run-id/weights/ppo-step-00000020。manifest 会恢复完整本地运行状态；Train URI 会恢复模型和优化器状态，并根据 URI 中的 step 和 batch size 推算步数与数据游标。使用 checkpoint.weights_from 可从 sampler 权重初始化，但不恢复优化器状态。
+PyTRIO 将训练 checkpoint 和 sampler 权重保存在云端。checkpoint.resume_from 可以接收本地 JSON manifest，也可以接收 PyTRIO Train checkpoint URI，例如 trio://run-id/weights/ppo-trainer-step-00000020。manifest 会恢复完整本地运行状态；Train URI 会恢复模型和优化器状态，并根据 URI 中的 step 和 batch size 推算步数与数据游标。使用 checkpoint.weights_from 可从 sampler 权重初始化，但不恢复优化器状态。
 
 ## 1. 准备环境和数据
 
@@ -25,11 +25,15 @@ training:
   max_steps: 4
   seed: 42
 
+pytrio:
+  service_session: {display_name: SFT session}
+  training_run: {display_name: SFT resume demo, description: Four updates on fixed samples}
+  train_checkpoint: {display_name: "train-{phase}-{step:08d}"}
+  sampler_weights: {display_name: "inference-{step:08d}"}
+
 checkpoint:
   save_every: 2
   state_dir: output/checkpoints/sft-demo
-  display_name: SFT resume demo
-  description: Four updates on fixed samples
   resume_from: null # manifest 路径或 trio:// Train checkpoint URI
   weights_from: null
   sampler:
@@ -61,7 +65,7 @@ SFT 使用 Train checkpoint URI 时，可直接传入：
 
 ~~~bash
 uv run triotune sft --config sft-demo.yaml \
-  --resume-from 'trio://run-id/weights/sft-step-00000020' --max-steps 40
+  --resume-from 'trio://run-id/weights/sft-trainer-step-00000020' --max-steps 40
 ~~~
 
 例如，从已导出的 sampler checkpoint 开启新的 SFT 训练：
@@ -84,13 +88,17 @@ uv run triotune sft \
   --train-dataset examples/sft/samples/tiny_prompt_completion.jsonl \
   --batch-size 3 --max-steps 1 \
   --save-steps 0 --sampler-enabled true --sampler-save-steps 0 \
-  --display-name "SFT sampler demo" --description "One update on sample data" \
+  --training-run-display-name "SFT run" --sampler-weights-display-name "demo-{step:08d}" \
   --output-format json
 ~~~
 
 --save-steps 控制 Train checkpoint 的周期保存，0 表示只在正常完成时保存最终训练状态。--sampler-save-steps 单独控制 sampler 权重导出。用返回结果中的 sampler_checkpoint_path 在[推理和评测](./training-and-evaluation.md)中传给 --checkpoint。若要从这些权重开始新训练，改用 --weights-from。
 
-设置 display_name 或 description 需要 PyTRIO 0.2.12 或更新版本。CLI 参数与 YAML 中 checkpoint.display_name、checkpoint.description 对应。Python 中把同名字段放进训练配置的 checkpoint 字典，详见下方脚本。Triotune 将这些值用于 PyTRIO 服务会话、Train checkpoint 和持久 sampler 权重，省略时沿用服务端默认行为。SwanLab 或 TensorBoard 的运行名由 reporting.run_name 单独设置。
+使用 PyTRIO 0.2.12 或更新版本可设置[资源名称和描述](../interfaces/configuration.md)。`display_name` 只改变控制台标签，保存用的 `name` 仍包含步数，URI 可用于恢复。新名称如 `sft-trainer-step-00000002`，旧的 `sft-step-00000002` URI 仍可读取。本地 manifest 文件名保持不变。恢复时可以更改显示名称。
+
+最后一步恰逢周期保存时只保存一次，`{phase}` 为 `step`。成功结束时另行保存的权重使用 `final`，内部名称仍含步数。训练中的临时采样权重由 PyTRIO 管理。SwanLab 和 TensorBoard 使用独立的 `reporting.run_name`。
+
+恢复时如果已达到目标步数，Triotune 复用原 Train URI。使用本地清单时，同一步已导出的 sampler 也会复用，启用导出后仍可补齐缺失的 sampler。单独的 Train URI 不含导出记录，因此没有新增训练步时跳过自动导出。PPO 仅从 actor URI 恢复且未继续更新时，不会生成缺少 critic 状态的完整清单。
 
 ### 用 CLI 暂停和恢复训练
 
@@ -151,12 +159,14 @@ async def main():
             "chat_template_kwargs": {"enable_thinking": False},
         },
         reporting={"report_to": None},
+        pytrio={
+            "training_run": {"display_name": "SFT resume demo"},
+            "train_checkpoint": {"display_name": "train-{phase}-{step:08d}"},
+        },
         checkpoint={
             "save_every": 2,
             "state_dir": "output/checkpoints/sft-demo",
             "resume_from": args.resume_from,
-            "display_name": "SFT resume demo",
-            "description": "Four updates on fixed samples",
             "sampler": {
                 "enabled": True,
                 "save_every": 2,

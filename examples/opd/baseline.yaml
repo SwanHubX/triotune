@@ -29,6 +29,12 @@ evaluation:
   steps: 0
   batch_size: 2
   max_batches: 1
+pytrio:
+  service_session: {display_name: null, description: null}
+  training_run: {display_name: null, description: null}
+  train_checkpoint: {display_name: null, description: null}
+  sampler_weights: {display_name: null, description: null}
+
 checkpoint:
   save_every: 0
   # Export only the final student inference weights in this minimal baseline.

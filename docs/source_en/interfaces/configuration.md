@@ -145,13 +145,16 @@ data:
 ### Checkpoints, reporting, and output
 
 ~~~yaml
+pytrio:
+  service_session: {display_name: null, description: null}
+  training_run: {display_name: null, description: null}
+  train_checkpoint: {display_name: null, description: null}
+  sampler_weights: {display_name: null, description: null}
 checkpoint:
   save_every: 0
   state_dir: null
   resume_from: null
   weights_from: null
-  display_name: null
-  description: null
   sampler:
     enabled: true
     save_every: 0
@@ -179,12 +182,31 @@ output:
 | checkpoint.save_every, state_dir | Periodic training checkpoint interval in updates, with 0 disabling periodic saves. Set state_dir to save local runtime manifests. |
 | checkpoint.resume_from | Local runtime manifest or trio:// Train URI. Agent training requires a local manifest. |
 | checkpoint.weights_from | trio:// sampler-weight URI for a fresh optimizer and data cursor. Choose at most one of weights_from and resume_from. |
-| checkpoint.display_name, description | Optional PyTRIO session and checkpoint metadata. These fields and weights_from require PyTRIO 0.2.12 or newer. |
+| checkpoint.display_name, description | Legacy per-field defaults for the session, Train and sampler only. Explicit resource values take precedence. |
 | checkpoint.sampler | Set enabled to true to export sampler weights. save_every: 0 exports only at successful completion. ttl_seconds is positive seconds or null for service-managed retention. |
 | reporting.report_to | swanlab, tensorboard, or null. |
 | reporting.logging_steps, record_histograms | Positive logging interval and a boolean histogram switch. SFT records histograms with TensorBoard. |
 | output.output_dir, root_dir | Set one path. output_dir names the run directory, while root_dir groups runs under algorithm and run ID subdirectories. |
 | output.enabled, save_config, save_result, save_train_log | Boolean switches for the output directory and individual artifacts. |
+
+### PyTRIO resource names
+
+Each resource accepts its own `display_name` and `description`. Setting metadata or using `checkpoint.weights_from` requires PyTRIO 0.2.12 or newer. A `null` field falls back to a legacy value if applicable, then the SDK default. Blank strings are invalid.
+
+| Section | Console resource and SDK operation | Default naming |
+| --- | --- | --- |
+| `pytrio.service_session` | `session_…` in the session list, created by `ServiceClient` | PyTRIO assigns the name |
+| `pytrio.training_run` | Parent `run_…` on the weights page, created on fresh runs, weights initialization and optimizer resume | PyTRIO assigns the name |
+| `pytrio.train_checkpoint` | Train entry from `save_state` | `sft-trainer-step-00000002` |
+| `pytrio.sampler_weights` | Sampler entry from `save_weights_for_sampler` | `sft-sampler-step-00000002` |
+
+Before sending metadata to PyTRIO, Triotune keeps the first 200 characters of `display_name` and the first 512 of `description`. Training continues when text is longer. Weight names are truncated after template expansion. Put the step near the start of long names to keep labels distinct. Configuration files and previews retain the original text.
+
+Only Train and sampler display names support templates. `{algorithm}` identifies the algorithm, such as `grpo`, `gigpo` or `reinforce-baseline`. Directly constructed `PPOConfig` instances default to `ppo` unless you set `algorithm_name`. `{component}` is `actor` or `critic`. Use `{step:08d}` to pad the global step to eight digits. `{phase}` is `step` for periodic, manual and pause saves and `final` for a separate save at completion. Descriptions keep literal placeholders.
+
+For example, `"{algorithm}-{component}-{step:08d}"` produces `grpo-actor-00000002` or `ppo-critic-00000002`. The PPO family keeps the internal prefixes `ppo` and `ppo-critic` so existing resume URI rules still apply.
+
+Agent and GiGPO examples with a `trainer` wrapper use `trainer.pytrio`. The direct SDK scripts in `tests/recipes` (`sft_huanhuan.py`, `dpo_rlhf.py`, `grpo_gsm8k.py`, `grpo_sudoku.py` and `opd_async.py`) read the top-level `pytrio` section with `--pytrio-config FILE` and keep their own save schedules.
 
 [Weight exports and training state](../guides/checkpoint-resume.md)
 

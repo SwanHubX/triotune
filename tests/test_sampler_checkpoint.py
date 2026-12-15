@@ -16,7 +16,7 @@ from test_ppo_family import Future
 
 import triotune
 from triotune.agentrl import AgentOPDTrainingLoop, AgentTrainingLoop
-from triotune.api import CheckpointConfig, SamplerCheckpointConfig
+from triotune.api import CheckpointConfig, PyTRIOConfig, ResourceMetadata, SamplerCheckpointConfig
 from triotune.trainer import (
     DPOConfig,
     DPOTrainer,
@@ -83,22 +83,26 @@ class ExportService(Service):
         super().__init__(**kwargs)
         self.exports = []
         self.train_metadata = {}
+        self.run_options = []
         self.export_error = False
 
     def create_lora_training_client(self, **kwargs):
+        self.run_options.append(kwargs)
         client = ExportClient(self)
         self.clients.append(client)
         return client
 
-    def create_training_client_from_state_with_optimizer(self, *, path):
+    def create_training_client_from_state_with_optimizer(self, *, path, **metadata):
+        self.run_options.append(metadata)
         self.loaded.append(path)
         client = ExportClient(self, self.saved[path])
         self.clients.append(client)
         return client
 
 
-def config(kind, *, enabled=True, every=0, train_every=2, steps=3, **checkpoint):
+def config(kind, *, enabled=True, every=0, train_every=2, steps=3, pytrio=None, **checkpoint):
     values = {
+        "pytrio": pytrio,
         "model": {"name": "policy", "lora_rank": 2},
         "training": {"batch_size": 1, "max_steps": steps, "seed": 0},
         "checkpoint": {
@@ -162,6 +166,33 @@ async def train(trainer):
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_resource_instances_are_isolated_per_experiment_and_role(self):
+        label = ResourceMetadata(display_name="original")
+        shared = PyTRIOConfig(service_session=label, training_run=label)
+        first = SFTConfig(pytrio=shared)
+        second = SFTConfig(pytrio=shared, training_run_display_name="second")
+        self.assertEqual(second.training_run_display_name, "second")
+        self.assertEqual(second.service_session_display_name, "original")
+        self.assertEqual(first.training_run_display_name, "original")
+        self.assertEqual(shared.training_run.display_name, "original")
+        self.assertEqual(label.display_name, "original")
+        first.pytrio.training_run.description = "first only"
+        self.assertIsNone(shared.training_run.description)
+        self.assertIsNone(second.training_run_description)
+
+    def test_mutated_settings_are_validated_before_any_client(self):
+        for kind in ("sft", "dpo", "opd", "ppo"):
+            with self.subTest(kind=kind), patch("pytrio.ServiceClient") as service:
+                args = config(kind)
+                args.pytrio.train_checkpoint.display_name = "{missing}"
+                with self.assertRaisesRegex(ValueError, "template"):
+                    trainer_for(kind, args, rows(kind))
+                args.pytrio.train_checkpoint.display_name = None
+                args.pytrio.training_run.description = "  "
+                with self.assertRaisesRegex(ValueError, "non-empty"):
+                    trainer_for(kind, args, rows(kind))
+                service.assert_not_called()
+
     def test_template_and_all_configs_roundtrip(self):
         self.assertEqual(Path(triotune.__file__).resolve().parent, ROOT / "triotune")
         values = load_yaml_config(ROOT / "tests/configs/checkpoint.yaml")
@@ -174,6 +205,21 @@ class ConfigurationTests(unittest.TestCase):
                 self.assertEqual(asdict(args.checkpoint), values["checkpoint"])
                 loaded = type(args).from_modules({"algorithm": kind, **values})
                 self.assertEqual(asdict(loaded.checkpoint), values["checkpoint"])
+
+    def test_resource_types_routes_and_templates(self):
+        resources = PyTRIOConfig(training_run=ResourceMetadata(display_name="run"))
+        for kind in ("sft", "dpo", "opd", *PRESETS):
+            with self.subTest(kind=kind):
+                args = config(kind, pytrio=resources)
+                loaded = type(args).from_modules({"algorithm": kind, "pytrio": asdict(resources)})
+                self.assertEqual(loaded.pytrio, resources)
+                self.assertEqual(loaded.training_run_display_name, "run")
+        for invalid in ("{", "}", "{}", "{unknown}", "{step.x}", "{step[0]}",
+                        "{step!r}", "{algorithm:d}", "{step:{phase}}", "{step:999999d}"):
+            with self.subTest(template=invalid), self.assertRaisesRegex(ValueError, "template"):
+                SFTConfig(train_checkpoint_display_name=invalid)
+        with self.assertRaisesRegex(ValueError, "template"):
+            PyTRIOConfig(sampler_weights={"display_name": "{bad}"})
 
     def test_invalid_config_fails_locally(self):
         for fields in (
@@ -196,6 +242,185 @@ class ConfigurationTests(unittest.TestCase):
 
 
 class TrainingSmokeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_truncation_after_rendering_and_lazy_client_snapshot(self):
+        description = "测\n" * 257
+        args = config("grpo", steps=1, display_name="旧" * 201, description=description,
+                      pytrio={
+                          "training_run": {"display_name": "名" * 201, "description": description},
+                          "train_checkpoint": {"display_name": "权" * 198 + "{step:08d}"},
+                          "sampler_weights": {"display_name": "{step:999d}", "description": description},
+                      })
+        service = ExportService()
+        with patch("pytrio.ServiceClient", return_value=service) as factory:
+            trainer = trainer_for("grpo", args, rows("grpo", 1))
+            args.pytrio.training_run.display_name = "changed"
+            args.pytrio.sampler_weights.display_name = "{invalid}"
+            args.pytrio.train_checkpoint.display_name = "changed"
+            args.checkpoint.display_name = "changed"
+            state = await train(trainer)
+        factory.assert_called_once_with(display_name="旧" * 200, description=description[:512])
+        self.assertEqual(service.run_options[0]["display_name"], "名" * 200)
+        self.assertEqual(service.run_options[0]["description"], description[:512])
+        self.assertEqual(service.train_metadata[state.checkpoint_path],
+                         {"display_name": "权" * 198 + "00", "description": description[:512]})
+        self.assertEqual(len(service.exports[0]["metadata"]["display_name"]), 200)
+        self.assertEqual(service.exports[0]["metadata"]["description"], description[:512])
+
+    async def test_resume_at_target_reuses_train_and_sampler_paths(self):
+        for kind in ("sft", "dpo", "opd", "grpo", "ppo", "agent", "agent_opd"):
+            agent = kind.startswith("agent")
+            algorithm = {"agent": "reinforce", "agent_opd": "opd"}.get(kind, kind)
+            service = ExportService(agent=agent)
+            with (self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory,
+                  patch("pytrio.ServiceClient", return_value=service)):
+                async def run(resume=None):
+                    args = config(algorithm, steps=1, train_every=0, state_dir=directory,
+                                  resume_from=resume, display_name="new" if resume else "old")
+                    data = calculator_rows()[:1] if agent else rows(algorithm, 1)
+                    trainer = trainer_for(algorithm, args, data)
+                    if agent:
+                        loop = AgentOPDTrainingLoop if algorithm == "opd" else AgentTrainingLoop
+                        return await loop(trainer, calculator_workflow()).train()
+                    return await train(trainer)
+
+                first = await run()
+                before = list(service.saved)
+                resumed = await run(first.checkpoint_manifest_path)
+                self.assertEqual(resumed.global_step, first.global_step)
+                self.assertEqual(list(service.saved), before)
+                self.assertEqual(resumed.checkpoint_path, first.checkpoint_path)
+                self.assertEqual(resumed.sampler_checkpoint_path, first.sampler_checkpoint_path)
+                self.assertEqual(len(service.exports), 1)
+
+    async def test_bare_train_uri_at_target_does_not_create_new_weights(self):
+        for kind in ("sft", "dpo", "opd", "ppo", "grpo"):
+            service = ExportService()
+            with (self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory,
+                  patch("pytrio.ServiceClient", return_value=service)):
+                prefix = "ppo" if kind in PRESETS else kind
+                uri = f"trio://run/weights/{prefix}-trainer-step-00000001"
+                source = ExportClient(service)
+                source.steps = 1
+                service.saved[uri] = {
+                    "weight": source.weight.detach(), "optimizer": source.optimizer.state_dict(),
+                    "steps": 1,
+                }
+                args = config(kind, steps=1, state_dir=directory, resume_from=uri)
+                trainer = trainer_for(kind, args, rows(kind, 1))
+                state = await train(trainer)
+                self.assertEqual(state.checkpoint_path, uri)
+                self.assertEqual(list(service.saved), [uri])
+                self.assertEqual(service.exports, [])
+                if kind == "ppo":
+                    self.assertIsNone(state.checkpoint_manifest_path)
+
+    async def test_missing_sampler_can_be_exported_without_resaving_train(self):
+        service = ExportService()
+        with (tempfile.TemporaryDirectory() as directory,
+              patch("pytrio.ServiceClient", return_value=service)):
+            data = rows("sft", 1)
+            args = config("sft", steps=1, state_dir=directory, enabled=False)
+            first = await train(trainer_for("sft", args, data))
+            args = config("sft", steps=1, state_dir=directory,
+                          resume_from=first.checkpoint_manifest_path)
+            resumed = await train(trainer_for("sft", args, data))
+            self.assertEqual(resumed.checkpoint_path, first.checkpoint_path)
+            self.assertEqual(len(service.saved), 1)
+            self.assertEqual(len(service.exports), 1)
+            self.assertIsNotNone(resumed.sampler_checkpoint_path)
+
+    async def test_injected_clients_keep_ownership_and_manual_saves_use_templates(self):
+        service = ExportService()
+        client = ExportClient(service)
+        args = config("grpo", pytrio={
+            "service_session": {"display_name": "unused"},
+            "training_run": {"display_name": "unused"},
+            "train_checkpoint": {"display_name": "policy {step}"},
+            "sampler_weights": {"description": "export"},
+        }, display_name="literal {legacy}")
+        with patch("pytrio.ServiceClient") as factory:
+            trainer = PPOTrainer(args=args, service_client=service, training_client=client)
+            await trainer.initialize()
+            trainer.state.global_step = 1
+            path = await trainer.save_checkpoint()
+            await trainer.save_sampler_checkpoint_async()
+            await trainer.close()
+        factory.assert_not_called()
+        self.assertEqual(service.run_options, [])
+        self.assertEqual(service.train_metadata[path], {"display_name": "policy 1"})
+        self.assertEqual(service.exports[0]["metadata"], {
+            "display_name": "literal {legacy}", "description": "export",
+        })
+
+    async def test_direct_sdk_recipe_forwards_only_resource_fields(self):
+        from recipes import sft_huanhuan
+
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory, "rows.json")
+            data.write_text("[{}]")
+            file = Path(directory, "labels.yaml")
+            file.write_text(
+                "pytrio:\n"
+                "  service_session: {description: session}\n"
+                "  training_run: {display_name: run}\n"
+                "  train_checkpoint: {display_name: '{algorithm}-{phase}-{step}'}\n"
+            )
+            client = Mock()
+            client.forward_backward_async = AsyncMock(return_value=Future(None))
+            client.optim_step_async = AsyncMock(return_value=Future(None))
+            client.save_state_async = AsyncMock(return_value=Future(SimpleNamespace(path="saved")))
+            create = AsyncMock(return_value=client)
+            with (
+                patch("sys.argv", ["sft", "--steps", "1", "--pytrio-config", str(file)]),
+                patch.object(sft_huanhuan, "DATA_FILE", data),
+                patch.object(sft_huanhuan, "datum", return_value=(object(), 1)),
+                patch("pytrio.ServiceClient") as factory,
+            ):
+                factory.return_value.create_lora_training_client_async = create
+                await sft_huanhuan.main()
+            factory.assert_called_once_with(description="session")
+            self.assertEqual(create.call_args.kwargs["display_name"], "run")
+            self.assertNotIn("description", create.call_args.kwargs)
+            client.save_state_async.assert_awaited_once_with(
+                name="sft-trainer-step-00000001", display_name="sft-final-1",
+            )
+
+    async def test_resource_metadata_isolated_and_rendered_at_save_time(self):
+        resources = {
+            "service_session": {"display_name": "session"},
+            "training_run": {"description": "run only"},
+            "train_checkpoint": {"display_name": "{algorithm}-{component}-{phase}-{step:08d}"},
+            "sampler_weights": {"display_name": "{algorithm}-sample-{phase}-{step}", "description": "{step}"},
+        }
+        for kind in ("sft", "dpo", "opd", *PRESETS):
+            with self.subTest(kind=kind):
+                service = ExportService()
+                args = config(kind, every=2, pytrio=resources, description="fallback")
+                with patch("pytrio.ServiceClient", return_value=service) as factory:
+                    state = await train(trainer_for(kind, args, rows(kind)))
+                factory.assert_called_once_with(display_name="session", description="fallback")
+                self.assertTrue(service.run_options)
+                for run in service.run_options:
+                    self.assertEqual(run["description"], "run only")
+                    self.assertNotIn("display_name", run)
+                algorithm = "ppo" if kind in PRESETS else kind
+                label = kind.replace("_", "-")
+                expected = {}
+                for step, phase in [(2, "step"), (3, "final")]:
+                    for component in (["actor", "critic"] if kind == "ppo" else ["actor"]):
+                        name = "ppo-critic" if component == "critic" else algorithm
+                        expected[f"{name}-trainer-step-{step:08d}"] = {
+                            "display_name": f"{label}-{component}-{phase}-{step:08d}",
+                            "description": "fallback",
+                        }
+                actual = {uri.split("/")[-1]: meta for uri, meta in service.train_metadata.items()}
+                self.assertEqual(actual, expected)
+                self.assertEqual([e["metadata"] for e in service.exports], [
+                    {"display_name": f"{label}-sample-step-2", "description": "{step}"},
+                    {"display_name": f"{label}-sample-final-3", "description": "{step}"},
+                ])
+                self.assertTrue(state.checkpoint_path.endswith(f"{algorithm}-trainer-step-00000003"))
+
     async def test_metadata_reaches_session_and_periodic_and_final_saves(self):
         metadata = {"display_name": "Training demo", "description": "Three updates"}
         for kind in ("sft", "dpo", "opd", "ppo", "grpo"):
@@ -209,10 +434,10 @@ class TrainingSmokeTests(unittest.IsolatedAsyncioTestCase):
                 factory.assert_called_once_with(**metadata)
                 actor_kind = "ppo" if kind in PRESETS else kind
                 names = [
-                    f"{actor_kind}-step-{step:08d}" for step in (2, 3)
+                    f"{actor_kind}-trainer-step-{step:08d}" for step in (2, 3)
                 ]
                 if kind == "ppo":
-                    names.extend(f"ppo-critic-step-{step:08d}" for step in (2, 3))
+                    names.extend(f"ppo-critic-trainer-step-{step:08d}" for step in (2, 3))
                 self.assertEqual(
                     {path.rsplit("/", 1)[-1]: fields for path, fields in service.train_metadata.items()},
                     dict.fromkeys(names, metadata),
@@ -300,12 +525,19 @@ class TrainingSmokeTests(unittest.IsolatedAsyncioTestCase):
                 service = ExportService()
                 with patch("pytrio.ServiceClient", return_value=service):
                     trainer = trainer_for(
-                        kind, config(kind, every=2, display_name="Sync demo"), rows(kind)
+                        kind, config(kind, every=2, display_name="Sync demo", pytrio={
+                            "train_checkpoint": {"display_name": "Train {phase}"},
+                            "sampler_weights": {"display_name": "Sampler {phase}"},
+                        }), rows(kind)
                     )
                     state = trainer.train()
                 self.assertEqual([e["step"] for e in service.exports], [2, 3])
-                self.assertEqual(list(service.train_metadata.values()), [{"display_name": "Sync demo"}] * 2)
-                self.assertEqual([e["metadata"] for e in service.exports], [{"display_name": "Sync demo"}] * 2)
+                self.assertEqual(list(service.train_metadata.values()), [
+                    {"display_name": "Train step"}, {"display_name": "Train final"},
+                ])
+                self.assertEqual([e["metadata"] for e in service.exports], [
+                    {"display_name": "Sampler step"}, {"display_name": "Sampler final"},
+                ])
                 self.assertIn("/sampler/", state.sampler_checkpoint_path)
                 if kind == "dpo":
                     self.assertEqual(
@@ -335,12 +567,14 @@ class TrainingSmokeTests(unittest.IsolatedAsyncioTestCase):
                         config(
                             kind, state_dir=directory, resume_from=str(path),
                             description="Continuation",
+                            pytrio={"training_run": {"display_name": "resumed"}},
                         ),
                         rows(kind),
                     )
                     state = await train(resumed)
                 self.assertEqual(factory.call_count, 2)
                 factory.assert_called_with(description="Continuation")
+                self.assertEqual(service.run_options[-1], {"display_name": "resumed"})
                 self.assertEqual(service.train_metadata[head.state.checkpoint_path], {})
                 self.assertEqual(
                     service.train_metadata[state.checkpoint_path],
@@ -400,7 +634,10 @@ class TrainingSmokeTests(unittest.IsolatedAsyncioTestCase):
                     service = ExportService(agent=True)
                     with patch("pytrio.ServiceClient", return_value=service):
                         trainer = trainer_for(
-                            kind, config(kind, every=every, display_name="Agent demo"),
+                            kind, config(kind, every=every, pytrio={
+                                "train_checkpoint": {"display_name": "Train {phase}"},
+                                "sampler_weights": {"display_name": "Agent {phase}"},
+                            }),
                             calculator_rows()[:3],
                         )
                         loop_type = (
@@ -410,11 +647,12 @@ class TrainingSmokeTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual([e["step"] for e in service.exports], expected)
                     self.assertEqual(
                         [e["metadata"] for e in service.exports],
-                        [{"display_name": "Agent demo"}] * len(expected),
+                        [{"display_name": "Agent step" if every and step % every == 0 else "Agent final"}
+                         for step in expected],
                     )
                     self.assertEqual(
                         service.train_metadata[state.checkpoint_path],
-                        {"display_name": "Agent demo"},
+                        {"display_name": "Train final"},
                     )
                     self.assertIn("/sampler/", state.sampler_checkpoint_path)
                     self.assertNotIn("/sampler/", state.checkpoint_path)

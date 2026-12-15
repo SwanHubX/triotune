@@ -444,7 +444,7 @@ class DPOTrainerTests(unittest.TestCase):
         trainer = self.trainer()
         trainer.train_dataset = [{"messages": "P", "chosen": "A", "rejected": "B"}]
         state = trainer.train()
-        self.assertEqual(state.checkpoint_path, "checkpoint://dpo-step-00000001")
+        self.assertEqual(state.checkpoint_path, "checkpoint://dpo-trainer-step-00000001")
         self.assertEqual(self.service.training.save_calls, 1)
         self.assertEqual(self.run.finished, "success")
         self.assertEqual(
@@ -471,7 +471,7 @@ class DPOTrainerTests(unittest.TestCase):
     def test_async_step_uses_async_clients(self) -> None:
         trainer = self.trainer(save_every=1)
         result = asyncio.run(trainer.step_async([{"messages": "P", "chosen": "A", "rejected": "B"}]))
-        self.assertEqual(result.checkpoint_path, "checkpoint://dpo-step-00000001")
+        self.assertEqual(result.checkpoint_path, "checkpoint://dpo-trainer-step-00000001")
         self.assertEqual(self.service.training.optim_calls, 1)
         self.assertEqual(result.metrics["data/tokens"], 4)
         self.assertIn("time/save", result.metrics)
@@ -485,7 +485,7 @@ class DPOTrainerTests(unittest.TestCase):
         trainer = self.trainer(logging_steps=10)
         trainer.train_dataset = [{"messages": "P", "chosen": "A", "rejected": "B"}]
         state = asyncio.run(trainer.train_async())
-        self.assertEqual(state.checkpoint_path, "checkpoint://dpo-step-00000001")
+        self.assertEqual(state.checkpoint_path, "checkpoint://dpo-trainer-step-00000001")
         self.assertEqual(self.run.finished, "success")
         self.assertEqual(state.metrics["data/total_tokens"], 4)
         self.assertEqual([step for _, step in self.run.logs], [1, 1])

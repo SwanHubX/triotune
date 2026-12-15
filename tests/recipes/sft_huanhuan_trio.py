@@ -82,6 +82,8 @@ async def main() -> None:
         for item in source
     ]
     sft = dict(settings["sft"])
+    if "pytrio" in settings:
+        sft["pytrio"] = settings["pytrio"]
     for option, field in (
         ("batch_size", "batch_size"), ("steps", "max_steps"),
         ("max_in_flight", "max_in_flight"),

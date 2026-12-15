@@ -764,7 +764,7 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((result.global_step, result.optimizer_steps), (2, 2))
         self.assertEqual([s.version for s in client.snapshots], [0, 1])
         self.assertEqual([s.seeds for s in client.snapshots], [[42, 43], [44, 45]])
-        self.assertEqual(result.checkpoint_path, "trio://ppo-step-00000002")
+        self.assertEqual(result.checkpoint_path, "trio://ppo-trainer-step-00000002")
         self.assertEqual(result.metrics["reward/mean"], 0.5)
         self.assertNotEqual(result.metrics["train/loss"], 999.0)
         self.assertEqual(result.metrics["train/action_tokens"], 8)
@@ -1127,9 +1127,9 @@ class PrefetchedTrainerTests(unittest.IsolatedAsyncioTestCase):
         export = trainer.save_sampler_checkpoint_async
         saved = []
 
-        async def observe_export():
+        async def observe_export(*, final=False):
             saved.append((trainer.state.global_step, trainer._next_group))
-            return await export()
+            return await export(final=final)
 
         trainer.save_sampler_checkpoint_async = observe_export
         await trainer.train()

@@ -340,7 +340,37 @@ Agent evaluation requires a workflow scorer/verifier and reports task/episode su
 
 ## Data, checkpoints, and output notes
 
-- All algorithms under `sft`, `rl train`, and `agent train` accept `--display-name TEXT` and `--description TEXT` with PyTRIO 0.2.12 or newer. The same values label the PyTRIO service session, Train checkpoints, and persistent sampler weights when saved. You can also set `checkpoint.display_name` and `checkpoint.description` in YAML. PyTRIO handles omitted fields with its defaults.
+### PyTRIO resource options
+
+`sft`, `rl train` and `agent train` accept any of these eight text options with PyTRIO 0.2.12 or newer. `--print-config` preserves templates. Naming sampler weights leaves export settings unchanged.
+
+~~~bash
+triotune sft \
+  --service-session-display-name "SFT session" \
+  --service-session-description "GSM8K experiment" \
+  --training-run-display-name "GSM8K run" \
+  --training-run-description "First run" \
+  --train-checkpoint-display-name "{algorithm}-{component}-{step:08d}" \
+  --train-checkpoint-description "Weights and optimizer" \
+  --sampler-enabled true \
+  --sampler-weights-display-name "{algorithm}-sample-{phase}-{step}" \
+  --sampler-weights-description "Inference weights" \
+  --print-config
+~~~
+
+You can set labels in `config.yaml` without repeating them on the command line. You can also supply `--training-run-display-name "SFT demo"` on its own. A dedicated option overrides only its matching field. Avoid specifying both the flat alias and the nested field in the same file.
+
+~~~yaml
+pytrio:
+  training_run:
+    display_name: SFT demo
+    description: First experiment
+~~~
+
+Dedicated options take precedence over RL and Agent `--set` values, which override file settings. The last repeated option wins. Legacy `--display-name` and `--description` fill missing session and weight fields only. Inference, evaluation and live probes accept `--service-session-display-name` and `--service-session-description`. They check all resource and field names and send only session metadata. [Resource mapping and templates](configuration.md)
+
+### Data and saves
+
 - Dataset sources support local files, Hugging Face, ModelScope, and registered aliases. See the [dataset guide](../guides/datasets.md) for SFT/RL data options. Column mappings always mean source_column to target_column.
 - For SFT and RL trainer runs, --resume-from accepts a local full-state manifest or a PyTRIO Train URI. Agent resume requires a manifest with loop state. For eval, infer, and live probe, --checkpoint refers to a trio:// sampler checkpoint. These checkpoint types serve different purposes.
 - Agent rows must follow the workflow's task schema. Text prompt rows and DPO preference rows cannot substitute for Agent task payloads. RL/Agent commands validate basic data contracts before creating a training client.

@@ -586,7 +586,7 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.training.optim_calls, 2)
         self.assertEqual(self.service.training.events.count("forward"), 2)
         self.assertEqual(self.service.training.events.count("save"), 1)
-        self.assertEqual(state.checkpoint_path, "checkpoint://opd-step-00000002")
+        self.assertEqual(state.checkpoint_path, "checkpoint://opd-trainer-step-00000002")
         # Evaluation runs at step 0, 1, and 2; training snapshots use versions
         # 0 and 1.  No snapshot from one update is reused after optimization.
         self.assertEqual(snapshot_versions, [0, 0, 1, 1, 2])

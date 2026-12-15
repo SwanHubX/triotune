@@ -426,7 +426,7 @@ class CheckpointTests(unittest.TestCase):
         future = SimpleNamespace(result=lambda: SimpleNamespace(path="trio://saved"))
         client = SimpleNamespace(save_state=Mock(return_value=future))
         self.assertEqual(save_checkpoint(client, "dpo", 12), "trio://saved")
-        client.save_state.assert_called_once_with(name="dpo-step-00000012")
+        client.save_state.assert_called_once_with(name="dpo-trainer-step-00000012")
 
     def test_invalid_checkpoint_paths_are_rejected(self):
         for value in (None, "", 7, False):
@@ -508,7 +508,7 @@ class AsyncCheckpointTests(unittest.IsolatedAsyncioTestCase):
 
         client = SimpleNamespace(save_state_async=AsyncMock(return_value=Future()))
         self.assertEqual(await save_checkpoint_async(client, "opd", 2), "trio://async")
-        client.save_state_async.assert_awaited_once_with(name="opd-step-00000002")
+        client.save_state_async.assert_awaited_once_with(name="opd-trainer-step-00000002")
 
     async def test_missing_path_and_remote_error_propagate(self):
         client = SimpleNamespace(save_state_async=AsyncMock(return_value=SimpleNamespace(path="")))

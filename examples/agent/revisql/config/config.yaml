@@ -64,6 +64,14 @@ trainer:
     after_train: true
     batch_size: 16
     max_batches: null
+  pytrio:
+    # Null lets PyTRIO name the session and run. Metadata requires PyTRIO >= 0.2.12.
+    service_session: {display_name: null, description: null}
+    training_run: {display_name: null, description: null}
+    # Null keeps step-based names. Try "{algorithm}-{component}-{step:08d}".
+    train_checkpoint: {display_name: null, description: null}
+    sampler_weights: {display_name: null, description: null}
+
   checkpoint:
     save_every: 20
     state_dir: output/revisql-agent/state

@@ -83,7 +83,8 @@ async def load_actor_config(
     client = None
     if checkpoint:
         client = await call_async(
-            service, "create_training_client_from_state", path=checkpoint
+            service, "create_training_client_from_state", path=checkpoint,
+            **config.pytrio.training_run.metadata_kwargs(),
         )
     return config, client
 
