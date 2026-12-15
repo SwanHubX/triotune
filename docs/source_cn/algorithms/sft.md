@@ -93,7 +93,7 @@ JSONL 仍然保留。
 | train_dataset.seed, valid_dataset.seed | 42, 42 | shuffle 的种子；null 回退到 training.seed。 |
 | train_dataset.loader_options, valid_dataset.loader_options | {}, {} | JSON loader 的额外参数；不要重复 data_files 或 split。 |
 
-max_steps 统计全局优化器更新，每个 batch item 是一条经过聊天模板渲染的监督序列。未设置 training.epochs 时，可重放数据集会循环到 max_steps。设置 training.epochs 后按完整数据轮数结束，并优先于 max_steps。每轮独立保留短尾批。样本上限与 shuffle 由案例加载器执行。
+max_steps 统计全局优化器更新，每个 batch item 是一条经过聊天模板渲染的监督序列。未设置 training.epochs 时，有长度且支持索引的数据集会循环到 max_steps。设置 training.epochs 后按完整数据轮数结束，并优先于 max_steps。每轮独立保留短尾批。样本上限与 shuffle 由案例加载器执行。
 
 ### 准备 GSM8K 数据
 

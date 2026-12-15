@@ -787,6 +787,35 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
             ["submit:custom", "resolve:custom", "submit:optim", "resolve:optim"] * 2,
         )
 
+    async def test_epoch_target_replays_prompt_rows_and_takes_precedence(self):
+        client = TrainingClient()
+        rows = [{"messages": f"prompt-{index}"} for index in range(3)]
+        config = PPOConfig.for_algorithm(
+            "grpo",
+            batch_size=2,
+            num_generations=2,
+            epochs=2,
+            max_steps=1,
+            seed=42,
+        )
+        trainer = PPOTrainer(
+            "fake",
+            config,
+            rows,
+            lambda **kwargs: float(kwargs["completion"]),
+            training_client=client,
+        )
+
+        state = await trainer.train()
+
+        self.assertEqual(state.global_step, 4)
+        self.assertEqual(state.data_cursor, 6)
+        self.assertEqual(state.metrics["train/epoch"], 2.0)
+        self.assertEqual(
+            [snapshot.seeds for snapshot in client.snapshots],
+            [[42, 43], [44], [45, 46], [47]],
+        )
+
     async def test_all_presets_use_same_loop_and_native_threshold_contract(self):
         for name in (
             "grpo",

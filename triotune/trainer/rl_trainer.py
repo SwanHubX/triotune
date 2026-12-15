@@ -83,8 +83,9 @@ class _CollectedRollout:
 class PPOTrainer:
     """Async PyTRIO trainer with config-selected advantages and policy objectives.
 
-    ``train`` consumes raw prompt rows once; ``step`` accepts custom workflows'
-    complete trajectories. PPO creates a separate PyTRIO critic by default;
+    ``train`` replays sized, indexable prompt rows according to the configured
+    epoch or update target; ``step`` accepts custom workflows' complete
+    trajectories. PPO creates a separate PyTRIO critic by default;
     callers can still inject an alternative Critic. Initialization is lazy.
     ``max_steps``/``save_every`` count rollout updates, not optimizer minibatches.
     ``eval_dataset`` must be replayable when periodic evaluation is enabled;
@@ -1365,7 +1366,7 @@ class PPOTrainer:
             )
 
     async def train(self, *, stop_after_step: int | None = None) -> PPOState:
-        """Collect rollout batches until ``max_steps`` and return final state."""
+        """Collect rollout batches until the configured training target."""
         if self.train_dataset is None or not callable(self.reward_fn):
             raise ValueError(
                 "train() requires train_dataset and reward_fn; use step() for custom trajectories."

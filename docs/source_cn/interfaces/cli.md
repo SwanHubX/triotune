@@ -100,14 +100,14 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --default-hub | 无 provider 前缀的 Hub 来源默认值：huggingface 或 modelscope。ms:: 前缀可显式选择 ModelScope。 |
 | --split-dataset-ratio | 未提供验证数据时，从训练数据中拆出验证集的比例。 |
 | --dataset-seed、--dataset-strict、--dataset-columns | 数据随机种子、严格格式校验和列映射。列映射是 JSON 对象，方向为 source column 到 target column。 |
-| --batch-size、--max-steps、--seed、--learning-rate | batch 大小、optimizer 更新上限、随机种子和学习率。数据可能先于 max steps 耗尽；CLI 不会自动循环数据集。 |
+| --batch-size、--epochs、--max-steps、--seed、--learning-rate | batch 大小、完整数据轮数、optimizer 更新上限、随机种子和学习率。`--epochs` 优先于 `--max-steps`；未设置 epochs 时，可重放且有长度的数据集会循环到 max steps。 |
 | --adam-beta1、--adam-beta2、--adam-eps、--weight-decay、--grad-clip-norm | AdamW 和梯度裁剪参数。 |
 | --lr-scheduler、--warmup-steps | 学习率调度类型（constant、linear、cosine）及 warmup 更新数。 |
 | --max-length、--completion-only-loss、--assistant-only-loss、--add-eos-token | 序列截断、监督 mask 和 EOS 行为。截断后至少要留下一个监督 token。 |
 | --max-in-flight | 限制排队中的 batch 数，不代表 optimizer 并发更新。 |
 | --eval-steps、--eval-before-train、--eval-after-train、--eval-batch-size、--eval-max-batches | 验证频率、训练前/后验证、每个验证请求的行数和每次验证最多 batch 数。周期验证需要验证数据。 |
 | --save-steps、--state-dir | 设置 Train checkpoint 的周期保存间隔和训练状态 manifest 的本地保存目录。 |
-| --resume-from、--weights-from | 用 --resume-from 从本地训练状态 manifest 或 PyTRIO Train URI 续训。Train URI 会恢复优化器状态，并根据 step 和 batch size 推算数据位置。用 --weights-from 加载已有的 sampler 权重，并使用新的优化器开始训练。 |
+| --resume-from、--weights-from | 用 --resume-from 从本地训练状态 manifest 或 PyTRIO Train URI 续训。Train URI 会恢复优化器状态并估算数据位置，仅支持无需重放数据的恢复；多轮或跨过首轮数据量的训练请使用本地 manifest。用 --weights-from 加载已有的 sampler 权重，并使用新的优化器开始训练。 |
 | --sampler-enabled、--sampler-save-steps | 开启或关闭 sampler 权重导出，并设置保存间隔。开启后，间隔为 0 时只在训练成功结束时导出，为正数时也会每隔指定步数导出。 |
 | --report-to、--run-name、--log-dir、--logging-steps、--record-histograms | SwanLab/TensorBoard/关闭 reporting、运行名、日志目录、写入周期和 TensorBoard 输入长度 histogram。布尔参数使用 true/false。 |
 | --stop-after-step | 在指定 global step 后结束本次训练调用。要从该状态继续训练，需配置并使用兼容的完整训练状态 checkpoint。 |
@@ -168,9 +168,10 @@ OPD 数据行需要 prompt，且需要有效 teacher 配置。除公共参数外
 | --dataset-info、--dataset-split | 可重复 registry 路径；split 覆盖所有训练数据来源。 |
 | --base-model、--lora-rank | 学生/策略基础模型和 LoRA rank。 |
 | --batch-size、--max-steps、--seed、--learning-rate | 训练 batch、更新步数、seed 和学习率。 |
+| --epochs | 完整遍历训练行的轮数，适用于 PPO-family、DPO、文本 OPD 和 Agent 入口；设置后优先于 max_steps。 |
 | --eval-steps、--save-steps | 验证和 Train checkpoint 的周期保存间隔。 |
 | --sampler-enabled、--sampler-save-steps | 用 `--sampler-enabled true` 开启 sampler 权重导出。间隔为 0 时只在训练成功结束时导出，设为正整数时也会每隔指定步数导出。 |
-| --state-dir、--resume-from、--weights-from | 训练 checkpoint 目录、续训 manifest 或 PyTRIO Train URI，以及 sampler 权重初始化 URI。Agent loop 恢复需要本地 manifest。 |
+| --state-dir、--resume-from、--weights-from | 训练 checkpoint 目录、续训 manifest 或 PyTRIO Train URI，以及 sampler 权重初始化 URI。需要重放数据的恢复使用本地 manifest；Agent loop 恢复也需要本地 manifest。 |
 | --output-dir、--run-name、--report-to | 运行产物目录、运行名和 reporting 目标。 |
 | --stop-after-step | 在指定更新数后暂停；异步训练暂停须配置完整 checkpoint。 |
 | --async-rollouts | 开启 rollout prefetch。 |

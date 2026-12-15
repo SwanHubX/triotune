@@ -511,7 +511,7 @@ class SFTTrainer:
     # ------------------------------------------------------------------
 
     async def train(self, *, stop_after_step: int | None = None) -> SFTState:
-        """Consume one dataset pass while bounding outstanding remote batches."""
+        """Train to the configured target while bounding outstanding batches."""
 
         if self.train_dataset is None:
             raise ValueError("train_dataset is required for train().")

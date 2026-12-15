@@ -74,10 +74,11 @@ critic:
 | actor.update_epochs, ppo_n_minibatches | 1, 1 | Reuse the same frozen rollout targets and divide actor updates by complete prompt groups. |
 | actor.loss_backend | custom | Use the complete local Torch loss callback through PyTRIO; native supports only a restricted ordinary token-level PPO subset. |
 
-`max_steps` counts rollout updates, not optimizer steps. Training traverses the supplied
-data once and ends early when the data is exhausted; `update_epochs` repeats frozen rollout
-targets, not dataset epochs. The number of actor minibatches cannot exceed the actual number
-of prompt groups.
+`max_steps` counts rollout updates, not optimizer steps. Without `training.epochs`, sized,
+indexable datasets cycle until `max_steps`. With `training.epochs`, training ends after
+complete prompt data passes, which takes precedence over `max_steps`. Each pass keeps its
+own short tail batch. `update_epochs` repeats frozen rollout targets, not dataset epochs.
+The number of actor minibatches cannot exceed the actual number of prompt groups.
 
 The example's data-loading code is responsible for data paths, sample limits, and shuffling.
 The current GSM8K entry point applies `valid_dataset.max_examples`, but does not apply

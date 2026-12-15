@@ -811,7 +811,7 @@ class DPOTrainer:
     # ------------------------------------------------------------------
 
     def train(self, *, stop_after_step: int | None = None) -> DPOState:
-        """Consume one dataset pass with synchronous PyTRIO calls."""
+        """Train through the configured dataset epoch or update target."""
 
         if self.train_dataset is None:
             raise ValueError("train_dataset is required for train().")
@@ -963,7 +963,7 @@ class DPOTrainer:
         return self.state
 
     async def train_async(self, *, stop_after_step: int | None = None) -> DPOState:
-        """Consume one dataset pass with asynchronous PyTRIO calls."""
+        """Train asynchronously through the configured training target."""
 
         if self.train_dataset is None:
             raise ValueError("train_dataset is required for train_async().")

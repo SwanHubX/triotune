@@ -49,7 +49,7 @@ Keep two counts distinct: training.max_steps counts rollout updates,
 
 $$actor.update_epochs × actor.ppo_n_minibatches$$
 
-while the expression above determines how many actor optimizer steps may occur per rollout. Without training.epochs, reusable datasets cycle until max_steps. With training.epochs, training ends after complete prompt data passes and epochs takes precedence over max_steps. actor.update_epochs does not add data epochs.
+while the expression above determines how many actor optimizer steps may occur per rollout. Without training.epochs, sized, indexable datasets cycle until max_steps. With training.epochs, training ends after complete prompt data passes and epochs takes precedence over max_steps. actor.update_epochs does not add data epochs.
 
 ## PPO Training Example
 

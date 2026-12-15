@@ -210,6 +210,37 @@ class AgentAsyncTests(unittest.IsolatedAsyncioTestCase):
             [2 * stride, 3 * stride, 5 * stride],
         )
 
+    async def test_async_max_steps_replays_rows_without_crossing_batch_boundaries(self):
+        trainer, loop = self.make()
+        trainer.args.max_steps = 5
+        trainer.train_dataset = self.helper.rows("agent")[:2]
+
+        state = await loop.train()
+
+        self.assertEqual(state.global_step, 5)
+        self.assertEqual(state.data_cursor, 5)
+        self.assertEqual(
+            [row["end_cursor"] for row in loop.update_history], [1, 2, 3, 4, 5]
+        )
+
+    async def test_async_epoch_target_replays_tasks_and_takes_precedence(self):
+        trainer, loop = self.make()
+        trainer.args.epochs = 2
+        trainer.args.max_steps = 1
+
+        state = await loop.train()
+
+        self.assertEqual(state.global_step, 6)
+        self.assertEqual(state.data_cursor, 6)
+        self.assertEqual(
+            [row["end_cursor"] for row in loop.update_history],
+            [1, 2, 3, 4, 5, 6],
+        )
+        self.assertEqual(
+            [row["start_cursor"] for row in loop.update_history],
+            [0, 1, 2, 3, 4, 5],
+        )
+
     async def test_remote_save_and_local_publish_failures_keep_previous_manifest(self):
         for fault in ("remote", "local"):
             with self.subTest(fault=fault):

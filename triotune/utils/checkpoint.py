@@ -522,7 +522,10 @@ class TrainingCheckpoint:
         values.pop("output", None)
         values.pop("algorithm_name", None)
         values["logging_steps"] = reporting["logging_steps"]
-        values["training"].pop("max_steps")
+        if config.epochs is not None:
+            # max_steps is retained in the config preview but does not affect
+            # either the epoch stop target or its resume identity.
+            values["training"]["max_steps"] = None
         if algorithm == "ppo":
             manifest_loop = self.loaded["loop"] if self.loaded else None
             agent_manifest = bool(
@@ -611,9 +614,17 @@ class TrainingCheckpoint:
                     )
             # Versions 1 and 2 predate the public epoch target. Their stored
             # identity hash was checked above, so its absent field means null.
-            previous_identity["config"].setdefault("training", {}).setdefault(
-                "epochs", None
+            previous_training = previous_identity["config"].setdefault(
+                "training", {}
             )
+            previous_training.setdefault("epochs", None)
+            if "max_steps" not in previous_training:
+                # Older manifests intentionally omitted the total update
+                # target. Preserve their historical resume behavior while new
+                # manifests include it in the training-plan identity.
+                previous_training["max_steps"] = self.identity["config"][
+                    "training"
+                ]["max_steps"]
             if self.loaded["algorithm"] != algorithm or previous_identity != json.loads(
                 _json_bytes(self.identity)
             ):

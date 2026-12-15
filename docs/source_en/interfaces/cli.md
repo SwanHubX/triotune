@@ -100,14 +100,14 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --default-hub | Default provider for unprefixed Hub sources: huggingface or modelscope. The ms:: prefix explicitly selects ModelScope. |
 | --split-dataset-ratio | Fraction of training data reserved for validation when no validation source is supplied. |
 | --dataset-seed, --dataset-strict, --dataset-columns | Dataset shuffle seed, strict format validation, and column mapping. The column mapping is a JSON object from source column to target column. |
-| --batch-size, --max-steps, --seed, --learning-rate | Batch size, optimizer update limit, random seed, and learning rate. Data may run out before max steps; the CLI does not loop over the dataset automatically. |
+| --batch-size, --epochs, --max-steps, --seed, --learning-rate | Batch size, complete dataset passes, optimizer update limit, random seed, and learning rate. `--epochs` takes precedence over `--max-steps`. Without epochs, a replayable, sized dataset cycles until max steps. |
 | --adam-beta1, --adam-beta2, --adam-eps, --weight-decay, --grad-clip-norm | AdamW and gradient clipping settings. |
 | --lr-scheduler, --warmup-steps | Learning-rate schedule (constant, linear, or cosine) and warmup update count. |
 | --max-length, --completion-only-loss, --assistant-only-loss, --add-eos-token | Sequence truncation, supervision masks, and EOS behavior. Truncation must leave at least one supervised token. |
 | --max-in-flight | Maximum number of queued batches; this does not mean concurrent optimizer updates. |
 | --eval-steps, --eval-before-train, --eval-after-train, --eval-batch-size, --eval-max-batches | Evaluation frequency, evaluation before/after training, rows per evaluation request, and maximum batches per evaluation pass. Periodic evaluation requires validation data. |
 | --save-steps, --state-dir | Set the interval for periodic Train checkpoints and the local directory for training-state manifests. |
-| --resume-from, --weights-from | Use --resume-from to resume training from a local training-state manifest or a PyTRIO Train URI. A Train URI restores optimizer state and estimates data position from step and batch size. Use --weights-from to load existing sampler weights and start training with a fresh optimizer. |
+| --resume-from, --weights-from | Use --resume-from to resume training from a local training-state manifest or a PyTRIO Train URI. A Train URI restores optimizer state and estimates data position, so it only supports resumes that do not replay data. Use a local manifest for multiple epochs or runs that pass the first dataset length. Use --weights-from to load existing sampler weights and start training with a fresh optimizer. |
 | --sampler-enabled, --sampler-save-steps | Enable or disable sampler weight exports and set the interval. When enabled, 0 exports only at successful completion. A positive interval also exports every N updates. |
 | --report-to, --run-name, --log-dir, --logging-steps, --record-histograms | SwanLab/TensorBoard/disabled reporting, run name, log directory, logging frequency, and TensorBoard input-length histograms. Boolean options use true/false. |
 | --stop-after-step | End the current training call after the specified global step. Resuming later requires a compatible full training-state checkpoint. |
@@ -168,9 +168,10 @@ See how to prepare prompt-only rows, choose the token budget, and read validatio
 | --dataset-info, --dataset-split | Repeatable registry paths; override the split for all training sources. |
 | --base-model, --lora-rank | Student/policy base model and LoRA rank. |
 | --batch-size, --max-steps, --seed, --learning-rate | Training batch, update limit, seed, and learning rate. |
+| --epochs | Number of complete passes over training rows, supported by PPO-family, DPO, text OPD, and Agent entry points. When set, it takes precedence over max_steps. |
 | --eval-steps, --save-steps | Intervals for evaluation and periodic Train checkpoints. |
 | --sampler-enabled, --sampler-save-steps | Use `--sampler-enabled true` to export sampler weights. An interval of 0 exports only at successful completion. A positive interval also exports every N updates. |
-| --state-dir, --resume-from, --weights-from | Training checkpoint directory, resume manifest or PyTRIO Train URI, and sampler-weight initialization URI. Agent loop resume requires a local manifest. |
+| --state-dir, --resume-from, --weights-from | Training checkpoint directory, resume manifest or PyTRIO Train URI, and sampler-weight initialization URI. Use a local manifest when resuming replayed data. Agent loop resume also requires a local manifest. |
 | --output-dir, --run-name, --report-to | Run artifact directory, run name, and reporting target. |
 | --stop-after-step | Pause after the specified update count. Pausing asynchronous training requires a full training-state checkpoint. |
 | --async-rollouts | Enable rollout prefetch. |

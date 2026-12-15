@@ -956,8 +956,9 @@ class AgentTrainingLoop:
     async def train(self, *, stop_after_step: int | None = None) -> PPOState:
         """Run collection, updates, configured evaluations, and final saving.
 
-        Dataset rows are consumed once; max_steps limits policy updates rather
-        than generated turns. Periodic checkpointing remains in trainer.step(),
+        Dataset rows are replayed according to the configured epoch or update
+        target; max_steps limits policy updates rather than generated turns.
+        Periodic checkpointing remains in trainer.step(),
         with a final save here when the current step was not already saved.
         This method owns reporter finalization on success, failure, and
         cancellation, and returns the trainer's existing mutable PPOState.
@@ -1029,6 +1030,12 @@ class AgentTrainingLoop:
             )
             replay_loop = replayable and (
                 config.epochs is not None
+                or config.dynamic_sampling
+                or (
+                    config.max_steps is not None
+                    and config.max_steps
+                    > num_batches(trainer.train_dataset, config.batch_size)
+                )
                 or not self.config.async_rollouts
                 or self._shared_async
             )
@@ -1078,6 +1085,8 @@ class AgentTrainingLoop:
                             if trainer.state.data_cursor == before:
                                 break
                             continue
+                        cursor_before_collection = trainer.state.data_cursor
+                        seed_before_collection = self._seed_offset
                         batch = await self._collect(epoch_rows)
                         consumed = self._last_collection_rows
                         if consumed:
@@ -1092,7 +1101,14 @@ class AgentTrainingLoop:
                                 continue
                             break
                         consecutive_empty_batches = 0
-                        await self._update(batch, self.last_train_snapshot, progress)
+                        try:
+                            await self._update(
+                                batch, self.last_train_snapshot, progress
+                            )
+                        except BaseException:
+                            trainer.state.data_cursor = cursor_before_collection
+                            self._seed_offset = seed_before_collection
+                            raise
                         continue
                     if self._shared_async:
                         await self._train_prefetched(rows, progress, limit)

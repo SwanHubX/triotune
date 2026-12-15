@@ -473,7 +473,7 @@ class AgentOPDTrainingLoop:
         return metrics
 
     async def train(self, *, stop_after_step: int | None = None):
-        """Consume task rows once and return the trainer's final OPD state."""
+        """Replay task rows to the configured epoch or update target."""
 
         trainer = self.trainer
         episodes_path = None
@@ -550,11 +550,13 @@ class AgentOPDTrainingLoop:
                     else:
                         batch_rows = item
                         previous_cursor = None
+                    seed_offset_before_update = self._seed_offset
                     try:
                         update = await self.collect_and_update(batch_rows)
                     except BaseException:
                         if previous_cursor is not None:
                             trainer.state.data_cursor = previous_cursor
+                        self._seed_offset = seed_offset_before_update
                         raise
                     progress.update(1)
                     write_step_progress(

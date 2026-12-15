@@ -1147,7 +1147,7 @@ class OPDTrainer:
     # ------------------------------------------------------------------
 
     async def train_async(self, *, stop_after_step: int | None = None) -> OPDState:
-        """Consume one pass of the dataset, with strictly fresh rollouts per update."""
+        """Train through the configured target with fresh rollouts per update."""
         if self.train_dataset is None:
             raise ValueError("train_dataset is required for train_async().")
         if (
