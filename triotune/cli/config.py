@@ -83,7 +83,6 @@ SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "batch_size": ("training", "batch_size"),
     "max_steps": ("training", "max_steps"),
     "epochs": ("training", "epochs"),
-    "epochs": ("training", "epochs"),
     "seed": ("training", "seed"),
     "learning_rate": ("optimizer", "learning_rate"),
     "adam_beta1": ("optimizer", "beta1"),

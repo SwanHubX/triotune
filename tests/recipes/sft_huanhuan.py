@@ -74,10 +74,6 @@ async def main() -> None:
     rows = json.loads(DATA_FILE.read_text(encoding="utf-8"))
     if args.limit is not None:
         rows = rows[: args.limit]
-    resources = load_pytrio_config(args.pytrio_config)
-    service = trio.ServiceClient(**resources.service_session.metadata_kwargs())
-    client = await service.create_lora_training_client_async(
-        **resources.training_run.metadata_kwargs(),
     iterator = iter(
         (batch, end_cursor)
         for epoch in range(args.epochs)
@@ -85,7 +81,10 @@ async def main() -> None:
         for batch in [rows[start : start + args.batch_size]]
         for end_cursor in [epoch * len(rows) + start + len(batch)]
     )
+    resources = load_pytrio_config(args.pytrio_config)
+    service = trio.ServiceClient(**resources.service_session.metadata_kwargs())
     client = await service.create_lora_training_client_async(
+        **resources.training_run.metadata_kwargs(),
         base_model=args.model, rank=args.lora_rank, seed=args.seed
     )
     tokenizer = await asyncio.to_thread(client.get_tokenizer)
