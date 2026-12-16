@@ -398,6 +398,7 @@ class RunReporter:
         *,
         metrics_path: str | None = None,
         artifact_paths: Mapping[str, str] | None = None,
+        state_dir: str | Path | None = None,
     ) -> None:
         """Print the pre-training summary once."""
 
@@ -482,8 +483,11 @@ class RunReporter:
             self._info("sampler_export", "disabled")
         if metrics_path is not None:
             self._info("metrics", metrics_path)
-        if self.args.checkpoint.state_dir is not None:
-            self._info("state_manifests", self.args.checkpoint.state_dir)
+        state_dir = state_dir or self.args.checkpoint.state_dir
+        if self.artifacts is not None and self.artifacts.paths is not None:
+            state_dir = self.artifacts.paths.state or state_dir
+        if state_dir is not None:
+            self._info("state_manifests", state_dir)
         if (
             self.agent_config is not None
             and self.agent_config.log_path is not None

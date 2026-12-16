@@ -101,6 +101,7 @@ class TrainerConfigTests(unittest.TestCase):
             {"save_config": 1},
             {"save_result": None},
             {"save_train_log": 1},
+            {"add_version": "false"},
         ):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 SFTConfig(output=values)

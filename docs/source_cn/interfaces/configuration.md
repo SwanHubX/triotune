@@ -23,7 +23,7 @@ RL 和 Agent 训练通过顶层 algorithm 选择算法，例如 grpo、dpo 或 o
 
 配置文件中的本地数据集和输出路径以配置文件所在目录为基准。对于容易被识别成 Hub ID 的本地路径，请加上 ./ 前缀。CLI 直接传入的相对路径以当前工作目录为基准。SFT 的 YAML 输出路径此前以当前工作目录为基准，升级后请检查已有的 `output.output_dir` 和 `output.root_dir`，必要时调整路径或使用绝对路径。`--print-config` 显示解析后的输出和 checkpoint 路径。
 
-训练自动分配运行目录时，`--print-config` 在 YAML 注释中显示 `<root_dir>/<algorithm>/<run_id>` 的目录规则。eval 和 infer 的输出文件及目录在预览中显示为绝对路径；infer 的 `-` 仍表示标准输出。
+训练自动分配运行目录时，`--print-config` 在 YAML 注释中显示 `<root_dir>/<algorithm>/<run_id>` 的目录规则；显式 output_dir 默认显示 `<output_dir>/v<index>-<timestamp>`。eval 和 infer 的输出文件及目录在预览中显示为绝对路径；infer 的 `-` 仍表示标准输出。
 
 ## 保存并预览配方
 
@@ -176,7 +176,8 @@ reporting:
 output:
   enabled: true
   output_dir: null
-  root_dir: ./output
+  root_dir: null  # 默认根目录为启动目录的 output/
+  add_version: true
   save_config: true
   save_result: true
   save_train_log: true
@@ -191,7 +192,8 @@ output:
 | checkpoint.sampler | 将 enabled 设为 true 可导出 sampler 权重。save_every 为 0 时只在训练成功结束时导出。ttl_seconds 为正数秒，设为 null 时沿用服务端保留策略。 |
 | reporting.report_to | swanlab、tensorboard 或 null。 |
 | reporting.logging_steps、record_histograms | 正整数日志间隔和布尔型直方图开关。SFT 使用 TensorBoard 记录直方图。 |
-| output.output_dir、root_dir | 任选一个路径。output_dir 直接指定本次运行的目录，root_dir 下按算法和运行 ID 创建子目录。 |
+| output.output_dir、root_dir | 任选一个路径。output_dir 默认在该父目录下创建 `v<序号>-<时间戳>/`；root_dir 下仍按算法和运行 ID 创建子目录。未配置时默认根目录为当前目录的 output/。 |
+| output.add_version | 默认为 true，对显式 output_dir 启用版本化，并隔离配置的 checkpoint.state_dir；单独设置 state_dir 时也会独立版本化。设为 false 使用精确目录；不影响自动根目录。 |
 | output.enabled、save_config、save_result、save_train_log | 分别控制输出目录和各项产物的布尔开关。 |
 
 ### PyTRIO 资源名称

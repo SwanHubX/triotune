@@ -563,6 +563,10 @@ class OPDTrainer:
             episode_path=episode_path,
             create_episodes=create_episodes,
         )
+        self._checkpoint.bind_run_directory(
+            paths.run_dir if paths is not None else None,
+            state_dir=paths.state if paths is not None else None,
+        )
         if paths is None:
             self._metrics_api.start()
         else:
@@ -895,6 +899,7 @@ class OPDTrainer:
         """Generate fresh student completions and perform one optimizer update."""
         self._ensure_run_started()
         self._run_reporter.start(
+            state_dir=self._checkpoint.directory if self._checkpoint.enabled else None,
             metrics_path=self._metrics_api.history_path,
             artifact_paths=self._artifacts.display_paths(include_result=False),
         )
@@ -1196,6 +1201,7 @@ class OPDTrainer:
             )
             self._ensure_run_started()
         self._run_reporter.start(
+            state_dir=self._checkpoint.directory if self._checkpoint.enabled else None,
             metrics_path=self._metrics_api.history_path,
             artifact_paths=self._artifacts.display_paths(include_result=False),
         )

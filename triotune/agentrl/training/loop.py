@@ -1060,6 +1060,7 @@ class AgentTrainingLoop:
             limit, paused = training_limit(config, initial_step, stop_after_step)
             episodes_path = await self._ensure_artifacts(training=True)
             self._run_reporter.start(
+                state_dir=trainer._checkpoint.directory if trainer._checkpoint.enabled else None,
                 metrics_path=trainer._metrics.history_path,
                 artifact_paths=trainer._artifacts.display_paths(include_result=False),
             )

@@ -157,6 +157,137 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(resumed.state.data_cursor, 3)
 
+    async def test_fixed_output_and_state_paths_isolate_restarts_and_resume_branches(self):
+        for kind in ("sft", "dpo", "opd", "ppo", "agent"):
+            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                parent = root / "experiment"
+
+                def config(resume=None):
+                    value = self.config(kind, parent / "state", resume=resume)
+                    value.output.add_version = True
+                    value.output.output_dir = str(parent)
+                    return value
+
+                service = Service(agent=kind == "agent")
+                with patch("pytrio.ServiceClient", return_value=service):
+                    head, owner = await self.make(kind, config())
+                    await self.train(kind, owner, stop=1)
+                    source = Path(head.state.checkpoint_manifest_path)
+                    original = {p: p.read_bytes() for p in head._artifacts.paths.run_dir.rglob("*") if p.is_file()}
+                    first_run = json.loads(head._artifacts.paths.run.read_text())
+                    branches = []
+                    for _ in range(2):
+                        resumed_config = config(str(source))
+                        resumed_config.checkpoint.state_dir = None
+                        trainer, resumed_owner = await self.make(kind, resumed_config)
+                        await self.train(kind, resumed_owner, stop=2)
+                        branches.append(trainer)
+                        paths = trainer._artifacts.paths
+                        self.assertEqual(Path(trainer.state.checkpoint_manifest_path).parent, paths.run_dir / "state")
+                        record = json.loads(paths.run.read_text())
+                        self.assertEqual(record["source_run_id"], first_run["run_id"])
+                        self.assertEqual(record["start_step"], 1)
+                        self.assertEqual(record["global_step"], 2)
+                        self.assertEqual(record["start_mode"], "full_resume")
+                        self.assertEqual(trainer.state.optimizer_steps, 4 if kind == "ppo" else 2)
+                    fresh, fresh_owner = await self.make(kind, config())
+                    await self.train(kind, fresh_owner, stop=1)
+                    self.assertNotEqual(fresh.state.checkpoint_manifest_path, str(source))
+                    self.assertEqual(Path(fresh.state.checkpoint_manifest_path).parent, fresh._artifacts.paths.run_dir / "state")
+                    self.assertEqual(len(list(parent.glob("v*-*"))), 4)
+                    for path, content in original.items():
+                        self.assertEqual(path.read_bytes(), content)
+                    first_client = getattr(branches[0], "_client", None) or branches[0]._training_client
+                    second_client = getattr(branches[1], "_client", None) or branches[1]._training_client
+                    self.assert_client_equal(first_client, second_client)
+
+    async def test_standalone_state_directory_versions_restarts_and_resume_branches(self):
+        for kind in ("sft", "dpo", "opd", "ppo", "agent"):
+            for output_enabled in (True, False):
+                with self.subTest(kind=kind, output_enabled=output_enabled), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    state_root = root / "states"
+
+                    def config(resume=None):
+                        value = self.config(kind, state_root, resume=resume)
+                        value.output.add_version = True
+                        value.output.enabled = output_enabled
+                        value.output.root_dir = str(root / "runs")
+                        return value
+
+                    service = Service(agent=kind == "agent")
+                    with patch("pytrio.ServiceClient", return_value=service):
+                        head, owner = await self.make(kind, config())
+                        await self.train(kind, owner, stop=1)
+                        source = Path(head.state.checkpoint_manifest_path)
+                        original = source.read_bytes()
+                        self.assertTrue(source.parent.name.startswith("v0-"))
+                        self.assertEqual(source.parent.parent, state_root)
+                        for index in (1, 2):
+                            trainer, owner = await self.make(kind, config(str(source)))
+                            await self.train(kind, owner, stop=2)
+                            manifest = Path(trainer.state.checkpoint_manifest_path)
+                            self.assertTrue(manifest.parent.name.startswith(f"v{index}-"))
+                            self.assertEqual(manifest.parent.parent, state_root)
+                            self.assertEqual(trainer.state.optimizer_steps, 4 if kind == "ppo" else 2)
+                            if output_enabled:
+                                paths = trainer._artifacts.paths
+                                self.assertEqual(paths.state, manifest.parent)
+                                self.assertEqual(paths.run_dir.parents[1], root / "runs")
+                                self.assertEqual(json.loads(paths.config.read_text())["checkpoint"]["state_dir"], str(manifest.parent))
+                        fresh, owner = await self.make(kind, config())
+                        await self.train(kind, owner, stop=1)
+                        self.assertTrue(Path(fresh.state.checkpoint_manifest_path).parent.name.startswith("v3-"))
+                    self.assertEqual(source.read_bytes(), original)
+                    self.assertEqual(len(list(state_root.glob("v*-*"))), 4)
+                    if not output_enabled:
+                        self.assertFalse((root / "runs").exists())
+
+    async def test_external_state_directory_uses_the_same_output_version(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = self.config("sft", root / "external-state")
+            config.output.add_version = True
+            config.output.output_dir = str(root / "experiment")
+            with patch("pytrio.ServiceClient", return_value=Service()):
+                trainer, owner = await self.make("sft", config)
+                await self.train("sft", owner, stop=1)
+            self.assertEqual(Path(trainer.state.checkpoint_manifest_path).parent,
+                             root / "external-state" / trainer._artifacts.paths.run_dir.name)
+
+    async def test_automatic_root_keeps_the_legacy_manifest_destination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with patch("pytrio.ServiceClient", return_value=Service()):
+                config = self.config("sft", root / "source-state")
+                config.output.root_dir = str(root / "runs")
+                head, owner = await self.make("sft", config)
+                await self.train("sft", owner, stop=1)
+                source = Path(head.state.checkpoint_manifest_path)
+                resumed_config = self.config("sft", root, resume=str(source))
+                resumed_config.checkpoint.state_dir = None
+                resumed_config.output.root_dir = str(root / "runs")
+                resumed, owner = await self.make("sft", resumed_config)
+                await self.train("sft", owner, stop=2)
+            self.assertEqual(Path(resumed.state.checkpoint_manifest_path).parent, source.parent)
+            self.assertEqual(resumed._artifacts.paths.run_dir.parents[1], root / "runs")
+
+    async def test_shared_exact_state_directory_rejects_another_run_at_the_same_step(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = self.config("sft", root / "shared")
+            config.output.enabled = False
+            with patch("pytrio.ServiceClient", return_value=Service()):
+                first, owner = await self.make("sft", config)
+                await self.train("sft", owner, stop=1)
+                source = Path(first.state.checkpoint_manifest_path)
+                original = source.read_bytes()
+                second, owner = await self.make("sft", config)
+                with self.assertRaisesRegex(FileExistsError, "Checkpoint manifest already exists"):
+                    await self.train("sft", owner, stop=1)
+            self.assertEqual(source.read_bytes(), original)
+
     def config(self, kind, root, *, resume=None, save_every=1):
         values = {
             "model": {"name": "policy", "lora_rank": 2},
@@ -169,6 +300,7 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
             },
             "evaluation": {"before_train": True, "after_train": True, "steps": 2},
             "reporting": {"report_to": None},
+            "output": {"add_version": False},
         }
         if kind == "sft":
             return SFTConfig(**values, execution={"max_in_flight": 4})
@@ -771,18 +903,18 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
             service, resumed, manifest, previous = (
                 await self._async_ppo_resume_at_step_one(root)
             )
-            replace = os.replace
+            link = os.link
             target = Path(root) / "ppo-step-00000002.json"
 
             def fail_step_two_manifest(source, destination):
                 if Path(destination) == target:
                     raise OSError("manifest replacement failed")
-                return replace(source, destination)
+                return link(source, destination)
 
             with (
                 patch("pytrio.ServiceClient", return_value=service),
                 patch(
-                    "triotune.utils.checkpoint.os.replace",
+                    "triotune.utils.checkpoint.os.link",
                     side_effect=fail_step_two_manifest,
                 ),
                 self.assertRaisesRegex(OSError, "manifest replacement failed"),

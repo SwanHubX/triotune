@@ -118,7 +118,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --stop-after-step | End the current training call after the specified global step. Resuming later requires a compatible full training-state checkpoint. |
 | --print-config | Print the effective SFT configuration without constructing a trainer. |
 | --output-format, --result-path | Print text or JSON results; optionally write the final SFTState to a JSON file. |
-| --output-dir | Use an exact artifact directory. Without this option, run artifacts are created under `output/<algorithm>/<run-id>` relative to the current working directory. |
+| --output-dir | Select an experiment parent with versioned run children. Set `output.add_version: false` in YAML for an exact empty directory. Without this option, run artifacts are created under `output/<algorithm>/<run-id>` relative to the current working directory. |
 
 --dataset is a hidden legacy alias for the training dataset. Other hidden compatibility aliases are --dataset-split, --dataset-max-examples, --dataset-shuffle, --eval-dataset, --eval-dataset-split, and --eval-max-examples. They map to the training data split/sample limit/shuffle and validation data path/split/sample limit, respectively. New scripts should use the train/valid options listed above.
 

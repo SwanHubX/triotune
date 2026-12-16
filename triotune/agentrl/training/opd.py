@@ -520,6 +520,7 @@ class AgentOPDTrainingLoop:
         )
         episodes_path = self._ensure_artifacts(training=True)
         self._run_reporter.start(
+            state_dir=trainer._checkpoint.directory if trainer._checkpoint.enabled else None,
             metrics_path=trainer._metrics_api.history_path,
             artifact_paths=trainer._artifacts.display_paths(include_result=False),
         )

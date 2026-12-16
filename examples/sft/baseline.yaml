@@ -29,6 +29,8 @@ pytrio:
 
 checkpoint:
   save_every: 0
+  # Optional: write complete manifests into each output version's state/.
+  # state_dir: ../../output/sft-baseline/state
   # Keep the minimal baseline to one sampler export after successful training.
   sampler:
     enabled: true
@@ -38,3 +40,7 @@ checkpoint:
 reporting:
   report_to: null
   logging_steps: 1
+# Optional named experiment (paths shown for CLI --config loading).
+# output:
+#   output_dir: ../../output/sft-baseline
+#   add_version: true

@@ -433,6 +433,7 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_complete_checkpoint_commits_agent_seed_and_update_history(self):
         with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory) / "experiment"
             trainer = OPDTrainer(
                 "student",
                 "teacher",
@@ -440,7 +441,8 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
                     batch_size=1,
                     num_generations=1,
                     max_steps=1,
-                    checkpoint={"save_every": 1, "state_dir": directory},
+                    output={"output_dir": str(parent)},
+                    checkpoint={"save_every": 1, "state_dir": str(parent / "state")},
                 ),
                 train_dataset=calculator_rows()[:1],
                 defer_checkpoint_loop_binding=True,
@@ -456,6 +458,9 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
                 state = await loop.train()
 
             manifest = json.loads(Path(state.checkpoint_manifest_path).read_text())
+            source = Path(state.checkpoint_manifest_path)
+            original = source.read_bytes()
+            self.assertEqual(source.parent, trainer._artifacts.paths.run_dir / "state")
             self.assertEqual(manifest["loop"]["kind"], "agent_opd")
             self.assertEqual(
                 manifest["loop"]["state"]["seed_offset"],
@@ -478,9 +483,9 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
                     batch_size=1,
                     num_generations=1,
                     max_steps=1,
+                    output={"output_dir": str(parent)},
                     checkpoint={
                         "save_every": 1,
-                        "state_dir": directory,
                         "resume_from": state.checkpoint_manifest_path,
                     },
                 ),
@@ -497,4 +502,10 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
                 workflow.runner.limits.max_turns,
             )
             self.assertEqual(len(resumed_loop.update_history), 1)
-            await resumed_loop.workflow.close()
+            with patch("asyncio.to_thread", side_effect=self.immediate_to_thread):
+                await resumed_loop.train()
+            self.assertEqual(
+                Path(resumed_trainer.state.checkpoint_manifest_path).parent,
+                resumed_trainer._artifacts.paths.run_dir / "state",
+            )
+            self.assertEqual(source.read_bytes(), original)

@@ -178,6 +178,10 @@ class DPOTrainer:
         """Start local artifacts, metrics, and terminal reporting idempotently."""
 
         paths = self._artifacts.start()
+        self._checkpoint.bind_run_directory(
+            paths.run_dir if paths is not None else None,
+            state_dir=paths.state if paths is not None else None,
+        )
         if paths is None:
             self._metrics_api.start()
         else:
@@ -186,6 +190,7 @@ class DPOTrainer:
             "metrics", self._metrics_api.history_path, kind="metrics"
         )
         self._run_reporter.start(
+            state_dir=self._checkpoint.directory if self._checkpoint.enabled else None,
             metrics_path=self._metrics_api.history_path,
             artifact_paths=self._artifacts.display_paths(include_result=False),
         )

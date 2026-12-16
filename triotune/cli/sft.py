@@ -280,7 +280,7 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser.add_argument(
         "--output-dir",
         default=argparse.SUPPRESS,
-        help="Use this exact directory for run artifacts.",
+        help="Group run artifacts in versioned children of this directory (output.add_version: false selects an exact empty directory).",
     )
     parser.add_argument("--debug", action="store_true", default=argparse.SUPPRESS)
     parser.set_defaults(command_handler=run)

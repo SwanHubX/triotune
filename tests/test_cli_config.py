@@ -66,18 +66,41 @@ class CLIConfigTests(unittest.TestCase):
             finally:
                 os.chdir(original)
 
-    def test_print_config_omits_automatic_rule_for_explicit_or_disabled_output(self):
-        for args in (["--output-dir", "run"], ["--config", "disabled.yaml"]):
+    def test_print_config_omits_automatic_rule_for_exact_or_disabled_output(self):
+        for args in (["--config", "exact.yaml"], ["--config", "disabled.yaml"]):
             with self.subTest(args=args), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 (root / "disabled.yaml").write_text("output: {enabled: false}\n", encoding="utf-8")
-                resolved = [str(root / "disabled.yaml") if value == "disabled.yaml" else value for value in args]
+                (root / "exact.yaml").write_text("output: {output_dir: run, add_version: false}\n", encoding="utf-8")
+                resolved = [str(root / value) if value.endswith(".yaml") else value for value in args]
                 stdout = io.StringIO()
                 with contextlib.redirect_stdout(stdout), patch("pytrio.ServiceClient") as service:
                     self.assertEqual(main(["sft", *resolved, "--print-config"]), 0)
                 self.assertNotIn("# Run directory:", stdout.getvalue())
                 self.assertIsInstance(yaml.safe_load(stdout.getvalue()), dict)
                 service.assert_not_called()
+
+    def test_versioned_preview_and_path_report_use_the_new_state_destination(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_file = root / "config.yaml"
+            config_file.write_text(
+                "output: {output_dir: experiment}\n"
+                "checkpoint: {state_dir: experiment/state, resume_from: old/state.json}\n",
+                encoding="utf-8",
+            )
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout), patch("pytrio.ServiceClient") as service:
+                self.assertEqual(main(["sft", "--config", str(config_file), "--print-config"]), 0)
+            self.assertIn("# Run directory: <output_dir>/v<index>-<timestamp>", stdout.getvalue())
+            self.assertFalse((root / "experiment").exists())
+            service.assert_not_called()
+            namespace = build_parser().parse_args(["sft", "--config", str(config_file)])
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                report_training_paths(namespace, build_sft_config(namespace))
+            self.assertIn(f"state_directory_rule: {root / 'experiment'}/v<index>-<timestamp>/state", stderr.getvalue())
+            self.assertNotIn(f"state_manifests: {root / 'old'}", stderr.getvalue())
 
     def test_print_config_preserves_uri_and_resolves_home_path(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -92,6 +115,24 @@ class CLIConfigTests(unittest.TestCase):
             self.assertEqual(effective["output"]["root_dir"], str(Path(directory) / "runs"))
             self.assertEqual(effective["checkpoint"]["resume_from"], uri)
             self.assertFalse((Path(directory) / "runs").exists())
+
+    def test_state_only_preview_reports_version_rule_without_creating_directories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_file = root / "config.yaml"
+            config_file.write_text("checkpoint: {state_dir: states}\n", encoding="utf-8")
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout), patch("pytrio.ServiceClient") as service:
+                self.assertEqual(main(["sft", "--config", str(config_file), "--print-config"]), 0)
+            self.assertIn("# State directory: <state_dir>/v<index>-<timestamp>", stdout.getvalue())
+            namespace = build_parser().parse_args(["sft", "--config", str(config_file)])
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                report_training_paths(namespace, build_sft_config(namespace))
+            self.assertIn(f"state_directory_rule: {root / 'states'}/v<index>-<timestamp>", stderr.getvalue())
+            self.assertNotIn("state_manifests:", stderr.getvalue())
+            self.assertFalse((root / "states").exists())
+            service.assert_not_called()
 
     def test_training_path_report_identifies_local_manifest_and_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -406,7 +447,7 @@ optimizer: {learning_rate: 0.0001}
         with self.assertRaises(SystemExit):
             build_parser().parse_args(["sft", "config.yaml"])
 
-    def test_output_directory_selects_an_exact_run_directory(self) -> None:
+    def test_output_directory_selects_a_versioned_experiment_directory(self) -> None:
         exact = build_sft_config(
             build_parser().parse_args(
                 ["sft", "--output-dir", "/workspace/run"]
@@ -416,6 +457,7 @@ optimizer: {learning_rate: 0.0001}
         self.assertEqual(exact.output.output_dir, "/workspace/run")
         self.assertIsNone(exact.output.root_dir)
         self.assertTrue(exact.output.enabled)
+        self.assertTrue(exact.output.add_version)
 
     def test_output_root_and_output_toggle_are_not_cli_options(self) -> None:
         parser = build_parser()

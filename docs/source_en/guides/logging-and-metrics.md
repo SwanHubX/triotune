@@ -6,13 +6,25 @@ Start with the run directory to see which settings took effect, where the run st
 
 ## Training runs
 
-Triotune creates a directory under `output/<algorithm>/<run-id>/`, relative to the working directory. An explicit `output.output_dir` selects the exact run directory and requires it to be empty. [CLI reference](../interfaces/cli.md)
+Triotune defaults to `<cwd>/output/<algorithm>/<run-id>/`. Existing overrides through `output.root_dir` and `TRIOTUNE_OUTPUT_DIR` are unchanged. Setting `output.output_dir` or the training CLI's `--output-dir` selects an experiment parent: every launch creates a separate `v<index>-<timestamp>/` child. Reusing the same configuration preserves previous runs, including legacy files stored directly in the parent. [CLI reference](../interfaces/cli.md)
+
+```yaml
+output:
+  output_dir: ./output/qwen4-ppo-demo
+  add_version: true  # default
+checkpoint:
+  state_dir: ./output/qwen4-ppo-demo/state  # optional, enables complete local checkpoints
+```
+
+This writes artifacts to `output/qwen4-ppo-demo/v0-<timestamp>/` and manifests to that run's `state/`. Rerunning uses `v1-<timestamp>/state/`. A `state_dir` nested under the experiment parent keeps its relative layout; an external state directory becomes `<state_dir>/<current-version>/`. A local-manifest or Train-URI resume without `state_dir` writes new manifests into the new run's `state/`, preserving the source. When only `checkpoint.state_dir` is set, run artifacts still use `<cwd>/output/<algorithm>/<run-id>/` while manifests receive independent `<state_dir>/v<index>-<timestamp>/` directories. State remains isolated when run artifact output is disabled. Configuring `output_dir` alone does not enable complete local checkpoints.
+
+Scripts that need an exact directory should set `output.add_version: false`; that mode still requires an empty directory and refuses to overwrite a run. Versioning changes where files such as `result.json` are stored; use the startup log and artifact index to find their effective paths. `config.json` records actual output and state destinations. In `run.json`, `start_mode` is `new_training`, `full_resume`, or `weights_warm_start`; `resume_from` / `weights_from` retain the source, `source_run_id` is filled only when locally identifiable, `start_step` records the initial step, and `global_step` tracks completed progress. Scan `v*/run.json` for history without a shared index.
 
 SFT, DPO, OPD, PPO-family and AgentRL training report their first update, including direct trainer step calls. If the update takes longer, the English status repeats approximately every 30 seconds until it completes. Status messages go to stderr. Standalone evaluation and inference do not emit training update status.
 
 In YAML, `output.output_dir` and `output.root_dir` are relative to the configuration file. The CLI `--output-dir` is relative to the working directory. Earlier SFT versions resolved YAML output paths from the working directory, so check existing configurations when upgrading. `--print-config` displays resolved absolute paths; an automatically allocated run ID is generated when training starts.
 
-An explicit run directory is checked and reserved before creating a remote training client. If it already contains files, select a new empty `--output-dir` or configure `output.root_dir` to allocate a directory automatically. To resume training, also supply the checkpoint with `--resume-from`. If a process is forcibly terminated before writing its run record, `.triotune-run.lock` may remain. After confirming no process is using the directory, remove that reservation file and inspect any remaining contents. Python API users should call the trainer's `close()` if they create a trainer but do not train.
+Run directories are checked and reserved before creating a remote training client. If an exact directory already contains files, select a new empty directory or enable `output.add_version` to allocate an independent version. To resume training, also supply the checkpoint with `--resume-from`. If a process is forcibly terminated before writing its run record, `.triotune-run.lock` may remain. After confirming no process is using the directory, remove that reservation file and inspect any remaining contents. Python API users should call the trainer's `close()` if they create a trainer but do not train.
 
 | File | What to look for |
 | --- | --- |
