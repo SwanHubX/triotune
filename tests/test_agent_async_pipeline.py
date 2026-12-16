@@ -246,8 +246,11 @@ class AgentAsyncTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_remote_save_and_local_publish_failures_keep_previous_manifest(self):
+        original_root = self.root
         for fault in ("remote", "local"):
             with self.subTest(fault=fault):
+                self.root = original_root / fault
+                self.root.mkdir()
                 _, head = self.make(save_every=1)
                 state = await head.train(stop_after_step=1)
                 path = Path(state.checkpoint_manifest_path)
@@ -259,10 +262,11 @@ class AgentAsyncTests(unittest.IsolatedAsyncioTestCase):
                     )
                 else:
                     failure = patch(
-                        "triotune.utils.checkpoint.os.replace",
+                        "triotune.utils.checkpoint.os.link",
                         side_effect=OSError(fault),
                     )
                 with failure, self.assertRaisesRegex(OSError, fault):
                     await resumed.train()
                 self.assertEqual(path.read_bytes(), original)
                 self.assertFalse((self.root / "ppo-step-00000002.json").exists())
+        self.root = original_root

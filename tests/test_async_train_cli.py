@@ -121,7 +121,11 @@ class AsyncTrainCLITests(unittest.TestCase):
             ]
             code, _, error = self.invoke(*argv, "--stop-after-step", "1")
             self.assertEqual(code, 0, error)
-            manifest = Path(directory) / "ppo-step-00000001.json"
+            manifests = sorted(
+                Path(directory).glob("v*/ppo-step-00000001.json")
+            )
+            self.assertEqual(len(manifests), 1)
+            manifest = manifests[0]
             self.assertTrue(manifest.is_file())
             saved = yaml.safe_load(EXAMPLE.read_text())
             saved["agent"].pop("async_rollouts")
@@ -152,4 +156,6 @@ class AsyncTrainCLITests(unittest.TestCase):
             self.assertIn("schedule does not match", error)
             code, _, error = self.invoke(*resumed)
             self.assertEqual(code, 0, error)
-            self.assertTrue((Path(directory) / "ppo-step-00000003.json").is_file())
+            self.assertEqual(
+                len(list(Path(directory).glob("v*/ppo-step-00000003.json"))), 1
+            )
