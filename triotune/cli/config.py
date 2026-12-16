@@ -141,7 +141,6 @@ _CONFIG_PATH_ROUTES: tuple[tuple[str, ...], ...] = (
     ("checkpoint", "resume_from"),
     ("reporting", "log_dir"),
     ("output", "output_dir"),
-    ("output", "root_dir"),
 )
 
 
@@ -353,8 +352,6 @@ def resolve_sft_settings(namespace: argparse.Namespace) -> dict[str, Any]:
     for option, route in SFT_OPTION_ROUTES.items():
         if hasattr(namespace, option):
             _set_nested(settings, route, getattr(namespace, option))
-    if hasattr(namespace, "output_dir"):
-        _set_nested(settings, ("output", "root_dir"), None)
     data = settings.get("data")
     for role, overrides in _DATASET_ROLE_OVERRIDES.items():
         selected = {
@@ -430,13 +427,8 @@ def render_config(config, **sections: Any) -> str:
     if isinstance(config, BaseTrainerConfig):
         output = payload["output"]
         automatic_run = output["enabled"] and output["output_dir"] is None
-        if output["enabled"] and output["output_dir"] is None and output["root_dir"] is None:
-            root = os.getenv("TRIOTUNE_OUTPUT_DIR", "output")
-            if not root.strip():
-                raise ValueError("The artifact output root must be a non-empty path.")
-            output["root_dir"] = root
         for section, names in (
-            (output, ("output_dir", "root_dir")),
+            (output, ("output_dir",)),
             (payload["checkpoint"], ("state_dir", "resume_from")),
             (payload["reporting"], ("log_dir",)),
             (payload.get("agent", {}), ("log_path",)),
@@ -452,7 +444,10 @@ def render_config(config, **sections: Any) -> str:
                 payload[name] = str(Path(value).expanduser().resolve())
     rendered = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True).rstrip()
     if automatic_run:
-        rendered += "\n# Run directory: <root_dir>/<algorithm>/<run_id>"
+        root = Path(os.getenv("TRIOTUNE_OUTPUT_DIR", "output")).expanduser()
+        if not root.is_absolute():
+            root = Path.cwd() / root
+        rendered += f"\n# Run directory: {root.resolve()}/<algorithm>/<run_id>"
     elif isinstance(config, BaseTrainerConfig) and versioned_output(config):
         rendered += "\n# Run directory: <output_dir>/v<index>-<timestamp>"
         if config.checkpoint.state_dir or config.checkpoint.resume_from:

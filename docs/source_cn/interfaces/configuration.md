@@ -21,7 +21,7 @@ RL、Agent 和独立命令先加载配置文件，再按顺序应用重复传入
 
 RL 和 Agent 训练通过顶层 algorithm 选择算法，例如 grpo、dpo 或 opd。也可写成 algorithm: {name: grpo}。默认使用 grpo。用 --print-config 可在加载训练数据或启动服务客户端前预览生效配置。
 
-配置文件中的本地数据集和输出路径以配置文件所在目录为基准。对于容易被识别成 Hub ID 的本地路径，请加上 ./ 前缀。CLI 直接传入的相对路径以当前工作目录为基准。SFT 的 YAML 输出路径此前以当前工作目录为基准，升级后请检查已有的 `output.output_dir` 和 `output.root_dir`，必要时调整路径或使用绝对路径。`--print-config` 显示解析后的输出和 checkpoint 路径。
+配置文件中的本地数据集和输出路径以配置文件所在目录为基准。对于容易被识别成 Hub ID 的本地路径，请加上 ./ 前缀。CLI 直接传入的相对路径以当前工作目录为基准。SFT 的 YAML 输出路径此前以当前工作目录为基准，升级后请检查已有的 output.output_dir，必要时调整路径或使用绝对路径。--print-config 显示解析后的输出和 checkpoint 路径。
 
 训练自动分配运行目录时，--print-config 会显示目录规则；显式 output_dir 默认按运行创建版本目录。eval 和 infer 的输出文件及目录在预览中显示为绝对路径；infer 的 - 表示标准输出。
 
@@ -176,7 +176,6 @@ reporting:
 output:
   enabled: true
   output_dir: null
-  root_dir: null  # 默认根目录为启动目录的 output/
   add_version: true
   save_config: true
   save_result: true
@@ -192,7 +191,7 @@ output:
 | checkpoint.sampler | 将 enabled 设为 true 可导出 sampler 权重。save_every 为 0 时只在训练成功结束时导出。ttl_seconds 为正数秒，设为 null 时沿用服务端保留策略。 |
 | reporting.report_to | swanlab、tensorboard 或 null。 |
 | reporting.logging_steps、record_histograms | 正整数日志间隔和布尔型直方图开关。SFT 使用 TensorBoard 记录直方图。 |
-| output.output_dir、root_dir | output_dir 为运行目录的父目录，默认每次创建独立版本。root_dir 按算法和运行 ID 分配目录；未配置时使用当前目录的 output/。 |
+| output.output_dir | 可选实验父目录；每次运行创建独立版本。未配置时使用当前目录的 output/<algorithm>/<run-id>/，也可用 TRIOTUNE_OUTPUT_DIR 指定默认根路径。 |
 | output.add_version | 默认为 true，为 output_dir 或单独配置的 state_dir 创建版本目录。设为 false 时使用精确路径。 |
 | output.enabled、save_config、save_result、save_train_log | 分别控制输出目录和各项产物的布尔开关。 |
 

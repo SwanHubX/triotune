@@ -213,7 +213,7 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
                         value = self.config(kind, state_root, resume=resume)
                         value.output.add_version = True
                         value.output.enabled = output_enabled
-                        value.output.root_dir = str(root / "runs")
+                        value.output.output_dir = str(root / "runs")
                         return value
 
                     service = Service(agent=kind == "agent")
@@ -234,7 +234,7 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
                             if output_enabled:
                                 paths = trainer._artifacts.paths
                                 self.assertEqual(paths.state, manifest.parent)
-                                self.assertEqual(paths.run_dir.parents[1], root / "runs")
+                                self.assertEqual(paths.run_dir.parent, root / "runs")
                                 self.assertEqual(json.loads(paths.config.read_text())["checkpoint"]["state_dir"], str(manifest.parent))
                         fresh, owner = await self.make(kind, config())
                         await self.train(kind, owner, stop=1)
@@ -256,22 +256,28 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(Path(trainer.state.checkpoint_manifest_path).parent,
                              root / "external-state" / trainer._artifacts.paths.run_dir.name)
 
-    async def test_automatic_root_keeps_the_legacy_manifest_destination(self):
+    async def test_versioned_output_resume_isolates_manifest_from_source(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with patch("pytrio.ServiceClient", return_value=Service()):
                 config = self.config("sft", root / "source-state")
-                config.output.root_dir = str(root / "runs")
+                config.output.add_version = True
+                config.output.output_dir = str(root / "runs")
                 head, owner = await self.make("sft", config)
                 await self.train("sft", owner, stop=1)
                 source = Path(head.state.checkpoint_manifest_path)
                 resumed_config = self.config("sft", root, resume=str(source))
                 resumed_config.checkpoint.state_dir = None
-                resumed_config.output.root_dir = str(root / "runs")
+                resumed_config.output.add_version = True
+                resumed_config.output.output_dir = str(root / "runs")
                 resumed, owner = await self.make("sft", resumed_config)
                 await self.train("sft", owner, stop=2)
-            self.assertEqual(Path(resumed.state.checkpoint_manifest_path).parent, source.parent)
-            self.assertEqual(resumed._artifacts.paths.run_dir.parents[1], root / "runs")
+            self.assertEqual(
+                Path(resumed.state.checkpoint_manifest_path).parent,
+                resumed._artifacts.paths.run_dir / "state",
+            )
+            self.assertEqual(resumed._artifacts.paths.run_dir.parent, root / "runs")
+            self.assertTrue(source.is_file())
 
     async def test_shared_exact_state_directory_rejects_another_run_at_the_same_step(self):
         with tempfile.TemporaryDirectory() as directory:

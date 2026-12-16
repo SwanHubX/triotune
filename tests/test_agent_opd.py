@@ -370,7 +370,7 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
                 eval_after_train=True,
                 eval_batch_size=1,
                 eval_max_batches=1,
-                output={"root_dir": str(Path(directory.name) / "runs")},
+                output={"output_dir": str(Path(directory.name) / "runs")},
             ),
             train_dataset=rows[:2],
             eval_dataset=rows[2:3],
@@ -414,7 +414,7 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.service.training.events.count("save"), 1)
         self.assertEqual(state.checkpoint_path, "checkpoint://opd-trainer-step-00000002")
         paths = trainer._artifacts.paths
-        self.assertEqual(paths.run_dir.parent.name, "agent-opd")
+        self.assertEqual(paths.run_dir.parent.name, "runs")
         self.assertTrue(paths.episodes.is_file())
         self.assertEqual(json.loads(paths.result.read_text())["status"], "success")
         train_log = paths.train_log.read_text(encoding="utf-8")

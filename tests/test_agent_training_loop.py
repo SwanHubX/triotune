@@ -53,7 +53,7 @@ class AgentTrainingTests(unittest.IsolatedAsyncioTestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         trainer, client = self.trainer(
-            output={"root_dir": str(Path(directory.name) / "runs")}
+            output={"output_dir": str(Path(directory.name) / "runs")}
         )
         with patch("triotune.agentrl.training.loop.tqdm"):
             state = await AgentTrainingLoop(trainer, calculator_workflow()).train()
@@ -66,7 +66,7 @@ class AgentTrainingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.metrics["agent/system_failure_rate"], 0)
         self.assertTrue(state.checkpoint_path.startswith("trio://"))
         paths = trainer._artifacts.paths
-        self.assertEqual(paths.run_dir.parent.name, "agent-grpo")
+        self.assertEqual(paths.run_dir.parent, Path(directory.name) / "runs")
         self.assertTrue(paths.episodes.is_file())
         self.assertEqual(json.loads(paths.result.read_text())["status"], "success")
         train_log = paths.train_log.read_text(encoding="utf-8")

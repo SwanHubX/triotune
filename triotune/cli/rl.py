@@ -189,11 +189,6 @@ def resolve_settings(namespace, *, agent=False, options=None):
     for override in namespace.set:
         apply_overrides(settings, [override])
         key = override.partition("=")[0]
-        if key in {"output.output_dir", "output.root_dir"}:
-            selected = key.rsplit(".", 1)[1]
-            if settings["output"][selected] is not None:
-                other = "root_dir" if selected == "output_dir" else "output_dir"
-                _set_nested(settings, ("output", other), None)
     algorithm = _selected_algorithm(getattr(namespace, "algorithm", settings.pop("algorithm", "grpo")))
     allowed = (*PPOConfig.ALGORITHMS, "opd") if agent else (*PPOConfig.ALGORITHMS, "dpo", "opd")
     if algorithm not in allowed:
@@ -203,8 +198,6 @@ def resolve_settings(namespace, *, agent=False, options=None):
     for name, (_, route) in (TRAIN_OPTIONS | _algorithm_options(algorithm, agent=agent) | (options or {})).items():
         if hasattr(namespace, name):
             _set_nested(settings, route, getattr(namespace, name))
-    if hasattr(namespace, "output_dir"):
-        _set_nested(settings, ("output", "root_dir"), None)
     for name in DATA_OPTIONS:
         if hasattr(namespace, name):
             _set_nested(settings, ("data", name), getattr(namespace, name))

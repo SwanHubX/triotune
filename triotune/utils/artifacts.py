@@ -385,16 +385,11 @@ class RunArtifacts:
                 raise RuntimeError("result_path must be selected before training starts.")
             self._result_override = Path(path).expanduser()
 
-    def _root(self, cwd: Path) -> Path:
-        """Resolve the root used only for automatically allocated runs."""
+    def _default_output_root(self, cwd: Path) -> Path:
+        """Resolve the default output root used when output_dir is omitted."""
 
-        configured = self.config.output.root_dir
-        raw = configured if configured is not None else os.getenv(
-            "TRIOTUNE_OUTPUT_DIR", "output"
-        )
-        if not isinstance(raw, str) or not raw.strip():
-            raise ValueError("The artifact output root must be a non-empty path.")
-        root = Path(raw).expanduser()
+        configured = os.getenv("TRIOTUNE_OUTPUT_DIR", "output")
+        root = Path(configured).expanduser()
         return (root if root.is_absolute() else cwd / root).resolve()
 
     def _explicit_run_dir(self, cwd: Path) -> tuple[str, Path, datetime] | None:
@@ -485,7 +480,7 @@ class RunArtifacts:
             raise
 
     def reserve(self) -> None:
-        """Reserve an explicit directory or check that the automatic root is writable."""
+        """Reserve an explicit directory or check the default output path."""
 
         with self._lock:
             if self._started:
@@ -517,7 +512,7 @@ class RunArtifacts:
             if self.config.output.output_dir is not None:
                 self._explicit_run_dir(cwd)
             else:
-                root = self._root(cwd)
+                root = self._default_output_root(cwd)
                 probe = root
                 while not probe.exists():
                     probe = probe.parent
@@ -603,7 +598,9 @@ class RunArtifacts:
             run_id, run_dir, started = (
                 explicit
                 if explicit is not None
-                else self._new_run_dir(self._root(cwd), selected_algorithm)
+                else self._new_run_dir(
+                    self._default_output_root(cwd), selected_algorithm
+                )
             )
             logs = run_dir / "logs"
             if self.config.reporting.log_dir is not None:
@@ -667,15 +664,10 @@ class RunArtifacts:
             if isinstance(config_payload.get("data"), Mapping):
                 config_payload.pop("train_dataset", None)
                 config_payload.pop("valid_dataset", None)
-            if explicit is not None:
-                config_payload["output"]["output_dir"] = str(run_dir)
-                # This snapshot describes effective paths, not a request for
-                # a second version below the directory already allocated.
-                config_payload["output"]["add_version"] = False
-            else:
-                config_payload["output"]["root_dir"] = str(self._root(cwd))
-                if standalone_state_version(self.config):
-                    config_payload["output"]["add_version"] = False
+            config_payload["output"]["output_dir"] = str(run_dir)
+            # This snapshot records the allocated run path. Do not allocate a
+            # second version when reusing config.json as an input recipe.
+            config_payload["output"]["add_version"] = False
             config_payload["reporting"]["log_dir"] = str(logs)
             if paths.state is not None:
                 config_payload["checkpoint"]["state_dir"] = str(paths.state)

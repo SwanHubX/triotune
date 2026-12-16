@@ -6,7 +6,7 @@
 
 ## 训练运行
 
-默认产物目录为当前目录下的 output/<algorithm>/<run-id>/。output.root_dir 和 TRIOTUNE_OUTPUT_DIR 用于设置自动分配目录的根路径。配置 output.output_dir 或使用 --output-dir 时，每次训练会在指定目录下创建独立版本，历史运行会保留。[CLI 参考](../interfaces/cli.md)
+默认产物目录为当前目录下的 output/<algorithm>/<run-id>/；也可通过 TRIOTUNE_OUTPUT_DIR 设置默认根路径。配置 output.output_dir 或使用 --output-dir 时，每次训练会在指定目录下创建独立版本，历史运行会保留。[CLI 参考](../interfaces/cli.md)
 
 ```yaml
 output:
@@ -22,7 +22,7 @@ checkpoint:
 
 SFT、DPO、OPD、PPO 系列和 AgentRL 的训练入口会在准备首次更新时输出英文状态提示，直接调用训练器的单步更新也会提示。若等待较长，提示会约每 30 秒重复一次，直到首次更新完成。状态信息写入 stderr。独立评测和推理不会输出训练更新提示。
 
-YAML 中的 `output.output_dir` 和 `output.root_dir` 相对于配置文件所在目录，CLI 中的 `--output-dir` 相对于当前工作目录。SFT 旧版本将 YAML 中的输出路径相对于当前工作目录解析，升级时请检查原配置。`--print-config` 会显示解析后的绝对路径；自动分配的运行 ID 在训练启动时生成。
+YAML 中的 output.output_dir 相对于配置文件所在目录，CLI 中的 --output-dir 相对于当前工作目录。SFT 旧版本将 YAML 中的输出路径相对于当前工作目录解析，升级时请检查原配置。--print-config 会显示解析后的绝对路径。
 
 运行目录会在创建远端训练客户端前检查并预占。精确目录已有文件时，请选择空目录或启用 output.add_version。恢复训练时还需通过 --resume-from 指定 checkpoint。若进程被强制终止，目录可能留下 .triotune-run.lock；确认没有进程使用后再清理。Python API 创建训练器后若不训练，请调用 close() 释放占用。
 

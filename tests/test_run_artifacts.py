@@ -32,7 +32,7 @@ class _StreamingRows:
 class RunArtifactsTests(unittest.TestCase):
     def artifacts(self, root: Path, **config_overrides) -> RunArtifacts:
         output = config_overrides.pop(
-            "output", OutputConfig(root_dir=str(root))
+            "output", OutputConfig(output_dir=str(root), add_version=False)
         )
         config = SFTConfig(
             model=ModelConfig("example/model", 8),
@@ -48,14 +48,16 @@ class RunArtifactsTests(unittest.TestCase):
             eval_dataset=None,
         )
 
-    def test_construction_is_side_effect_free_and_start_is_idempotent(self) -> None:
+    def test_default_output_is_side_effect_free_and_start_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / "runs"
-            artifacts = self.artifacts(root)
+            cwd = Path(directory)
+            root = cwd / "output"
+            artifacts = self.artifacts(root, output=OutputConfig())
 
-            self.assertFalse(root.exists())
-            first = artifacts.start()
-            second = artifacts.start()
+            with patch("triotune.utils.artifacts.Path.cwd", return_value=cwd):
+                self.assertFalse(root.exists())
+                first = artifacts.start()
+                second = artifacts.start()
 
             self.assertEqual(first, second)
             self.assertEqual(first.run_dir.parent, root / "sft")
@@ -67,15 +69,18 @@ class RunArtifactsTests(unittest.TestCase):
             self.assertIsNone(artifacts.config.reporting.log_dir)
             self.assertEqual(len(list((root / "sft").iterdir())), 1)
 
-    def test_repeated_training_under_one_root_allocates_independent_runs(self) -> None:
+    def test_repeated_training_under_output_dir_allocates_independent_runs(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "experiment"
-            first = self.artifacts(root).start()
-            second = self.artifacts(root).start()
+            output = OutputConfig(output_dir=str(root))
+            first = self.artifacts(root, output=output).start()
+            second = self.artifacts(root, output=output).start()
 
             self.assertNotEqual(first.run_dir, second.run_dir)
-            self.assertEqual(first.run_dir.parent, root / "sft")
-            self.assertEqual(second.run_dir.parent, root / "sft")
+            self.assertEqual(first.run_dir.parent, root)
+            self.assertEqual(second.run_dir.parent, root)
+            self.assertTrue(first.run_dir.name.startswith("v0-"))
+            self.assertTrue(second.run_dir.name.startswith("v1-"))
             self.assertTrue(first.run.is_file())
             self.assertTrue(second.run.is_file())
 
@@ -155,15 +160,20 @@ class RunArtifactsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             state_root = root / "states"
-            artifacts = [self.artifacts(root / "runs", checkpoint={
-                "state_dir": str(state_root),
-            }) for _ in range(4)]
+            artifacts = [
+                self.artifacts(
+                    root / "runs",
+                    output=OutputConfig(output_dir=str(root / "runs")),
+                    checkpoint={"state_dir": str(state_root)},
+                )
+                for _ in range(4)
+            ]
             with ThreadPoolExecutor(max_workers=4) as executor:
                 paths = list(executor.map(lambda item: item.start(), artifacts))
             self.assertEqual(len({path.state for path in paths}), 4)
             self.assertTrue(all(path.state.parent == state_root for path in paths))
             self.assertTrue(all(path.state.name.startswith("v") for path in paths))
-            self.assertTrue(all(path.run_dir.parent == root / "runs/sft" for path in paths))
+            self.assertTrue(all(path.run_dir.parent == root / "runs" for path in paths))
             for path in paths:
                 effective = json.loads(path.config.read_text())
                 self.assertEqual(effective["checkpoint"]["state_dir"], str(path.state))
@@ -198,7 +208,7 @@ class RunArtifactsTests(unittest.TestCase):
             service.assert_not_called()
             self.assertEqual(path.read_text(), "keep")
 
-    def test_environment_root_and_explicit_root_precedence(self) -> None:
+    def test_environment_default_root_and_explicit_output(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             cwd = Path(directory)
             environment_root = cwd / "environment"
@@ -223,12 +233,15 @@ class RunArtifactsTests(unittest.TestCase):
                 )
 
                 explicit_root = cwd / "explicit"
-                explicit = self.artifacts(explicit_root)
+                explicit = self.artifacts(
+                    explicit_root,
+                    output=OutputConfig(output_dir=str(explicit_root)),
+                )
                 self.assertEqual(
-                    explicit.start().run_dir.parents[1], explicit_root
+                    explicit.start().run_dir.parent, explicit_root
                 )
 
-    def test_unconfigured_root_defaults_to_output_in_the_working_directory(self) -> None:
+    def test_unconfigured_output_defaults_to_output_in_the_working_directory(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             cwd = Path(directory)
             with (
@@ -244,7 +257,7 @@ class RunArtifactsTests(unittest.TestCase):
             root = Path(directory) / "runs"
             artifacts = self.artifacts(
                 root,
-                output=OutputConfig(enabled=False, root_dir=str(root)),
+                output=OutputConfig(enabled=False),
             )
 
             self.assertIsNone(artifacts.start())
@@ -513,8 +526,10 @@ class RunArtifactsTests(unittest.TestCase):
 
     def test_unwritable_automatic_root_fails_before_service_client(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            config = SFTConfig(model={"name": "model"}, output={"root_dir": directory})
+            cwd = Path(directory)
+            config = SFTConfig(model={"name": "model"})
             with (
+                patch("triotune.utils.artifacts.Path.cwd", return_value=cwd),
                 patch("triotune.utils.artifacts.tempfile.TemporaryFile", side_effect=PermissionError("not writable")),
                 patch("pytrio.ServiceClient") as service,
             ):
@@ -589,7 +604,7 @@ class RunArtifactsTests(unittest.TestCase):
             root = Path(directory) / "runs"
             artifacts = self.artifacts(
                 root,
-                output=OutputConfig(root_dir=str(root), save_train_log=False),
+                output=OutputConfig(output_dir=str(root), save_train_log=False),
             )
 
             paths = artifacts.start()
@@ -701,7 +716,7 @@ class RunArtifactsTests(unittest.TestCase):
                 train_dataset={
                     "loader_options": {"api_key": "private-value"}
                 },
-                output={"root_dir": str(root)},
+                output={"output_dir": str(root)},
             )
             artifacts = RunArtifacts(
                 "agent-sft",
@@ -742,7 +757,7 @@ class RunArtifactsTests(unittest.TestCase):
     def test_streaming_metadata_does_not_advance_the_dataset(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             rows = _StreamingRows()
-            config = SFTConfig(output={"root_dir": str(Path(directory) / "runs")})
+            config = SFTConfig(output={"output_dir": str(Path(directory) / "runs")})
             artifacts = RunArtifacts(
                 "sft",
                 config,

@@ -39,11 +39,11 @@ class CLIConfigTests(unittest.TestCase):
             finally:
                 os.chdir(original)
 
-    def test_print_config_resolves_cli_override_and_default_root_without_side_effects(self):
+    def test_print_config_resolves_cli_override_and_default_output_without_side_effects(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config_file = root / "config.yaml"
-            config_file.write_text("output: {root_dir: runs}\n", encoding="utf-8")
+            config_file.write_text("output: {output_dir: runs}\n", encoding="utf-8")
             original = Path.cwd()
             try:
                 os.chdir(root)
@@ -53,15 +53,14 @@ class CLIConfigTests(unittest.TestCase):
                 self.assertEqual(status, 0)
                 output = yaml.safe_load(stdout.getvalue())["output"]
                 self.assertEqual(output["output_dir"], str(root / "override"))
-                self.assertIsNone(output["root_dir"])
                 self.assertFalse((root / "override").exists())
                 service.assert_not_called()
 
                 stdout = io.StringIO()
                 with patch.dict(os.environ, {"TRIOTUNE_OUTPUT_DIR": "custom"}), contextlib.redirect_stdout(stdout):
                     self.assertEqual(main(["sft", "--print-config"]), 0)
-                self.assertEqual(yaml.safe_load(stdout.getvalue())["output"]["root_dir"], str(root / "custom"))
-                self.assertIn("# Run directory: <root_dir>/<algorithm>/<run_id>", stdout.getvalue())
+                self.assertIsNone(yaml.safe_load(stdout.getvalue())["output"]["output_dir"])
+                self.assertIn(f"# Run directory: {root / 'custom'}/<algorithm>/<run_id>", stdout.getvalue())
                 self.assertFalse((root / "custom").exists())
             finally:
                 os.chdir(original)
@@ -102,17 +101,17 @@ class CLIConfigTests(unittest.TestCase):
             self.assertIn(f"state_directory_rule: {root / 'experiment'}/v<index>-<timestamp>/state", stderr.getvalue())
             self.assertNotIn(f"state_manifests: {root / 'old'}", stderr.getvalue())
 
-    def test_print_config_preserves_uri_and_resolves_home_path(self):
+    def test_print_config_preserves_uri_and_resolves_output_path(self):
         with tempfile.TemporaryDirectory() as directory:
             config_file = Path(directory) / "config.yaml"
-            config_file.write_text("output: {root_dir: '~/runs'}\n", encoding="utf-8")
+            config_file.write_text("output: {output_dir: '~/runs'}\n", encoding="utf-8")
             stdout = io.StringIO()
             uri = "trio://run/weights/sft-trainer-step-00000002"
             with patch.dict(os.environ, {"HOME": directory}), contextlib.redirect_stdout(stdout):
                 status = main(["sft", "--config", str(config_file), "--resume-from", uri, "--print-config"])
             self.assertEqual(status, 0)
             effective = yaml.safe_load(stdout.getvalue())
-            self.assertEqual(effective["output"]["root_dir"], str(Path(directory) / "runs"))
+            self.assertEqual(effective["output"]["output_dir"], str(Path(directory) / "runs"))
             self.assertEqual(effective["checkpoint"]["resume_from"], uri)
             self.assertFalse((Path(directory) / "runs").exists())
 
@@ -455,7 +454,6 @@ optimizer: {learning_rate: 0.0001}
         )
 
         self.assertEqual(exact.output.output_dir, "/workspace/run")
-        self.assertIsNone(exact.output.root_dir)
         self.assertTrue(exact.output.enabled)
         self.assertTrue(exact.output.add_version)
 
@@ -470,7 +468,6 @@ optimizer: {learning_rate: 0.0001}
         automatic = build_sft_config(build_parser().parse_args(["sft"]))
 
         self.assertIsNone(automatic.output.output_dir)
-        self.assertIsNone(automatic.output.root_dir)
         self.assertTrue(automatic.output.enabled)
 
 

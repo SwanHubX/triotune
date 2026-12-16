@@ -6,7 +6,7 @@ Start with the run directory to see which settings took effect, where the run st
 
 ## Training runs
 
-The default artifact directory is output/<algorithm>/<run-id>/ under the current working directory. Use output.root_dir or TRIOTUNE_OUTPUT_DIR to set the automatic output root. When output.output_dir or --output-dir is set, each training launch creates a separate version directory and preserves earlier runs. [CLI reference](../interfaces/cli.md)
+The default artifact directory is output/<algorithm>/<run-id>/ under the current working directory. Set TRIOTUNE_OUTPUT_DIR to change the default root. When output.output_dir or --output-dir is set, each training launch creates a separate version directory and preserves earlier runs. [CLI reference](../interfaces/cli.md)
 
 ```yaml
 output:
@@ -22,7 +22,7 @@ Set output.add_version: false to use an exact directory; it must be empty. Each 
 
 SFT, DPO, OPD, PPO-family and AgentRL training report their first update, including direct trainer step calls. If the update takes longer, the English status repeats approximately every 30 seconds until it completes. Status messages go to stderr. Standalone evaluation and inference do not emit training update status.
 
-In YAML, `output.output_dir` and `output.root_dir` are relative to the configuration file. The CLI `--output-dir` is relative to the working directory. Earlier SFT versions resolved YAML output paths from the working directory, so check existing configurations when upgrading. `--print-config` displays resolved absolute paths; an automatically allocated run ID is generated when training starts.
+In YAML, output.output_dir is relative to the configuration file. The CLI --output-dir is relative to the working directory. Earlier SFT versions resolved YAML output paths from the working directory, so check existing configurations when upgrading. --print-config displays resolved absolute paths.
 
 Run directories are checked and reserved before creating a remote training client. If an exact directory already contains files, select an empty directory or enable output.add_version. To resume training, also supply the checkpoint with --resume-from. A forced termination may leave .triotune-run.lock; remove it only after confirming no process is using the directory. Python API users should call close() if they create a trainer but do not train.
 

@@ -553,7 +553,7 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
             root = Path(directory) / "runs"
             trainer = PPOTrainer(
                 "fake",
-                raw_config(output={"root_dir": str(root)}),
+                raw_config(output={"output_dir": str(root)}),
                 training_client=TrainingClient(),
             )
             status_stream = io.StringIO()

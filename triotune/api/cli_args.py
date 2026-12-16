@@ -1030,17 +1030,15 @@ class OutputConfig:
     """Control the local artifact directory for one training run.
 
     ``output_dir`` groups runs in ``v<index>-<timestamp>`` children by default.
-    Set ``add_version=False`` to select an exact, empty run directory instead.
-    ``root_dir`` allocates a new ``<algorithm>/<run-id>`` child as before.
-    When neither is supplied,
-    ``TRIOTUNE_OUTPUT_DIR`` and then ``<cwd>/output`` provide the automatic
-    root. Disabling output is intentionally represented only by
-    ``enabled=False`` so a null path never has two conflicting meanings.
+    When it is omitted, run artifacts go under ``<cwd>/output`` or the path in
+    ``TRIOTUNE_OUTPUT_DIR``. Set
+    ``add_version=False`` to select an exact, empty run directory. Disabling
+    output is intentionally represented only by ``enabled=False`` so a null
+    path never has two conflicting meanings.
     """
 
     enabled: bool = True
     output_dir: str | None = None
-    root_dir: str | None = None
     save_config: bool = True
     save_result: bool = True
     save_train_log: bool = True
@@ -1050,14 +1048,8 @@ class OutputConfig:
         for name in ("enabled", "save_config", "save_result", "save_train_log", "add_version"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"output.{name} must be boolean.")
-        for name in ("output_dir", "root_dir"):
-            value = getattr(self, name)
-            if value is not None:
-                _non_empty_string(f"output.{name}", value)
-        if self.output_dir is not None and self.root_dir is not None:
-            raise ValueError(
-                "output.output_dir and output.root_dir cannot both be set."
-            )
+        if self.output_dir is not None:
+            _non_empty_string("output.output_dir", self.output_dir)
 
 
 @dataclass(frozen=True, slots=True)
