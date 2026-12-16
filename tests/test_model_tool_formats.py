@@ -209,7 +209,8 @@ class ToolFormatDiscoveryTests(IsolateFormats, unittest.TestCase):
         tokenizer = SegmentedPythonTokenizer()
         probe = tool_formats.tokenizer_tool_evidence(tokenizer)
         messages = copy.deepcopy(tool_formats._PROBE_MESSAGES)
-        messages[-1]["content"] = "literal <|im_end|> <tool_call>"
+        marker = "TRIOTUNE_NATIVE_ACTION_BOUNDARY_12ac69"
+        messages[-1]["content"] = f"{marker} literal <|im_end|> <tool_call>"
         output = probe.action_ids[len(probe.prompt_ids):]
         result = SegmentedToolContinuationRenderer(tokenizer).render_after_tool(
             messages, tool_formats._PROBE_TOOLS, assistant_index=1,
@@ -220,6 +221,11 @@ class ToolFormatDiscoveryTests(IsolateFormats, unittest.TestCase):
         literal = tokenizer.tokenize_segment(messages[-1]["content"], allow_special=False)
         suffix = result[len(prefix):]
         self.assertTrue(any(suffix[i:i + len(literal)] == literal for i in range(len(suffix))))
+        old_marker = tokenizer.tokenize_segment(marker, allow_special=False)
+        self.assertTrue(any(
+            suffix[i:i + len(old_marker)] == old_marker
+            for i in range(len(suffix) - len(old_marker) + 1)
+        ))
         self.assertNotIn(tokenizer.markers.index("<tool_call>") + 1, suffix)
 
     def test_segmented_parser_rejects_literal_control_token_spelling(self):

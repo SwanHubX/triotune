@@ -28,6 +28,12 @@ def echo(value: str) -> str:
     return value + " <|im_end|> <tool_call>"
 
 
+@function_tool
+def echo_exact(value: str) -> str:
+    """Return the supplied value unchanged."""
+    return value
+
+
 class SamplingClient:
     def __init__(self, tokenizer, outputs):
         self.tokenizer = tokenizer
@@ -113,6 +119,41 @@ class RealQwen4TokenizerTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(any(suffix[i:i + len(literal)] == literal for i in range(len(suffix))))
                     self.assertEqual(session.interactions[0].output_ids, tuple(sampler.generated[0]))
                     self.assertEqual(session.interactions[0].logprobs, (-0.25,) * len(sampler.generated[0]))
+
+    async def test_tool_result_can_echo_the_old_continuation_marker(self):
+        marker = "TRIOTUNE_NATIVE_ACTION_BOUNDARY_12ac69"
+        action = (
+            "</think><tool_call>\n<function=echo_exact>\n"
+            f"<parameter=value>\n{marker}\n</parameter>\n"
+            "</function>\n</tool_call><|im_end|>"
+        )
+        sampler = SamplingClient(
+            self.tokenizer,
+            [self.encoded_action(action), self.encoded_action("</think>continued<|im_end|>")],
+        )
+        snapshot = SamplingSnapshot(
+            "fixed", PyTRIOAgentSampler(sampler, self.tokenizer), self.tokenizer, 0
+        )
+        session = OpenAISession(context=ExecutionContext(
+            "rollout", "episode", "group", 0, "fixed", policy_version=0,
+        ), training=True)
+        async with Agent(
+            name="qwen4", instructions="Echo the supplied value.", tools=[echo_exact],
+            client=OpenAIClient(backend=PyTRIOBackend(
+                snapshot, model="Qwen/Qwen4-35B-A3B",
+            )),
+        ) as agent:
+            result = await agent.run("Echo the boundary marker exactly.", session=session, training=True)
+
+        self.assertEqual(result.text, "continued")
+        sampled_prefix = sampler.calls[0] + sampler.generated[0]
+        self.assertEqual(sampler.calls[1][:len(sampled_prefix)], sampled_prefix)
+        suffix = sampler.calls[1][len(sampled_prefix):]
+        echoed_result = self.tokenizer.tokenize_segment(marker, allow_special=False)
+        self.assertTrue(any(
+            suffix[index:index + len(echoed_result)] == echoed_result
+            for index in range(len(suffix) - len(echoed_result) + 1)
+        ))
 
     async def test_rejects_literal_control_tokens_invalid_arguments_and_truncation(self):
         parser = Qwen4ToolParser(self.tokenizer)

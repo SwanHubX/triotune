@@ -560,7 +560,12 @@ class SegmentedToolContinuationRenderer(NativeToolContinuationRenderer):
     ) -> list[int]:
         validate_tokens(prompt_tokens, name="parent prompt")
         validate_tokens(output_tokens, name="parent output")
+        source = repr((messages, tools)) + self.tokenizer.decode(
+            list(prompt_tokens) + list(output_tokens), skip_special_tokens=False
+        )
         marker = "TRIOTUNE_NATIVE_ACTION_BOUNDARY_12ac69"
+        while marker in source:
+            marker += "_"
         probe = copy.deepcopy(self._public_messages(messages))
         probe[assistant_index] = {"role": "assistant", "content": marker, "reasoning_content": ""}
         kwargs = dict(self.template_kwargs)
