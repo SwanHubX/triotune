@@ -309,6 +309,8 @@ Qwen4 适配器会检查工具调用语法、控制 token ID、工具结果边�
 
 本地 tokenizer 测试覆盖服务端提供的 ModelScope tokenizer 和 `Qwen/Qwen4-35B-A3B` 的 `c93e56b88723044caa5fb44d752795e41f7a0cc8` 版本，并安装了 `tiktoken`、`xgrammar` 及其依赖；加载依赖可能随 tokenizer 和 Transformers 版本变化。
 
+本地训练验收还逐个覆盖 `PPOConfig.ALGORITHMS` 中的 11 个预设，通过 Agent CLI 和 Python API 分别运行 Chat Completions、Responses 工具闭环，共 44 个组合。CLI 用例经过配置解析、本地数据加载和 workflow 工厂导入。每个组合执行两个候选的工具调用与续接，再完成一次 actor 更新，PPO 同时更新内置 critic，并检查原始 token、logprobs 和训练 mask 对齐。该矩阵使用真实 Qwen4 tokenizer，采样结果和远端训练客户端由本地 mock 提供。
+
 该 tokenizer 版本不会返回 SFT 的 `assistant_masks`，因此 `assistant_only_loss: true` 会报错。可以对 prompt/completion 数据使用 `completion_only_loss`，或提供带有 `labels`/`loss_mask` 的预分词数据。
 
 可以通过下列命令对可信的本地 tokenizer 快照重复协议测试。测试会加载快照中的自定义 tokenizer 代码，不下载模型权重：

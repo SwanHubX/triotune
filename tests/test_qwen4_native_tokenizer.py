@@ -5,8 +5,11 @@ No model weights, network calls, or remote training are required.
 """
 
 import asyncio
+import json
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -32,6 +35,35 @@ def echo(value: str) -> str:
 def echo_exact(value: str) -> str:
     """Return the supplied value unchanged."""
     return value
+
+
+class Qwen4ToolScorer:
+    async def score(self, row, episode):
+        success = episode.final_text == "good"
+        return EpisodeScore(float(success), success)
+
+
+def qwen4_tool_workflow_factory(*, config, tokenizer, api="chat_completions"):
+    def build(snapshot):
+        return OpenAIWorkflow(Agent(
+            name="qwen4-acceptance",
+            api=api,
+            instructions="Call echo_exact, then answer good or bad.",
+            tools=[echo_exact],
+            client=OpenAIClient(backend=PyTRIOBackend(
+                snapshot, model="Qwen/Qwen4-35B-A3B",
+                template_kwargs=config.template_kwargs,
+            )),
+        ))
+
+    return AgentRolloutWorkflow(
+        OpenAIEpisodeExecutor(
+            build,
+            scorer=Qwen4ToolScorer(),
+            trajectory_builder=EpisodeTrajectoryBuilder(mode="concat"),
+        ),
+        max_concurrency=config.max_concurrency,
+    )
 
 
 class SamplingClient:
@@ -79,6 +111,133 @@ class RealQwen4TokenizerTests(unittest.IsolatedAsyncioTestCase):
                 ids.extend(self.tokenizer.tokenize_segment(text[0], allow_special=False))
                 text = text[1:]
         return ids
+
+    async def test_agent_cli_runs_qwen4_tool_loop_for_every_ppo_preset(self):
+        await self.run_ppo_tool_matrix(entry="cli")
+
+    async def test_python_api_runs_qwen4_tool_loop_for_every_ppo_preset(self):
+        await self.run_ppo_tool_matrix(entry="python")
+
+    async def run_ppo_tool_matrix(self, *, entry):
+        """Exercise both entry points with scripted candidate responses and real losses."""
+        from test_ppo_family import TrainingClient
+        from triotune import PPOConfig, PPOTrainer
+        from triotune.agentrl import AgentConfig, AgentTrainingLoop
+        from triotune.cli.main import main as cli_main
+
+        for algorithm in PPOConfig.ALGORITHMS:
+            for api in ("chat_completions", "responses"):
+                with self.subTest(entry=entry, algorithm=algorithm, api=api):
+                    with tempfile.TemporaryDirectory() as directory:
+                        marker = "TRIOTUNE_NATIVE_ACTION_BOUNDARY_12ac69"
+                        tool_call = (
+                            "</think><tool_call>\n<function=echo_exact>\n"
+                            f"<parameter=value>\n{marker}\n</parameter>\n"
+                            "</function>\n</tool_call><|im_end|>"
+                        )
+                        sampler = SamplingClient(self.tokenizer, [
+                            self.encoded_action(tool_call),
+                            self.encoded_action("</think>good<|im_end|>"),
+                            self.encoded_action(tool_call),
+                            self.encoded_action("</think>bad<|im_end|>"),
+                        ])
+
+                        class LocalTrainingClient(TrainingClient):
+                            async def save_weights_and_get_sampling_client_async(self):
+                                return sampler
+
+                        class RecordingTrainer(PPOTrainer):
+                            async def step(self, trajectories, **kwargs):
+                                self.acceptance_trajectories = trajectories
+                                return await super().step(trajectories, **kwargs)
+
+                        trainers = []
+                        actor_client = LocalTrainingClient()
+                        critic_client = TrainingClient()
+
+                        def trainer_factory(*, args, train_dataset, eval_dataset=None):
+                            trainer = RecordingTrainer(
+                                args=args, train_dataset=train_dataset,
+                                eval_dataset=eval_dataset,
+                                tokenizer=self.tokenizer,
+                                training_client=actor_client,
+                                critic_training_client=critic_client if args.use_critic else None,
+                            )
+                            trainers.append(trainer)
+                            return trainer
+
+                        rows = [{"messages": "Call echo_exact with the boundary marker."}]
+                        data_path = Path(directory) / "tasks.jsonl"
+                        data_path.write_text(json.dumps(rows[0]) + "\n", encoding="utf-8")
+                        settings = {
+                            "model": {"name": "qwen4-test"},
+                            "training": {"batch_size": 1, "max_steps": 1, "seed": 7},
+                            "rollout": {"num_generations": 2, "max_tokens": 256},
+                            "output": {"enabled": False},
+                            "data": {"train_dataset": [{"source": str(data_path), "hub": "local"}]},
+                        }
+                        agent_settings = {
+                            # Keep each scripted tool/final pair on one candidate.
+                            "max_concurrency": 1,
+                            "template_kwargs": {"enable_thinking": True},
+                        }
+                        if entry == "cli":
+                            config_path = Path(directory) / "agent.yaml"
+                            config_path.write_text(json.dumps({
+                                **settings,
+                                "algorithm": algorithm,
+                                "agent": agent_settings,
+                                "workflow": {
+                                    "factory": f"{__name__}:qwen4_tool_workflow_factory",
+                                    "settings": {"api": api},
+                                },
+                            }), encoding="utf-8")
+                            with patch("triotune.cli.agent.PPOTrainer", side_effect=trainer_factory):
+                                result = await asyncio.to_thread(
+                                    cli_main,
+                                    ["--debug", "agent", "train", "--config", str(config_path)],
+                                )
+                            self.assertEqual(result, 0)
+                        else:
+                            config = PPOConfig.for_algorithm(algorithm, **settings)
+                            agent_config = AgentConfig.from_dict(agent_settings)
+                            trainer = trainer_factory(args=config, train_dataset=rows)
+                            workflow = qwen4_tool_workflow_factory(
+                                config=agent_config, tokenizer=self.tokenizer, api=api,
+                            )
+                            loop = AgentTrainingLoop(trainer, workflow, config=agent_config)
+                            await loop.train()
+
+                        trainer = trainers[0]
+                        self.assertEqual(trainer.args.algorithm_name, algorithm.replace("_", "-"))
+                        self.assertEqual(trainer.state.global_step, 1)
+                        self.assertEqual(actor_client.version, 1)
+                        self.assertEqual(critic_client.version, int(algorithm == "ppo"))
+                        self.assertEqual(len(sampler.generated), 4)
+                        trajectories = trainer.acceptance_trajectories
+                        self.assertEqual(sorted(t.reward for t in trajectories), [0.0, 1.0])
+                        for candidate, trajectory in enumerate(trajectories):
+                            first = candidate * 2
+                            prefix = sampler.calls[first] + sampler.generated[first]
+                            self.assertEqual(sampler.calls[first + 1][:len(prefix)], prefix)
+                            self.assertEqual(
+                                [token for token, active in zip(
+                                    trajectory.completion_tokens, trajectory.loss_mask, strict=True,
+                                ) if active],
+                                sampler.generated[first] + sampler.generated[first + 1],
+                            )
+                            self.assertTrue(all(
+                                score == (-0.25 if active else 0.0)
+                                for score, active in zip(
+                                    trajectory.logprobs, trajectory.loss_mask, strict=True,
+                                )
+                            ))
+                            suffix = sampler.calls[first + 1][len(prefix):]
+                            literal = self.tokenizer.tokenize_segment(marker, allow_special=False)
+                            self.assertTrue(any(
+                                suffix[offset:offset + len(literal)] == literal
+                                for offset in range(len(suffix) - len(literal) + 1)
+                            ))
 
     async def test_tool_loop_preserves_original_ids_and_literal_tool_output(self):
         for api in ("chat_completions", "responses"):

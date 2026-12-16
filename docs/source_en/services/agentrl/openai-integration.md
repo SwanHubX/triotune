@@ -334,6 +334,15 @@ and `Qwen/Qwen4-35B-A3B` tokenizer revision
 their dependencies installed. Loading requirements may vary with the tokenizer
 and Transformers version.
 
+Local training acceptance also covers all 11 presets in `PPOConfig.ALGORITHMS`
+through both the Agent CLI and Python API, using Chat Completions and Responses
+for a total of 44 combinations. CLI cases exercise configuration parsing, local
+dataset loading, and workflow factory imports. Each combination runs tool calls
+and continuations for two candidates, completes one actor update, and checks
+original token IDs, logprobs, and training masks. PPO also updates the built-in
+critic. The matrix uses the real Qwen4 tokenizer with local mock sampling
+responses and remote training clients.
+
 This tokenizer revision does not return SFT `assistant_masks`, so
 `assistant_only_loss: true` fails validation. For prompt/completion data, use
 `completion_only_loss`, or supply pretokenized data with `labels`/`loss_mask`.
