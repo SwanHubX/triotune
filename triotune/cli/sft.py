@@ -20,6 +20,7 @@ from ..trainer import SFTTrainer
 from ..trainer.sft.state import SFTState
 from .config import (
     PYTRIO_OPTION_ROUTES, _boolean, build_sft_config, pytrio_option_help, render_config,
+    report_training_paths,
 )
 from .config import _positive_int
 
@@ -329,6 +330,7 @@ def run(namespace: argparse.Namespace) -> int:
     if namespace.print_config:
         print(render_config(config))
         return 0
+    report_training_paths(namespace, config)
     if not config.data.train_dataset:
         raise ValueError("A training dataset is required; set data.train_dataset or --train-dataset.")
     if (

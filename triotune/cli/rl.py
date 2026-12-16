@@ -31,6 +31,7 @@ from .config import (
     apply_overrides,
     load_settings,
     normalize_pytrio_options,
+    report_training_paths,
     render_config,
 )
 
@@ -109,9 +110,7 @@ def _settings_file(namespace, *, agent):
         settings.update(nested)
     normalize_pytrio_options(settings)
     if path is not None:
-        _resolve_file_paths(settings, path.parent, extra_routes=(
-            ("agent", "log_path"), ("output", "output_dir"), ("output", "root_dir"),
-        ))
+        _resolve_file_paths(settings, path.parent, extra_routes=(("agent", "log_path"),))
     return settings
 
 
@@ -187,7 +186,14 @@ def add_train_parser(actions, handler, *, agent=False, options=None, algorithm="
 def resolve_settings(namespace, *, agent=False, options=None):
     """Apply YAML, repeated --set, then explicit flags."""
     settings = _settings_file(namespace, agent=agent)
-    apply_overrides(settings, namespace.set)
+    for override in namespace.set:
+        apply_overrides(settings, [override])
+        key = override.partition("=")[0]
+        if key in {"output.output_dir", "output.root_dir"}:
+            selected = key.rsplit(".", 1)[1]
+            if settings["output"][selected] is not None:
+                other = "root_dir" if selected == "output_dir" else "output_dir"
+                _set_nested(settings, ("output", other), None)
     algorithm = _selected_algorithm(getattr(namespace, "algorithm", settings.pop("algorithm", "grpo")))
     allowed = (*PPOConfig.ALGORITHMS, "opd") if agent else (*PPOConfig.ALGORITHMS, "dpo", "opd")
     if algorithm not in allowed:
@@ -197,6 +203,8 @@ def resolve_settings(namespace, *, agent=False, options=None):
     for name, (_, route) in (TRAIN_OPTIONS | _algorithm_options(algorithm, agent=agent) | (options or {})).items():
         if hasattr(namespace, name):
             _set_nested(settings, route, getattr(namespace, name))
+    if hasattr(namespace, "output_dir"):
+        _set_nested(settings, ("output", "root_dir"), None)
     for name in DATA_OPTIONS:
         if hasattr(namespace, name):
             _set_nested(settings, ("data", name), getattr(namespace, name))
@@ -297,6 +305,7 @@ def _run_preference_or_distillation(namespace, config, opd_options):
     if namespace.print_config:
         print(render_config(config, algorithm=algorithm, **opd_options.get("display", {})))
         return 0
+    report_training_paths(namespace, config)
     trainer_options = opd_options.get("trainer", {})
     bundle = load_training_data(
         config, algorithm=algorithm, teacher_groups=opd_options.get("names"),
@@ -394,6 +403,7 @@ def run(namespace):
             )
         )
         return 0
+    report_training_paths(namespace, config)
     factory, kwargs = import_factory(reward)
     reward_fn = factory(**kwargs)
     if not callable(reward_fn):

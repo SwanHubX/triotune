@@ -8,6 +8,8 @@ Start with the run directory to see which settings took effect, where the run st
 
 Triotune creates a directory under `output/<algorithm>/<run-id>/`, relative to the working directory. An explicit `output.output_dir` selects the exact run directory and requires it to be empty. [CLI reference](../interfaces/cli.md)
 
+In YAML, `output.output_dir` and `output.root_dir` are relative to the configuration file. The CLI `--output-dir` is relative to the working directory. Earlier SFT versions resolved YAML output paths from the working directory, so check existing configurations when upgrading. `--print-config` displays resolved absolute paths; an automatically allocated run ID is generated when training starts.
+
 | File | What to look for |
 | --- | --- |
 | run.json | Run status, model, package versions, and progress. Look here first after a pause or failure. |

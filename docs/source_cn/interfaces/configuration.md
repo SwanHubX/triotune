@@ -21,7 +21,7 @@ RL、Agent 和独立命令先加载配置文件，再按顺序应用重复传入
 
 RL 和 Agent 训练通过顶层 algorithm 选择算法，例如 grpo、dpo 或 opd。也可写成 algorithm: {name: grpo}。默认使用 grpo。用 --print-config 可在加载训练数据或启动服务客户端前预览生效配置。
 
-配置文件中的本地数据集路径以配置文件所在目录为基准。对于容易被识别成 Hub ID 的本地路径，请加上 ./ 前缀。RL、Agent 和独立命令也以配置文件所在目录解析 YAML 中的输出目录。SFT 的 output.output_dir 和 output.root_dir 相对于当前工作目录解析。
+配置文件中的本地数据集和输出路径以配置文件所在目录为基准。对于容易被识别成 Hub ID 的本地路径，请加上 ./ 前缀。CLI 直接传入的相对路径以当前工作目录为基准。SFT 的 YAML 输出路径此前以当前工作目录为基准，升级后请检查已有的 `output.output_dir` 和 `output.root_dir`，必要时调整路径或使用绝对路径。`--print-config` 显示解析后的输出和 checkpoint 路径。
 
 ## 保存并预览配方
 

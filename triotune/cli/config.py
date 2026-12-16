@@ -9,6 +9,8 @@ file are interpreted from that file's directory.
 from __future__ import annotations
 
 import argparse
+import os
+import sys
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import asdict, is_dataclass
@@ -135,6 +137,8 @@ _CONFIG_PATH_ROUTES: tuple[tuple[str, ...], ...] = (
     ("checkpoint", "state_dir"),
     ("checkpoint", "resume_from"),
     ("reporting", "log_dir"),
+    ("output", "output_dir"),
+    ("output", "root_dir"),
 )
 
 
@@ -346,6 +350,8 @@ def resolve_sft_settings(namespace: argparse.Namespace) -> dict[str, Any]:
     for option, route in SFT_OPTION_ROUTES.items():
         if hasattr(namespace, option):
             _set_nested(settings, route, getattr(namespace, option))
+    if hasattr(namespace, "output_dir"):
+        _set_nested(settings, ("output", "root_dir"), None)
     data = settings.get("data")
     for role, overrides in _DATASET_ROLE_OVERRIDES.items():
         selected = {
@@ -417,4 +423,42 @@ def render_config(config, **sections: Any) -> str:
         key: asdict(value) if is_dataclass(value) else value
         for key, value in sections.items()
     }))
+    if isinstance(config, BaseTrainerConfig):
+        output = payload["output"]
+        if output["enabled"] and output["output_dir"] is None and output["root_dir"] is None:
+            root = os.getenv("TRIOTUNE_OUTPUT_DIR", "output")
+            if not root.strip():
+                raise ValueError("The artifact output root must be a non-empty path.")
+            output["root_dir"] = root
+        for section, names in (
+            (output, ("output_dir", "root_dir")),
+            (payload["checkpoint"], ("state_dir", "resume_from")),
+            (payload["reporting"], ("log_dir",)),
+            (payload.get("agent", {}), ("log_path",)),
+        ):
+            for name in names:
+                value = section.get(name)
+                if isinstance(value, str) and value and not value.startswith("trio://"):
+                    section[name] = str(Path(value).expanduser().resolve())
     return yaml.safe_dump(payload, sort_keys=False, allow_unicode=True).rstrip()
+
+
+def report_training_paths(namespace: argparse.Namespace, config: BaseTrainerConfig) -> None:
+    """Show the input path bases before training creates remote resources."""
+
+    print(f"[INFO:triotune] cwd: {Path.cwd().resolve()}", file=sys.stderr)
+    path = _config_path(namespace)
+    if path is not None:
+        print(f"[INFO:triotune] config_file: {path}", file=sys.stderr)
+    checkpoint = config.checkpoint
+    resume = checkpoint.resume_from
+    state_dir = checkpoint.state_dir
+    if state_dir is None and resume and not resume.startswith("trio://"):
+        state_dir = str(Path(resume).expanduser().parent)
+    if state_dir is not None:
+        print(f"[INFO:triotune] state_manifests: {Path(state_dir).expanduser().resolve()}", file=sys.stderr)
+    if resume:
+        source = resume if resume.startswith("trio://") else str(Path(resume).expanduser().resolve())
+        print(f"[INFO:triotune] resume_from: {source}", file=sys.stderr)
+    if checkpoint.weights_from:
+        print(f"[INFO:triotune] weights_from: {checkpoint.weights_from}", file=sys.stderr)

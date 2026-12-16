@@ -8,6 +8,8 @@
 
 Triotune 默认在当前工作目录下创建 output/&lt;algorithm&gt;/&lt;run-id&gt;/。显式设置 output.output_dir 时，该路径就是本次运行目录，目录必须为空。各训练入口支持的参数见 [CLI 参考](../interfaces/cli.md)。
 
+YAML 中的 `output.output_dir` 和 `output.root_dir` 相对于配置文件所在目录，CLI 中的 `--output-dir` 相对于当前工作目录。SFT 旧版本将 YAML 中的输出路径相对于当前工作目录解析，升级时请检查原配置。`--print-config` 会显示解析后的绝对路径；自动分配的运行 ID 在训练启动时生成。
+
 | 文件 | 查看什么 |
 | --- | --- |
 | run.json | 运行状态、模型、依赖版本和进度。暂停或失败后先看此文件。 |
