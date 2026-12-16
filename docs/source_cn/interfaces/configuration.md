@@ -23,6 +23,8 @@ RL 和 Agent 训练通过顶层 algorithm 选择算法，例如 grpo、dpo 或 o
 
 配置文件中的本地数据集和输出路径以配置文件所在目录为基准。对于容易被识别成 Hub ID 的本地路径，请加上 ./ 前缀。CLI 直接传入的相对路径以当前工作目录为基准。SFT 的 YAML 输出路径此前以当前工作目录为基准，升级后请检查已有的 `output.output_dir` 和 `output.root_dir`，必要时调整路径或使用绝对路径。`--print-config` 显示解析后的输出和 checkpoint 路径。
 
+训练自动分配运行目录时，`--print-config` 在 YAML 注释中显示 `<root_dir>/<algorithm>/<run_id>` 的目录规则。eval 和 infer 的输出文件及目录在预览中显示为绝对路径；infer 的 `-` 仍表示标准输出。
+
 ## 保存并预览配方
 
 准备好训练与验证用的 JSONL 文件后，将下方 YAML 保存为仓库根目录下的 sft-demo.yaml。[创建示例数据](../guides/datasets.md#用自己的数据训练)

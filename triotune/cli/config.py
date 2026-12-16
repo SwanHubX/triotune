@@ -423,8 +423,10 @@ def render_config(config, **sections: Any) -> str:
         key: asdict(value) if is_dataclass(value) else value
         for key, value in sections.items()
     }))
+    automatic_run = False
     if isinstance(config, BaseTrainerConfig):
         output = payload["output"]
+        automatic_run = output["enabled"] and output["output_dir"] is None
         if output["enabled"] and output["output_dir"] is None and output["root_dir"] is None:
             root = os.getenv("TRIOTUNE_OUTPUT_DIR", "output")
             if not root.strip():
@@ -440,7 +442,15 @@ def render_config(config, **sections: Any) -> str:
                 value = section.get(name)
                 if isinstance(value, str) and value and not value.startswith("trio://"):
                     section[name] = str(Path(value).expanduser().resolve())
-    return yaml.safe_dump(payload, sort_keys=False, allow_unicode=True).rstrip()
+    else:
+        for name in ("output_dir", "output"):
+            value = payload.get(name)
+            if isinstance(value, str) and value and value != "-":
+                payload[name] = str(Path(value).expanduser().resolve())
+    rendered = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True).rstrip()
+    if automatic_run:
+        rendered += "\n# Run directory: <root_dir>/<algorithm>/<run_id>"
+    return rendered
 
 
 def report_training_paths(namespace: argparse.Namespace, config: BaseTrainerConfig) -> None:

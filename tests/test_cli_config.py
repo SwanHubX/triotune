@@ -61,9 +61,23 @@ class CLIConfigTests(unittest.TestCase):
                 with patch.dict(os.environ, {"TRIOTUNE_OUTPUT_DIR": "custom"}), contextlib.redirect_stdout(stdout):
                     self.assertEqual(main(["sft", "--print-config"]), 0)
                 self.assertEqual(yaml.safe_load(stdout.getvalue())["output"]["root_dir"], str(root / "custom"))
+                self.assertIn("# Run directory: <root_dir>/<algorithm>/<run_id>", stdout.getvalue())
                 self.assertFalse((root / "custom").exists())
             finally:
                 os.chdir(original)
+
+    def test_print_config_omits_automatic_rule_for_explicit_or_disabled_output(self):
+        for args in (["--output-dir", "run"], ["--config", "disabled.yaml"]):
+            with self.subTest(args=args), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "disabled.yaml").write_text("output: {enabled: false}\n", encoding="utf-8")
+                resolved = [str(root / "disabled.yaml") if value == "disabled.yaml" else value for value in args]
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout), patch("pytrio.ServiceClient") as service:
+                    self.assertEqual(main(["sft", *resolved, "--print-config"]), 0)
+                self.assertNotIn("# Run directory:", stdout.getvalue())
+                self.assertIsInstance(yaml.safe_load(stdout.getvalue()), dict)
+                service.assert_not_called()
 
     def test_print_config_preserves_uri_and_resolves_home_path(self):
         with tempfile.TemporaryDirectory() as directory:

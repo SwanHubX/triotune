@@ -47,6 +47,40 @@ def invoke(*args):
 
 
 class PolicyConfigTests(unittest.TestCase):
+    def test_output_paths_in_print_config_are_absolute(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cases = (
+                (("infer", "--prompt", "hi", "--output-dir", "relative-out"), "output_dir", str(Path.cwd() / "relative-out")),
+                (("infer", "--prompt", "hi", "--output", "~/relative.jsonl"), "output", str(root / "relative.jsonl")),
+                (("infer", "--prompt", "hi", "--output", "-"), "output", "-"),
+                (("eval", "--benchmark", "gsm8k", "--output-dir", "relative-out"), "output_dir", str(Path.cwd() / "relative-out")),
+                (("eval", "--benchmark", "gsm8k"), "output_dir", str(Path.cwd() / "output/eval")),
+            )
+            with patch.dict("os.environ", {"HOME": directory}), patch("pytrio.ServiceClient") as client:
+                for args, key, expected in cases:
+                    with self.subTest(args=args):
+                        status, output, error = invoke(*args, "--base-model", "test", "--print-config")
+                        self.assertEqual(status, 0, error)
+                        self.assertEqual(yaml.safe_load(output)[key], expected)
+                client.assert_not_called()
+            self.assertFalse((root / "relative.jsonl").exists())
+
+    def test_eval_suite_prints_absolute_output_paths(self):
+        with patch("pytrio.ServiceClient") as client:
+            status, output, error = invoke(
+                "eval", "--base-model", "test", "--benchmark", "gsm8k", "mmlu",
+                "--output-dir", "suite-output", "--print-config",
+            )
+        self.assertEqual(status, 0, error)
+        config = yaml.safe_load(output)
+        root = Path.cwd() / "suite-output"
+        self.assertEqual(config["output_dir"], str(root))
+        for name in ("gsm8k", "mmlu"):
+            self.assertEqual(config["evaluations"][name]["output_dir"], str(root / name))
+        self.assertFalse(root.exists())
+        client.assert_not_called()
+
     def test_misspelled_resource_or_field_fails_before_service_creation(self):
         for args in (["infer", "--prompt", "hi"], ["eval", "--benchmark", "gsm8k"],
                      ["agent", "probe"]):

@@ -23,6 +23,8 @@ For RL and Agent training, set the top-level algorithm to a name such as grpo, d
 
 Dataset paths in the file are resolved relative to the file's directory when identified as local sources. Use ./ for local paths that might look like Hub IDs. Output paths in configuration files are also relative to the file's directory. Relative CLI arguments use the current working directory. SFT previously resolved YAML output paths from the working directory; after upgrading, check `output.output_dir` and `output.root_dir` and adjust them or use absolute paths. `--print-config` shows resolved output and checkpoint paths.
 
+When training allocates a run directory automatically, `--print-config` shows the `<root_dir>/<algorithm>/<run_id>` directory rule in a YAML comment. Eval and infer show absolute output file and directory paths in the preview; infer retains `-` for standard output.
+
 ## Save and preview a recipe
 
 Save this as sft-demo.yaml in the repository root after creating the training and validation JSONL files. [Create the sample files](../guides/datasets.md#train-on-your-own-data)
