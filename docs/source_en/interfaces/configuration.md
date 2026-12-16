@@ -100,9 +100,11 @@ evaluation:
 | optimizer.scheduler.type | constant, linear, or cosine. |
 | optimizer.scheduler.warmup_steps, total_steps, min_lr | Warmup and total count optimizer updates. Null total_steps infers the horizon from the training plan. Linear and cosine require a positive explicit min_lr if supplied and at least one update after warmup. |
 | evaluation.steps, before_train, after_train | Periodic interval in trainer updates, with 0 disabling periodic evaluation. Boolean switches control the initial and final validation runs. |
+| evaluation.batch_size, max_batches | Positive integers or null. Null uses the training batch size and no batch cap, respectively. |
 
 Unknown-length iterable sources can train for multiple epochs, but complete checkpoints currently require a sized, random-access dataset to verify data identity and restore the row cursor. Do not configure local full-state resume for these sources. Linear and cosine schedules also need an explicit total update horizon. Agent PPO supports synchronous or single-slot rollout for unknown-length sources. Multi-slot overlap requires known data boundaries.
-| evaluation.batch_size, max_batches | Positive integers or null. Null uses the training batch size and no batch cap, respectively. |
+
+`max_steps` counts completed training steps; one PPO step may perform multiple actor / critic optimizer updates. Raw rows consumed by filtering, refill, and empty batches count toward the epoch cursor, and each tail stays in its own epoch. At EOF, multi-slot Agent PPO continues with the next pass whenever steps remain and data can be replayed, even when the target does not exceed the theoretical batches per epoch. PPO / Agent PPO stop with an error if a whole pass yields no update, preventing endless replay. Early EOF on a one-shot source reports both the requested and completed steps.
 
 ### Dataset sources
 

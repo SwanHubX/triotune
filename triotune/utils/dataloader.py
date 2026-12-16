@@ -28,6 +28,26 @@ class ReplayBatch:
     completed_epochs: int
 
 
+class EpochProgress:
+    """Stop replay when an entire observed pass produces no update."""
+
+    def __init__(self, algorithm: str, step: int, completed_epochs: int = 0):
+        self.algorithm = algorithm
+        self.step = step
+        self.completed_epochs = completed_epochs
+
+    def observe(self, completed_epochs: int, step: int):
+        if completed_epochs <= self.completed_epochs:
+            return
+        if step == self.step:
+            raise ValueError(
+                f"{self.algorithm} produced no trainable update in epoch "
+                f"{completed_epochs}; check filtering and rollout validity."
+            )
+        self.completed_epochs = completed_epochs
+        self.step = step
+
+
 class ReplayableEpochRows(Iterator):
     """Iterator that knows EOF before yielding its final row."""
 
@@ -112,7 +132,9 @@ def iter_replayable_batches(rows, batch_size: int, *, epochs: int | None):
     size = _validate_batch_size(batch_size)
     if epochs is not None and (type(epochs) is not int or epochs < 1):
         raise ValueError("epochs must be a positive integer or None.")
-    if epochs is None and not is_reiterable(rows):
+    if epochs is None and not (
+        is_reiterable(rows) or callable(getattr(rows, "rows_for_epoch", None))
+    ):
         raise ValueError("Replay requires an iterable that can create a fresh iterator.")
 
     cursor = 0

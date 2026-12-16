@@ -31,9 +31,10 @@ from ...trainer.rollout_pipeline import (
 )
 from ...utils.checkpoint import training_limit
 from ...utils.dataloader import (
+    EpochProgress,
+    ReplayableEpochRows,
     iter_batches,
     iter_replayable_batches,
-    is_sized_random_access,
     num_batches,
     planned_update_total,
     validate_iterable_replay,
@@ -839,9 +840,9 @@ class AgentTrainingLoop:
                 position.cursor,
                 seed_start,
                 position.seed_offset,
-                        position.exhausted
-                        or position.cursor == total
-                        or bool(getattr(rows, "exhausted", False)),
+                position.exhausted
+                or position.cursor == total
+                or bool(getattr(rows, "exhausted", False)),
             )
 
         async def consume(collected):
@@ -888,16 +889,21 @@ class AgentTrainingLoop:
             )
             if empty is not None and empty.batch.episodes:
                 await trainer.publish_metrics(empty.batch.metrics())
+            if empty is not None:
+                trainer.state.data_cursor = empty.end_cursor
+                self._seed_offset = empty.seed_end
             return empty
         finally:
             checkpoint.defer_publication(False)
 
-    async def _train_overlapped(self, rows, progress, limit):
+    async def _train_overlapped(self, rows, progress, limit, *, epoch_end_cursor=None):
         """Keep the Agent multi-slot FIFO and cap lookahead at known boundaries."""
         trainer = self.trainer
         capacity = self._schedule.prefetch_capacity
         pending = []
         snapshot = None
+        position = _CollectionPosition(trainer.state.data_cursor, self._seed_offset)
+        collection_lock = asyncio.Lock()
 
         async def current_snapshot():
             nonlocal snapshot
@@ -914,7 +920,20 @@ class AgentTrainingLoop:
             return snapshot
 
         async def collect(policy):
-            return await self._collect(rows, policy)
+            # Refill can consume extra rows. Reserve each collection's complete
+            # cursor/seed range before the next queued collection starts.
+            async with collection_lock:
+                start_cursor, seed_start = position.cursor, position.seed_offset
+                batch = await self._collect(rows, policy, position=position)
+                return _CollectedAgentBatch(
+                    batch,
+                    policy,
+                    start_cursor,
+                    position.cursor,
+                    seed_start,
+                    position.seed_offset,
+                    position.exhausted or position.cursor == epoch_end_cursor,
+                )
 
         try:
             while limit is None or trainer.state.global_step < limit:
@@ -922,17 +941,20 @@ class AgentTrainingLoop:
                 wait_seconds = prefetched_seconds = snapshot_seconds = 0.0
                 if pending:
                     policy, task, interval = pending[0]
-                    batch = await task
+                    collected = await task
                     pending.pop(0)
                     wait_seconds = perf_counter() - started
                     prefetched_seconds = interval.duration()
                 else:
                     policy = await current_snapshot()
                     snapshot_seconds = perf_counter() - started
-                    batch = await collect(policy)
+                    collected = await collect(policy)
+                batch = collected.batch
                 if not batch.trajectories:
                     if batch.episodes:
                         await trainer.publish_metrics(batch.metrics())
+                    trainer.state.data_cursor = collected.end_cursor
+                    self._seed_offset = collected.seed_end
                     break
 
                 step = trainer.state.global_step
@@ -941,8 +963,10 @@ class AgentTrainingLoop:
                     raise AgentContractError(
                         "Stale or future Agent policy cannot enter an update."
                     )
-                while len(pending) < capacity and self._prefetch_allowed(
-                    step + len(pending) + 1, limit
+                while (
+                    not collected.exhausted
+                    and len(pending) < capacity
+                    and self._prefetch_allowed(step + len(pending) + 1, limit)
                 ):
                     export_started = perf_counter()
                     next_policy = await current_snapshot()
@@ -977,6 +1001,7 @@ class AgentTrainingLoop:
                     metrics,
                     optimizer_steps,
                     progress,
+                    collected=collected,
                     timing=RolloutTiming(
                         started,
                         wait_seconds,
@@ -987,6 +1012,8 @@ class AgentTrainingLoop:
                         update_end - update_start,
                     ),
                 )
+                if collected.exhausted:
+                    break
         finally:
             for _, task, _ in pending:
                 task.cancel()
@@ -1101,6 +1128,7 @@ class AgentTrainingLoop:
                     leave=False,
                 ) as progress:
                     consecutive_empty_batches = 0
+                    epoch_progress = EpochProgress("Agent PPO", trainer.state.global_step)
                     if self.config.async_rollouts:
                         batches = None
                         for epoch_index in itertools.count():
@@ -1110,16 +1138,12 @@ class AgentTrainingLoop:
                                 trainer.train_dataset, epoch_index
                             )
                             before = trainer.state.global_step
-                            empty = await self._train_prefetched(
+                            await self._train_prefetched(
                                 epoch_rows,
                                 progress,
                                 limit,
                                 completed_epochs=epoch_index + 1,
                             )
-                            if empty is not None:
-                                raise RuntimeError(
-                                    "Agent PPO task iterable ended before a trainable rollout batch was collected."
-                                )
                             if epoch_rows.exhausted and trainer.state.global_step == before:
                                 raise ValueError(
                                     f"Agent PPO task iterable produced no trainable rollout in epoch {epoch_index + 1}."
@@ -1133,10 +1157,11 @@ class AgentTrainingLoop:
                                 break
                             cursor_before = trainer.state.data_cursor
                             seed_before = self._seed_offset
-                            batch = await self._collect(item.rows)
+                            batch = await self._collect(iter(item.rows))
                             consumed = self._last_collection_rows
                             trainer.state.data_cursor += consumed
                             if not batch.trajectories:
+                                epoch_progress.observe(item.completed_epochs, trainer.state.global_step)
                                 consecutive_empty_batches += 1
                                 if consecutive_empty_batches >= config.max_empty_batches:
                                     raise RuntimeError(
@@ -1155,18 +1180,8 @@ class AgentTrainingLoop:
                                 trainer.state.data_cursor = cursor_before
                                 self._seed_offset = seed_before
                                 raise
+                            epoch_progress.observe(item.completed_epochs, trainer.state.global_step)
                 limit = trainer.state.global_step
-            replay_loop = replayable and (
-                config.epochs is not None
-                or config.dynamic_sampling
-                or (
-                    config.max_steps is not None
-                    and config.max_steps
-                    > num_batches(trainer.train_dataset, config.batch_size)
-                )
-                or not self.config.async_rollouts
-                or self._shared_async
-            )
             rows = checkpoint.rows(trainer, speculative=self._shared_async)
             with tqdm(
                 total=planned_update_total(config, trainer.train_dataset),
@@ -1177,8 +1192,19 @@ class AgentTrainingLoop:
                 leave=False,
             ) as progress:
                 consecutive_empty_batches = 0
+                epoch_progress = EpochProgress(
+                    "Agent PPO",
+                    trainer.state.global_step,
+                    # A resumed suffix alone cannot establish an empty epoch.
+                    (trainer.state.data_cursor + len(trainer.train_dataset) - 1)
+                    // len(trainer.train_dataset) if replayable else 0,
+                )
                 while limit is None or trainer.state.global_step < limit:
-                    if replay_loop:
+                    if replayable:
+                        epoch_progress.observe(
+                            trainer.state.data_cursor // len(trainer.train_dataset),
+                            trainer.state.global_step,
+                        )
                         position = trainer.state.data_cursor % len(trainer.train_dataset)
                         epoch_index = trainer.state.data_cursor // len(trainer.train_dataset)
                         rows_for_epoch = (
@@ -1194,7 +1220,7 @@ class AgentTrainingLoop:
                             break
                         if config.epochs is None and config.max_steps is None and trainer.state.data_cursor >= len(trainer.train_dataset):
                             break
-                        if self._shared_async:
+                        if self.config.async_rollouts:
                             epoch_end_cursor = (
                                 trainer.state.data_cursor // len(trainer.train_dataset) + 1
                             ) * len(trainer.train_dataset)
@@ -1204,7 +1230,12 @@ class AgentTrainingLoop:
                                     config.epochs * len(trainer.train_dataset),
                                 )
                             before = trainer.state.data_cursor
-                            await self._train_prefetched(
+                            train_epoch = (
+                                self._train_prefetched
+                                if self._shared_async
+                                else self._train_overlapped
+                            )
+                            await train_epoch(
                                 epoch_rows,
                                 progress,
                                 limit,
@@ -1255,16 +1286,6 @@ class AgentTrainingLoop:
                         progress,
                     )
             if (
-                trainer.state.global_step == initial_step
-                and (not self._shared_async or initial_step == 0)
-                and (
-                    config.epochs is not None
-                    or config.max_steps is None
-                    or initial_step < config.max_steps
-                )
-            ):
-                raise ValueError("No trainable agent batch was collected.")
-            if (
                 self._shared_async
                 and paused
                 and trainer.state.global_step < stop_after_step
@@ -1287,9 +1308,20 @@ class AgentTrainingLoop:
                 )
             ):
                 raise ValueError(
-                    "Agent PPO reached the end of a non-indexed dataset before max_steps. "
+                    "Agent PPO reached the end of a non-indexed dataset before max_steps: "
+                    f"target {trainer.args.max_steps}, completed {trainer.state.global_step}. "
                     "Use a replayable sized task dataset to cycle training rows."
                 )
+            if (
+                trainer.state.global_step == initial_step
+                and (not self._shared_async or initial_step == 0)
+                and (
+                    config.epochs is not None
+                    or config.max_steps is None
+                    or initial_step < config.max_steps
+                )
+            ):
+                raise ValueError("No trainable agent batch was collected.")
             if checkpoint.needs_train_save(trainer.state.global_step):
                 await trainer.save_checkpoint(final=not paused)
             if (

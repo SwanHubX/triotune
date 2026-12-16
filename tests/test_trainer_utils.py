@@ -16,6 +16,7 @@ from triotune.utils.checkpoint import (
     save_checkpoint_async,
 )
 from triotune.utils.dataloader import (
+    EpochProgress,
     EpochAwareRows,
     iter_batches,
     iter_replayable_batches,
@@ -436,6 +437,28 @@ class LoggingTests(unittest.TestCase):
         )
         exact = list(iter_replayable_batches(Rows(), 5, epochs=1))
         self.assertEqual(exact[-1].completed_epochs, 1)
+
+    def test_epoch_factory_can_replay_a_one_shot_base_iterator(self):
+        class Rows:
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                raise AssertionError("Must read the epoch factory")
+
+            def rows_for_epoch(self, epoch):
+                return iter([epoch, epoch + 10, epoch + 20])
+
+        batches = iter_replayable_batches(Rows(), 2, epochs=None)
+        self.assertEqual([next(batches).rows for _ in range(4)], [[0, 10], [20], [1, 11], [21]])
+
+    def test_epoch_progress_stops_at_first_pass_without_updates(self):
+        progress = EpochProgress("PPO", 5)
+        progress.observe(0, 5)
+        progress.observe(1, 6)
+        progress.observe(1, 6)
+        with self.assertRaisesRegex(ValueError, "no trainable update in epoch 2"):
+            progress.observe(2, 6)
 
     def test_one_shot_iterators_can_meet_max_steps_in_one_pass(self):
         rows = iter([0, 1, 2])
