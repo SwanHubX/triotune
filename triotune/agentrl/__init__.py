@@ -43,8 +43,10 @@ from .integrations.openai import (
     OpenAITraceBranch,
     PyTRIOBackend,
     Qwen35ToolParser,
+    Qwen4ToolParser,
     function_tool,
     NativeToolFormat,
+    RenderedToolProbe,
     register_tool_format,
 )
 
@@ -122,6 +124,7 @@ from .types import (
 # construct; importing the package does not start clients or execute tools.
 __all__ = [
     "NativeToolFormat",
+    "RenderedToolProbe",
     "register_tool_format",
     "ActionParseError",
     "ActionParser",
@@ -185,6 +188,7 @@ __all__ = [
     "PyTRIOAgentSampler",
     "PyTRIOBackend",
     "Qwen35ToolParser",
+    "Qwen4ToolParser",
     "RetryEvent",
     "RetryPolicy",
     "RewardAggregator",

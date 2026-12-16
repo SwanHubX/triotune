@@ -271,8 +271,9 @@ rewards, group acceptance, normalization, GAE, and loss weighting follow the
 ## Model-native tools on PyTRIO
 
 PyTRIOBackend selects tool grammar from the snapshot tokenizer rather than a
-model-name whitelist. Usually no model_format argument is needed, including for
-new catalog models or aliases whose templates use an already-supported grammar:
+model-name whitelist. It checks a chat template when present, or a fixed local
+rendering probe when the tokenizer implements its chat encoder in Python.
+Usually no model_format argument is needed for a recognized grammar:
 
 ```python
 from triotune.agentrl.integrations.openai import (
@@ -314,10 +315,57 @@ original PyTRIO output IDs
 | --- | --- |
 | Text Chat Completions and full-history Responses input | Multimodal input and provider-managed previous_response_id continuation |
 | Function tools with tool_choice="auto" or "none" | Forced/required tools and constrained strict generation |
-| Matching Qwen3.5 templates and validated schemas | Unsupported schema keywords and arbitrary token-ID overrides |
+| Matching Qwen3.5 templates or Qwen4 Python encoders and validated schemas | Unsupported schema keywords and arbitrary token-ID overrides |
 | temperature=1 and top_p=1 | Sampling controls that change PPO behavior probabilities |
 
-Unrecognized tokenizer templates retain text-only sampling and reject tool requests.
+The Qwen4 adapter checks the tool-call grammar, control token IDs, tool-result
+boundaries, and a token-exact continuation before enabling native tools. It
+decodes sampled IDs with special tokens retained. Tool observations are rendered
+as tokenizer-owned segments, so a literal control-token spelling in a tool
+result is not promoted into a protocol control token. The hidden service model ID
+is `qwen4-35b-a3b`; it supports a 64k context and LoRA rank up to 64. It is not
+listed in the ordinary model catalog and requires a service deployment and SDK
+that support it. Real tool calls through Chat Completions and Responses, and
+one Agent REINFORCE update at rank 8, were verified with PyTRIO 0.2.13.dev0.
+
+Local tokenizer tests covered the ModelScope tokenizer provided by the service
+and `Qwen/Qwen4-35B-A3B` tokenizer revision
+`c93e56b88723044caa5fb44d752795e41f7a0cc8`, with `tiktoken`, `xgrammar`, and
+their dependencies installed. Loading requirements may vary with the tokenizer
+and Transformers version.
+
+Local training acceptance also covers all 11 presets in `PPOConfig.ALGORITHMS`
+through both the Agent CLI and Python API, using Chat Completions and Responses
+for a total of 44 combinations. CLI cases exercise configuration parsing, local
+dataset loading, and workflow factory imports. Each combination runs tool calls
+and continuations for two candidates, completes one actor update, and checks
+original token IDs, logprobs, and training masks. PPO also updates the built-in
+critic. The matrix uses the real Qwen4 tokenizer with local mock sampling
+responses and remote training clients.
+
+This tokenizer revision does not return SFT `assistant_masks`, so
+`assistant_only_loss: true` fails validation. For prompt/completion data, use
+`completion_only_loss`, or supply pretokenized data with `labels`/`loss_mask`.
+
+To repeat the protocol tests with a trusted local tokenizer snapshot, run the
+following command. The test loads custom tokenizer code from the snapshot and
+does not download model weights:
+
+```bash
+TRIOTUNE_QWEN4_TOKENIZER=/path/to/trusted/tokenizer \
+  python -m unittest discover -s tests -p 'test_qwen4_native_tokenizer.py'
+```
+
+For a different Python encoder, register a `NativeToolFormat` with a
+`rendered_matcher(tokenizer, probe)` callback returning a bool. The public
+`RenderedToolProbe` contains the fixed prompt, tool call and continuation in
+both text and token IDs, together with the template options. The adapter still
+supplies its own parser, schema validator and continuation renderer. Explicit
+format selection and tokenizer metadata must match the observed protocol;
+ambiguous matches require an explicit selection. The backend rechecks the
+bound evidence and adapter before a native request.
+
+Unrecognized tokenizer protocols retain text-only sampling and reject tool requests.
 Parameters are validated before tool execution, including duplicate fields,
 unknown functions, and non-finite values. Parsing failures keep original token
 IDs, logprobs, and error details in the session trace.

@@ -83,6 +83,9 @@ class Qwen35ToolParser:
         """Bind the tokenizer used to decode, never re-encode, generated IDs."""
         self.tokenizer = tokenizer
 
+    def _prompt_has_open_thinking(self, prompt: str, prompt_tokens) -> bool:
+        return prompt.endswith("<think>\n")
+
     @classmethod
     def check_schema(cls, schema):
         """Reject schema features whose validation is not implemented here.
@@ -265,14 +268,14 @@ class Qwen35ToolParser:
             thought, text = text.split("</think>", 1)
             if thought.startswith("<think>"):
                 thought = thought[len("<think>") :]
-            elif not prompt.endswith("<think>\n"):
+            elif not self._prompt_has_open_thinking(prompt, prompt_tokens):
                 raise ActionParseError("Qwen3.5 thinking block has no opening marker.")
             if "<think>" in thought:
                 raise ActionParseError(
                     "Nested Qwen3.5 thinking blocks are unsupported."
                 )
             reasoning = thought.strip()
-        elif "<think>" in text or prompt.endswith("<think>\n"):
+        elif "<think>" in text or self._prompt_has_open_thinking(prompt, prompt_tokens):
             raise ActionParseError("Qwen3.5 thinking block is incomplete.")
         if "<think>" in text or "</think>" in text:
             raise ActionParseError("Repeated Qwen3.5 thinking blocks are unsupported.")
@@ -368,6 +371,42 @@ class Qwen35ToolParser:
             None if calls else content,
         )
         return ModelOutput(generation, action, message, reasoning, raw)
+
+
+class Qwen4ToolParser(Qwen35ToolParser):
+    """Parse Qwen4's XML grammar while checking its actual control token IDs."""
+
+    _CONTROL_TOKENS = (
+        "<think>", "</think>", "<tool_call>", "</tool_call>",
+        "<|im_start|>", "<|im_end|>", "<|endoftext|>",
+    )
+
+    @classmethod
+    def check_schema(cls, schema):
+        try:
+            return super().check_schema(schema)
+        except AgentContractError as error:
+            raise AgentContractError(str(error).replace("Qwen3.5", "Qwen4")) from error
+
+    def _prompt_has_open_thinking(self, prompt: str, prompt_tokens) -> bool:
+        marker = self.tokenizer.tokenize_segment("<think>", allow_special=True)
+        return len(marker) == 1 and bool(prompt_tokens) and prompt_tokens[-1] == marker[0]
+
+    def parse_generation(self, generation: Generation, *, tools, prompt_tokens) -> ModelOutput:
+        generation.__post_init__()
+        raw = self.tokenizer.decode(list(generation.tokens), skip_special_tokens=False)
+        controls = {}
+        for marker in self._CONTROL_TOKENS:
+            ids = self.tokenizer.tokenize_segment(marker, allow_special=True)
+            if len(ids) != 1 or type(ids[0]) is not int or ids[0] < 0 or ids[0] in controls.values():
+                raise AgentContractError("Qwen4 protocol requires distinct control token IDs.")
+            controls[marker] = ids[0]
+            if raw.count(marker) != generation.tokens.count(ids[0]):
+                raise ActionParseError("Qwen4 output contains a literal control-token spelling.")
+        try:
+            return super().parse_generation(generation, tools=tools, prompt_tokens=prompt_tokens)
+        except ActionParseError as error:
+            raise ActionParseError(str(error).replace("Qwen3.5", "Qwen4")) from error
 
 
 def _value(value: Any, name: str, default: Any = None) -> Any:

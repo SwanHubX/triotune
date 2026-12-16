@@ -20,15 +20,17 @@ from .native import (
     OpenAINativeActionParser,
     OpenAIResponsesObservationFormatter,
     Qwen35ToolParser,
+    Qwen4ToolParser,
 )
 from .proxy_server import OpenAIProxyServer
 from .session import OpenAIInteraction, OpenAISession, OpenAITrajectoryExport, OpenAITraceBranch
 from .workflow import OpenAIWorkflow, SDKRunResult
 from .episode import OpenAIEpisodeExecutor
-from .tool_formats import NativeToolFormat, register_tool_format
+from .tool_formats import NativeToolFormat, RenderedToolProbe, register_tool_format
 
 __all__ = [
     "NativeToolFormat",
+    "RenderedToolProbe",
     "register_tool_format",
     "Agent",
     "AgentRunResult",
@@ -49,6 +51,7 @@ __all__ = [
     "OpenAIWorkflow",
     "PyTRIOBackend",
     "Qwen35ToolParser",
+    "Qwen4ToolParser",
     "SDKRunResult",
     "function_tool",
 ]

@@ -552,6 +552,55 @@ class NativeToolContinuationRenderer(ChatTemplateRenderer):
         return tokens
 
 
+class SegmentedToolContinuationRenderer(NativeToolContinuationRenderer):
+    """Append tokenizer-rendered suffix IDs without re-encoding tool content."""
+
+    def render_after_tool(
+        self, messages, tools, *, assistant_index, prompt_tokens, output_tokens
+    ) -> list[int]:
+        validate_tokens(prompt_tokens, name="parent prompt")
+        validate_tokens(output_tokens, name="parent output")
+        source = repr((messages, tools)) + self.tokenizer.decode(
+            list(prompt_tokens) + list(output_tokens), skip_special_tokens=False
+        )
+        marker = "TRIOTUNE_NATIVE_ACTION_BOUNDARY_12ac69"
+        while marker in source:
+            marker += "_"
+        probe = copy.deepcopy(self._public_messages(messages))
+        probe[assistant_index] = {"role": "assistant", "content": marker, "reasoning_content": ""}
+        kwargs = dict(self.template_kwargs)
+        if tools and self.advertise_tools:
+            kwargs["tools"] = list(tools)
+        marker_ids = list(self.tokenizer.tokenize_segment(marker, allow_special=False))
+        validate_tokens(marker_ids, name="native action placeholder")
+
+        def suffix(items, generation_prompt):
+            rendered = self.tokenizer.apply_chat_template(
+                items, tokenize=True, add_generation_prompt=generation_prompt, **kwargs
+            )
+            ids = list(rendered["input_ids"] if isinstance(rendered, Mapping) else rendered)
+            validate_tokens(ids, name="native continuation probe")
+            matches = [
+                index for index in range(len(ids) - len(marker_ids) + 1)
+                if ids[index:index + len(marker_ids)] == marker_ids
+            ]
+            if len(matches) != 1:
+                raise AgentContractError("Native tokenizer must preserve one action boundary.")
+            return ids[matches[0] + len(marker_ids):]
+
+        closing = suffix(probe[:assistant_index + 1], False)
+        continuation = suffix(probe, True)
+        if not closing or continuation[:len(closing)] != closing:
+            raise AgentContractError("Native tokenizer has no stable closing boundary.")
+        overlap = 0
+        for size in range(1, min(len(output_tokens), len(closing)) + 1):
+            if tuple(closing[:size]) == tuple(output_tokens[-size:]):
+                overlap = size
+        tokens = list(prompt_tokens) + list(output_tokens) + continuation[overlap:]
+        validate_tokens(tokens, name="native continuation")
+        return tokens
+
+
 class JsonActionParser:
     """Parse {"tool_calls": [{"name": ..., "arguments": {...}}]} or {"final": ...}.
 
