@@ -200,6 +200,8 @@ output:
 
 Each resource accepts its own `display_name` and `description`. Setting metadata or using `checkpoint.weights_from` requires PyTRIO 0.2.12 or newer. A `null` field falls back to a legacy value if applicable, then the SDK default. Blank strings are invalid. Metadata text is limited to 200 characters for names and 512 for descriptions when sent to PyTRIO. Train and sampler names are expanded from their templates before those limits are applied.
 
+Versions are compared according to PEP 440: for example, `0.2.13.dev0` is newer than `0.2.12`, while `0.2.12.dev1` is older. Verify that a prerelease SDK provides the required interfaces before using it.
+
 | Section | Console resource and SDK operation | Default naming |
 | --- | --- | --- |
 | `pytrio.service_session` | `session_…` in the session list, created by `ServiceClient` | PyTRIO assigns the name |

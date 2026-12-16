@@ -196,6 +196,8 @@ output:
 
 每个资源可独立设置 `display_name` 和 `description`。设置任一字段或使用 `checkpoint.weights_from` 需要 PyTRIO 0.2.12 或更新版本。默认值 `null` 表示不向 SDK 传递该字段，已有的旧字段可提供回退值。空白字符串无效。
 
+版本按 PEP 440 比较，例如 `0.2.13.dev0` 高于 `0.2.12`，而 `0.2.12.dev1` 低于 `0.2.12`。使用内测包时还应确认该包提供所需的 SDK 接口。
+
 | 配置段 | 控制台资源和 SDK 调用 | 未自定义名称时 |
 | --- | --- | --- |
 | `pytrio.service_session` | 会话列表中的 `session_…`，由 `ServiceClient` 创建 | PyTRIO 命名 |
