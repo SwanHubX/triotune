@@ -37,7 +37,7 @@ from ..utils.dataloader import (
     validate_iterable_replay,
 )
 from ..utils.exception_compat import add_exception_note
-from ..utils.lifecycle import RunReporter
+from ..utils.lifecycle import FirstUpdateStatus, RunReporter, first_update_step
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
 from ..utils.terminal import (
@@ -443,6 +443,7 @@ class PPOTrainer:
     # Rollout-batch preparation and actor/critic optimization
     # ------------------------------------------------------------------
 
+    @first_update_step("Preparing the first policy training update")
     async def step(
         self,
         trajectories: list[Trajectory],
@@ -1411,6 +1412,7 @@ class PPOTrainer:
         self._checkpoint.bind_loop()
         started = time.perf_counter()
         progress = None
+        first_update = None
         try:
             async_rollouts, prefetch_capacity, max_staleness = (
                 self._rollout_schedule
@@ -1469,6 +1471,14 @@ class PPOTrainer:
             )
             if self._checkpoint.evaluation_due(self, self._last_eval_step):
                 await self.evaluate()
+            planned_total = planned_update_total(self.args, self.train_dataset)
+            if (limit is None or initial_step < limit) and (
+                planned_total is None or initial_step < planned_total
+            ):
+                first_update = FirstUpdateStatus(
+                    self._run_reporter, lambda: self.state.global_step, initial_step
+                )
+                first_update.start("Preparing the first rollout and training update")
             if async_rollouts:
                 replayable = (
                     hasattr(self.train_dataset, "__len__")
@@ -1689,6 +1699,8 @@ class PPOTrainer:
             self._checkpoint.publish(self)
             await self.close(flush=not paused, finalize_artifacts=False)
         except BaseException as error:
+            if first_update is not None:
+                first_update.cancel()
             try:
                 await self.close(
                     state="crashed",
@@ -1718,6 +1730,8 @@ class PPOTrainer:
             )
             raise
         finally:
+            if first_update is not None:
+                await first_update.close()
             self._checkpoint.end()
             if progress is not None:
                 progress.close()

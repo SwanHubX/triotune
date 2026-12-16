@@ -41,7 +41,7 @@ from ..utils.dataloader import (
     planned_update_total,
     validate_iterable_replay,
 )
-from ..utils.lifecycle import RunReporter
+from ..utils.lifecycle import RunReporter, first_update_step
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
 from ..utils.scoring import (
@@ -558,6 +558,7 @@ class DPOTrainer:
         self._checkpoint.remote_saved(self, publish=False)
         return path
 
+    @first_update_step("Preparing the first DPO training update", include_training=True)
     def step(
         self,
         rows: Sequence[Mapping[str, Any]],
@@ -606,6 +607,7 @@ class DPOTrainer:
         )
         return result
 
+    @first_update_step("Preparing the first DPO training update", include_training=True)
     async def step_async(
         self,
         rows: Sequence[Mapping[str, Any]],

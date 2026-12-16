@@ -42,7 +42,7 @@ from ...utils.terminal import (
     write_step_progress,
 )
 from ...utils.exception_compat import add_exception_note
-from ...utils.lifecycle import RunReporter
+from ...utils.lifecycle import FirstUpdateStatus, RunReporter, first_update_step
 from ..config import AgentConfig
 from ..diagnostics.logging import JsonlEpisodeLogger, JsonlEvaluationSummaryLogger
 from ..rollout.workflow import AgentRolloutBatch, AgentRolloutWorkflow
@@ -283,7 +283,11 @@ class AgentOPDTrainingLoop:
             and artifact_paths.episodes is not None
         ):
             artifact_paths.episodes.touch(exist_ok=True)
-        if self.workflow.logger is None and artifact_paths is not None:
+        if (
+            self.workflow.logger is None
+            and artifact_paths is not None
+            and artifact_paths.episodes is not None
+        ):
             self.workflow.logger = JsonlEpisodeLogger(artifact_paths.episodes)
         episodes_path = getattr(self.workflow.logger, "path", None)
         if self.evaluation_logger is None and episodes_path is not None:
@@ -325,6 +329,7 @@ class AgentOPDTrainingLoop:
             )
         return episodes
 
+    @first_update_step("Preparing the first agent OPD rollout and training update", agent_loop=True)
     async def collect_and_update(
         self,
         rows: Sequence[Mapping[str, Any]],
@@ -335,6 +340,7 @@ class AgentOPDTrainingLoop:
 
         if not rows:
             raise ValueError("Agent OPD update requires at least one task row.")
+        self._ensure_artifacts(training=True)
         snapshot = await create_sampling_snapshot(self.trainer, stop=self.config.stop)
         validate_training_snapshot(snapshot)
         self.last_snapshot = snapshot
@@ -353,11 +359,10 @@ class AgentOPDTrainingLoop:
             behavior_policy_version=self.trainer.state.behavior_policy_version,
             teacher_group=self.teacher_group,
         )
-        result = await self.trainer.step_rollouts_async(
-            rollouts,
-            prompt_count=accepted_tasks,
-            _completed_epochs=completed_epochs,
-        )
+        options = {"prompt_count": accepted_tasks}
+        if completed_epochs is not None:
+            options["_completed_epochs"] = completed_epochs
+        result = await self.trainer.step_rollouts_async(rollouts, **options)
         self.last_train_batch = batch
         record = {
             "step": result.step,
@@ -521,6 +526,9 @@ class AgentOPDTrainingLoop:
         trainer._checkpoint.begin()
         trainer._checkpoint.in_train_loop = True
         initial_step = trainer.state.global_step
+        first_update = FirstUpdateStatus(
+            self._run_reporter, lambda: trainer.state.global_step, initial_step
+        )
         try:
             if trainer._checkpoint.evaluation_due(trainer, self._last_eval_step):
                 await self.evaluate()
@@ -562,6 +570,7 @@ class AgentOPDTrainingLoop:
                     item = next(batches, None)
                     if item is None:
                         break
+                    first_update.start("Preparing the first agent OPD rollout and training update")
                     completed_epochs = None
                     if stream_replay:
                         batch_rows = item.rows
@@ -653,6 +662,7 @@ class AgentOPDTrainingLoop:
                 finalize_artifacts=False,
             )
         except BaseException as error:
+            first_update.cancel()
             try:
                 await trainer.close(
                     state="crashed",
@@ -711,6 +721,7 @@ class AgentOPDTrainingLoop:
                 sampler_step=trainer._sampler_checkpoint.saved_step,
             )
         finally:
+            await first_update.close()
             trainer._checkpoint.end()
         return trainer.state
 

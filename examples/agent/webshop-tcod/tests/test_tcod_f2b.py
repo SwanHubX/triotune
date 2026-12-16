@@ -224,6 +224,11 @@ class F2BLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(loop.workflow.runner.limits.max_turns, 15)
         self.assertEqual(loop.workflow.runner.runner.limits.max_turns, 15)
 
+    async def test_completed_epoch_is_forwarded_to_opd_update(self):
+        loop, _, rows = self.make_loop()
+        update = await loop.collect_and_update(rows[:1], completed_epochs=1)
+        self.assertEqual(update.result.metrics["train/epoch"], 1.0)
+
     async def test_short_zero_reward_prefixes_train_and_evaluation_runs_to_purchase(self):
         loop, pool, rows = self.make_loop()
         for index, horizon in enumerate((1, 2)):

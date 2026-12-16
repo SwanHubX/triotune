@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import math
 import tempfile
@@ -321,9 +322,12 @@ class OPDTrainerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "runs"
             trainer = self.trainer(output={"root_dir": str(root)})
+            status_stream = io.StringIO()
+            trainer._run_reporter.stream = status_stream
             self.assertFalse(root.exists())
 
             trainer.step([{"messages": "P"}])
+            self.assertIn("Preparing the first OPD training update", status_stream.getvalue())
             paths = trainer._artifacts.paths
             self.assertEqual(json.loads(paths.run.read_text())["status"], "running")
             self.assertIn(" STEP ", paths.train_log.read_text(encoding="utf-8"))
@@ -528,8 +532,11 @@ class OPDTrainerTests(unittest.TestCase):
 
     def test_train_refreshes_sampler_and_saves_final_partial_batch(self):
         trainer = self.trainer(batch_size=2, seed=10)
+        status_stream = io.StringIO()
+        trainer._run_reporter.stream = status_stream
         trainer.train_dataset = [{"messages": "P"}] * 3
         state = trainer.train()
+        self.assertIn("Preparing the first OPD rollout and training update", status_stream.getvalue())
         self.assertEqual(state.global_step, 2)
         self.assertEqual([sampler.version for sampler in self.service.training.samplers], [0, 1])
         self.assertEqual(self.service.training.samplers[1].requests[0][1].seed, 12)

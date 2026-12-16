@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
@@ -257,6 +258,9 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         )
         workflow = calculator_workflow()
         loop = AgentOPDTrainingLoop(trainer, workflow)
+        status_stream = io.StringIO()
+        loop._run_reporter.stream = status_stream
+        trainer._run_reporter.stream = status_stream
 
         async def snapshot(*, stop=None, temperature=1.0, top_p=1.0):
             return self.policy(trainer.state.behavior_policy_version)
@@ -265,6 +269,8 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         with patch("asyncio.to_thread", side_effect=self.immediate_to_thread):
             update = await loop.collect_and_update(calculator_rows()[:1])
         try:
+            self.assertEqual(status_stream.getvalue().count("first_update:"), 1)
+            self.assertIn("Preparing the first agent OPD rollout and training update", status_stream.getvalue())
             self.assertEqual(update.result.num_datums, 2)
             self.assertEqual(len(update.batch.episodes), 1)
             self.assertEqual(len(update.rollouts), 2)
@@ -377,6 +383,8 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
                 evaluation={"num_generations": 1, "pass_ks": [1], "seed": 0}
             ),
         )
+        status_stream = io.StringIO()
+        loop._run_reporter.stream = status_stream
         snapshot_versions = []
 
         async def snapshot(*, stop=None, temperature=1.0, top_p=1.0):
@@ -386,6 +394,8 @@ class FullAgentLoopTests(unittest.IsolatedAsyncioTestCase):
         trainer.create_sampling_snapshot = snapshot
         with patch("asyncio.to_thread", side_effect=self.immediate_to_thread):
             state = await loop.train()
+
+        self.assertIn("Preparing the first agent OPD rollout and training update", status_stream.getvalue())
 
         self.assertEqual(state.global_step, 2)
         self.assertEqual(state.optimizer_steps, 2)

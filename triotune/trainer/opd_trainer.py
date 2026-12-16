@@ -32,7 +32,7 @@ from ..utils.dataloader import (
     planned_update_total,
     validate_iterable_replay,
 )
-from ..utils.lifecycle import RunReporter
+from ..utils.lifecycle import FirstUpdateStatus, RunReporter, first_update_step
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
 from ..utils.terminal import (
@@ -890,6 +890,7 @@ class OPDTrainer:
     # Public one-step update
     # ------------------------------------------------------------------
 
+    @first_update_step("Preparing the first OPD training update")
     async def step_async(self, rows: Sequence[Mapping[str, Any]]) -> OPDResult:
         """Generate fresh student completions and perform one optimizer update."""
         self._ensure_run_started()
@@ -997,6 +998,7 @@ class OPDTrainer:
             completed_epochs=completed_epochs,
         )
 
+    @first_update_step("Preparing the first OPD training update")
     async def step_rollouts_async(
         self,
         rollouts: Sequence[OPDRollout],
@@ -1202,6 +1204,9 @@ class OPDTrainer:
         self._enter()
         started = time.perf_counter()
         initial_step, initial_tokens = self.state.global_step, self._total_tokens
+        first_update = FirstUpdateStatus(
+            self._run_reporter, lambda: self.state.global_step, initial_step
+        )
         progress = tqdm(
             total=planned_update_total(self.args, self.train_dataset),
             initial=initial_step,
@@ -1237,6 +1242,7 @@ class OPDTrainer:
                 item = next(batches, None)
                 if item is None:
                     break
+                first_update.start("Preparing the first OPD rollout and training update")
                 completed_epochs = None
                 if hasattr(item, "completed_epochs"):
                     rows = item.rows
@@ -1333,6 +1339,7 @@ class OPDTrainer:
             if self.state.checkpoint_path is not None:
                 self._checkpoint.publish(self)
         except BaseException as error:
+            first_update.cancel()
             self._finish_run("crashed", str(error))
             self._artifacts.fail_safely(
                 error,
@@ -1352,6 +1359,7 @@ class OPDTrainer:
                 self._flush_log()
             self._finish_run("success", flush=not paused)
         finally:
+            await first_update.close()
             self._busy = False
             self._checkpoint.end()
             progress.close()

@@ -32,7 +32,7 @@ from ..utils.dataloader import (
     planned_update_total,
     validate_iterable_replay,
 )
-from ..utils.lifecycle import RunReporter
+from ..utils.lifecycle import FirstUpdateStatus, RunReporter, first_update_step
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
 from ..utils.terminal import (
@@ -315,6 +315,7 @@ class SFTTrainer:
     # One optimizer update
     # ------------------------------------------------------------------
 
+    @first_update_step("Preparing the first training update")
     async def step(self, rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:
         """Submit one batch and wait for it; train() pipelines multiple batches."""
         self._ensure_run_started()
@@ -566,12 +567,16 @@ class SFTTrainer:
         submitted = self.state.global_step
         read_cursor = self.state.data_cursor
         initial_step, initial_tokens = self.state.global_step, self._train_tokens
+        first_update = FirstUpdateStatus(
+            self._run_reporter, lambda: self.state.global_step, initial_step
+        )
         clock = [time.perf_counter()] * 2
 
         def report(task: asyncio.Task[dict[str, float]]) -> None:
             """Advance terminal progress after a successful batch task."""
 
             if not task.cancelled() and task.exception() is None:
+                first_update.cancel()
                 metrics = task.result()
                 progress.update(1)
                 write_step_progress(
@@ -628,6 +633,8 @@ class SFTTrainer:
                     rows = item
                     previous_cursor = None
                 submitted += 1
+                if submitted == initial_step + 1:
+                    first_update.start("Preparing and submitting the first training batch")
                 previous = await self._submit_step(
                     rows,
                     submitted,
@@ -638,6 +645,8 @@ class SFTTrainer:
                 )
                 previous.add_done_callback(report)
                 pending.append(previous)
+                if submitted == initial_step + 1:
+                    first_update.update("Waiting for the first training update")
                 # Keep committed row accounting exact while the async result is
                 # pending. Epoch boundaries must not include speculative reads.
                 if self.args.epochs is not None or self._checkpoint.enabled:
@@ -707,6 +716,7 @@ class SFTTrainer:
                 self._checkpoint.publish(self)
             self._metrics_api.finish(flush=not paused)
         except BaseException as error:
+            first_update.cancel()
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
@@ -725,6 +735,7 @@ class SFTTrainer:
             )
             raise
         finally:
+            await first_update.close()
             self._checkpoint.end()
             progress.close()
         self._artifacts.finish(

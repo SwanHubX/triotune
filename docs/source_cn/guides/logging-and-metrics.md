@@ -8,6 +8,8 @@
 
 Triotune 默认在当前工作目录下创建 output/&lt;algorithm&gt;/&lt;run-id&gt;/。显式设置 output.output_dir 时，该路径就是本次运行目录，目录必须为空。各训练入口支持的参数见 [CLI 参考](../interfaces/cli.md)。
 
+SFT、DPO、OPD、PPO 系列和 AgentRL 的训练入口会在准备首次更新时输出英文状态提示，直接调用训练器的单步更新也会提示。若等待较长，提示会约每 30 秒重复一次，直到首次更新完成。状态信息写入 stderr。独立评测和推理不会输出训练更新提示。
+
 YAML 中的 `output.output_dir` 和 `output.root_dir` 相对于配置文件所在目录，CLI 中的 `--output-dir` 相对于当前工作目录。SFT 旧版本将 YAML 中的输出路径相对于当前工作目录解析，升级时请检查原配置。`--print-config` 会显示解析后的绝对路径；自动分配的运行 ID 在训练启动时生成。
 
 显式运行目录在创建远端训练客户端前检查并占用。若目录已有文件，选择新的空 `--output-dir`，或设置 `output.root_dir` 自动分配目录。恢复训练时还需通过 `--resume-from` 指定 checkpoint。若进程在训练记录写入前被强制终止，目录可能留下 `.triotune-run.lock`；确认没有其他进程正在使用该目录后，可以删除该占用文件并检查目录中的其他内容。Python API 若创建训练器后不再训练，请调用其 `close()` 释放占用。

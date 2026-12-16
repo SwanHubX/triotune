@@ -176,7 +176,7 @@ class TCODF2BTrainingLoop(AgentOPDTrainingLoop):
             for leaf in leaves
         )
 
-    async def collect_and_update(self, rows):
+    async def collect_and_update(self, rows, *, completed_epochs=None):
         completed_steps = self.trainer.state.global_step
         horizon = self.curriculum.horizon(completed_steps, self.max_turns)
         seed_offset = self._seed_offset
@@ -187,7 +187,7 @@ class TCODF2BTrainingLoop(AgentOPDTrainingLoop):
         for attempt in range(1, self.config.retry.max_attempts + 1):
             try:
                 with self._training_horizon(horizon):
-                    update = await super().collect_and_update(rows)
+                    update = await super().collect_and_update(rows, completed_epochs=completed_epochs)
                 break
             except EpisodeCollectionError as error:
                 # The failed transaction performed no teacher scoring or
