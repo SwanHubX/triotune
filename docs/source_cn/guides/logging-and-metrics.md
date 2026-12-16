@@ -6,25 +6,25 @@
 
 ## 训练运行
 
-Triotune 默认在当前工作目录下创建 `output/<algorithm>/<run-id>/`；`output.root_dir` 与 `TRIOTUNE_OUTPUT_DIR` 的既有根目录覆盖规则保持不变。设置 `output.output_dir` 或训练命令的 `--output-dir` 后，该路径默认作为实验父目录，每次训练创建独立的 `v<序号>-<时间戳>/` 子目录。重复使用相同配置会保留旧运行，即使父目录已有旧版的 `run.json` 和结果文件，也会创建新子目录。[CLI 参考](../interfaces/cli.md)
+默认产物目录为当前目录下的 output/<algorithm>/<run-id>/。output.root_dir 和 TRIOTUNE_OUTPUT_DIR 用于设置自动分配目录的根路径。配置 output.output_dir 或使用 --output-dir 时，每次训练会在指定目录下创建独立版本，历史运行会保留。[CLI 参考](../interfaces/cli.md)
 
 ```yaml
 output:
   output_dir: ./output/qwen4-ppo-demo
-  add_version: true  # 默认值
+  add_version: true  # 默认为 true
 checkpoint:
-  state_dir: ./output/qwen4-ppo-demo/state  # 可选，启用完整本地 checkpoint
+  state_dir: ./output/qwen4-ppo-demo/state  # 可选，启用本地状态保存
 ```
 
-上例的产物写入 `output/qwen4-ppo-demo/v0-<时间戳>/`，manifest 写入该运行的 `state/`；重跑使用 `v1-<时间戳>/state/`。`state_dir` 位于实验父目录下时保留其相对层级；位于父目录外时写入 `<state_dir>/<本次版本名>/`。从本地 manifest 或 Train URI 恢复、未配置 `state_dir` 时，新 manifest 默认写入新运行的 `state/`，不会改写来源文件。只设置 `checkpoint.state_dir` 时，输出目录仍使用当前目录的 `output/<algorithm>/<run-id>/`，manifest 独立版本化到 `<state_dir>/v<序号>-<时间戳>/`；关闭训练产物输出时也会隔离本地状态。仅配置 `output_dir` 不会启用完整本地 checkpoint。
+配置 output_dir 后，运行产物写入各自的版本目录。state_dir 位于 output_dir 下时会随运行版本隔离；位于外部或单独配置时，会在状态目录下创建独立版本。续训未指定 state_dir 时，manifest 写入本次运行的 state/。版本化本身不会启用本地状态保存。
 
-需要沿用精确目录的脚本应设置 `output.add_version: false`；该模式仍要求目录为空，不覆盖已有运行。默认版本化会改变 `result.json` 等文件的实际位置，可从启动日志和产物索引获取路径。`config.json` 记录实际运行和状态目录，`run.json` 的 `start_mode` 分别为 `new_training`、`full_resume` 或 `weights_warm_start`，`resume_from` / `weights_from` 保留来源，`source_run_id` 仅在本地可确认时填写，`start_step` 记录起始步数，`global_step` 记录最近完成的步数。历史可扫描 `v*/run.json`，不依赖共享索引。
+设置 output.add_version: false 可使用精确目录；目录必须为空。run.json 记录启动方式、恢复来源和训练进度，可通过各版本目录查看历史运行。
 
 SFT、DPO、OPD、PPO 系列和 AgentRL 的训练入口会在准备首次更新时输出英文状态提示，直接调用训练器的单步更新也会提示。若等待较长，提示会约每 30 秒重复一次，直到首次更新完成。状态信息写入 stderr。独立评测和推理不会输出训练更新提示。
 
 YAML 中的 `output.output_dir` 和 `output.root_dir` 相对于配置文件所在目录，CLI 中的 `--output-dir` 相对于当前工作目录。SFT 旧版本将 YAML 中的输出路径相对于当前工作目录解析，升级时请检查原配置。`--print-config` 会显示解析后的绝对路径；自动分配的运行 ID 在训练启动时生成。
 
-运行目录在创建远端训练客户端前检查并占用。精确目录模式下若目录已有文件，选择新的空目录，或启用 `output.add_version` 分配独立版本。恢复训练时还需通过 `--resume-from` 指定 checkpoint。若进程在训练记录写入前被强制终止，目录可能留下 `.triotune-run.lock`；确认没有其他进程正在使用该目录后，可以删除该占用文件并检查目录中的其他内容。Python API 若创建训练器后不再训练，请调用其 `close()` 释放占用。
+运行目录会在创建远端训练客户端前检查并预占。精确目录已有文件时，请选择空目录或启用 output.add_version。恢复训练时还需通过 --resume-from 指定 checkpoint。若进程被强制终止，目录可能留下 .triotune-run.lock；确认没有进程使用后再清理。Python API 创建训练器后若不训练，请调用 close() 释放占用。
 
 | 文件 | 查看什么 |
 | --- | --- |

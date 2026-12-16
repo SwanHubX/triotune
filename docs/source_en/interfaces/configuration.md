@@ -23,7 +23,7 @@ For RL and Agent training, set the top-level algorithm to a name such as grpo, d
 
 Dataset paths in the file are resolved relative to the file's directory when identified as local sources. Use ./ for local paths that might look like Hub IDs. Output paths in configuration files are also relative to the file's directory. Relative CLI arguments use the current working directory. SFT previously resolved YAML output paths from the working directory; after upgrading, check `output.output_dir` and `output.root_dir` and adjust them or use absolute paths. `--print-config` shows resolved output and checkpoint paths.
 
-When training allocates a run directory automatically, `--print-config` shows the `<root_dir>/<algorithm>/<run_id>` directory rule in a YAML comment; explicit output_dir defaults to the `<output_dir>/v<index>-<timestamp>` rule. Eval and infer show absolute output file and directory paths in the preview; infer retains `-` for standard output.
+When training allocates a run directory, --print-config shows the directory rule. An explicit output_dir creates a version directory per run by default. Eval and infer show absolute output paths; infer uses - for standard output.
 
 ## Save and preview a recipe
 
@@ -196,8 +196,8 @@ output:
 | pytrio.sampler_weights.display_name, description | Labels for exported sampler weights used for inference. The name supports `{algorithm}`, `{component}`, `{step}` and `{phase}` templates. |
 | reporting.report_to | swanlab, tensorboard, or null. |
 | reporting.logging_steps, record_histograms | Positive logging interval and a boolean histogram switch. SFT records histograms with TensorBoard. |
-| output.output_dir, root_dir | Set one path. output_dir creates `v<index>-<timestamp>/` children by default; root_dir keeps algorithm and run ID subdirectories. The default root is output/ in the working directory. |
-| output.add_version | Defaults to true for explicit output_dir, also isolating checkpoint.state_dir. A standalone state_dir is versioned independently. Set false for exact paths. Automatic roots are unaffected. |
+| output.output_dir, root_dir | output_dir is the parent for run directories and creates a separate version per run. root_dir allocates by algorithm and run ID; the default is output/ in the working directory. |
+| output.add_version | Defaults to true for output_dir and standalone state_dir. Set false to use exact paths. |
 | output.enabled, save_config, save_result, save_train_log | Boolean switches for the output directory and individual artifacts. |
 
 ### PyTRIO resource names
