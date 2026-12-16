@@ -10,6 +10,8 @@ Triotune 默认在当前工作目录下创建 output/&lt;algorithm&gt;/&lt;run-i
 
 YAML 中的 `output.output_dir` 和 `output.root_dir` 相对于配置文件所在目录，CLI 中的 `--output-dir` 相对于当前工作目录。SFT 旧版本将 YAML 中的输出路径相对于当前工作目录解析，升级时请检查原配置。`--print-config` 会显示解析后的绝对路径；自动分配的运行 ID 在训练启动时生成。
 
+显式运行目录在创建远端训练客户端前检查并占用。若目录已有文件，选择新的空 `--output-dir`，或设置 `output.root_dir` 自动分配目录。恢复训练时还需通过 `--resume-from` 指定 checkpoint。若进程在训练记录写入前被强制终止，目录可能留下 `.triotune-run.lock`；确认没有其他进程正在使用该目录后，可以删除该占用文件并检查目录中的其他内容。Python API 若创建训练器后不再训练，请调用其 `close()` 释放占用。
+
 | 文件 | 查看什么 |
 | --- | --- |
 | run.json | 运行状态、模型、依赖版本和进度。暂停或失败后先看此文件。 |

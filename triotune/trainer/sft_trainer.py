@@ -115,27 +115,6 @@ class SFTTrainer:
         )
         self._sampler_checkpoint = SamplerCheckpoint.from_config(self._checkpoint.config, "sft")
         self._checkpoint.bind_loop()
-        self._client = self._checkpoint.create_client(
-            trio.ServiceClient(**self._checkpoint.config.session_kwargs()),
-            base_model=self.model, rank=lora_rank, seed=self.args.seed,
-        )
-        self._tokenizer = self._client.get_tokenizer()
-        self._objective = BuiltinPyTrioObjective(LossSpec("cross_entropy"))
-        self.state = SFTState()
-        self._last_eval_step: int | None = None
-        self._train_tokens = 0
-        dataset_provenance = dataset_provenance_metadata(train_dataset, eval_dataset)
-        self._metrics_api = MetricsAPI.from_config(
-            self.args,
-            default_name=f"{self.model.rsplit('/', 1)[-1]}-sft",
-            metadata={
-                "model": self.model,
-                "lora_rank": lora_rank,
-                "dataset_provenance": dataset_provenance,
-            },
-            logging_steps=self.args.logging_steps,
-            defer_start=True,
-        )
         self._artifacts = RunArtifacts(
             "sft",
             self.args,
@@ -144,20 +123,42 @@ class SFTTrainer:
             train_dataset=self.train_dataset,
             eval_dataset=self.eval_dataset,
         )
-        self._run_reporter = RunReporter(
-            "sft",
-            self.args,
-            model=self.model,
-            lora_rank=lora_rank,
-            train_dataset=self.train_dataset,
-            eval_dataset=self.eval_dataset,
-            artifacts=self._artifacts,
-        )
+        with self._artifacts.preparing():
+            self._client = self._checkpoint.create_client(
+                trio.ServiceClient(**self._checkpoint.config.session_kwargs()),
+                base_model=self.model, rank=lora_rank, seed=self.args.seed,
+            )
+            self._tokenizer = self._client.get_tokenizer()
+            self._objective = BuiltinPyTrioObjective(LossSpec("cross_entropy"))
+            self.state = SFTState()
+            self._last_eval_step: int | None = None
+            self._train_tokens = 0
+            dataset_provenance = dataset_provenance_metadata(train_dataset, eval_dataset)
+            self._metrics_api = MetricsAPI.from_config(
+                self.args,
+                default_name=f"{self.model.rsplit('/', 1)[-1]}-sft",
+                metadata={
+                    "model": self.model,
+                    "lora_rank": lora_rank,
+                    "dataset_provenance": dataset_provenance,
+                },
+                logging_steps=self.args.logging_steps,
+                defer_start=True,
+            )
+            self._run_reporter = RunReporter(
+                "sft",
+                self.args,
+                model=self.model,
+                lora_rank=lora_rank,
+                train_dataset=self.train_dataset,
+                eval_dataset=self.eval_dataset,
+                artifacts=self._artifacts,
+            )
 
-        self._checkpoint.restore(self)
-        # Reserve submission indices independently of asynchronously collected
-        # results. Restarts begin at the last acknowledged optimizer count.
-        self._submitted_optimizer_steps = self.state.optimizer_steps
+            self._checkpoint.restore(self)
+            # Reserve submission indices independently of asynchronously collected
+            # results. Restarts begin at the last acknowledged optimizer count.
+            self._submitted_optimizer_steps = self.state.optimizer_steps
 
     def set_result_path(self, path: str) -> None:
         """Select an explicit result JSON destination before training starts."""
@@ -490,6 +491,7 @@ class SFTTrainer:
     async def close(self) -> None:
         """Finalize metrics and artifacts for callers driving individual steps."""
 
+        self._artifacts.release_reservation()
         self._metrics_api.finish()
         self._artifacts.finish(
             self.state,
@@ -519,26 +521,27 @@ class SFTTrainer:
     async def train(self, *, stop_after_step: int | None = None) -> SFTState:
         """Train to the configured target while bounding outstanding batches."""
 
-        if self.train_dataset is None:
-            raise ValueError("train_dataset is required for train().")
-        if (
-            hasattr(self.train_dataset, "__len__")
-            and len(self.train_dataset) == 0
-            and (self.args.epochs is not None or self.args.max_steps is not None)
-        ):
-            raise ValueError("SFT training dataset is empty.")
-        sized_random_access = is_sized_random_access(self.train_dataset)
-        stream_replay = validate_iterable_replay(
-            self.train_dataset,
-            epochs=self.args.epochs,
-            max_steps=self.args.max_steps,
-            state=self.state,
-            checkpoint_enabled=self._checkpoint.enabled,
-            stop_after_step=stop_after_step,
-            algorithm="SFT",
-        )
-        limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
-        self._ensure_run_started()
+        with self._artifacts.preparing():
+            if self.train_dataset is None:
+                raise ValueError("train_dataset is required for train().")
+            if (
+                hasattr(self.train_dataset, "__len__")
+                and len(self.train_dataset) == 0
+                and (self.args.epochs is not None or self.args.max_steps is not None)
+            ):
+                raise ValueError("SFT training dataset is empty.")
+            sized_random_access = is_sized_random_access(self.train_dataset)
+            stream_replay = validate_iterable_replay(
+                self.train_dataset,
+                epochs=self.args.epochs,
+                max_steps=self.args.max_steps,
+                state=self.state,
+                checkpoint_enabled=self._checkpoint.enabled,
+                stop_after_step=stop_after_step,
+                algorithm="SFT",
+            )
+            limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
+            self._ensure_run_started()
         self._checkpoint.begin()
         self._checkpoint.in_train_loop = True
         replay_batches = sized_random_access and len(self.train_dataset) > 0

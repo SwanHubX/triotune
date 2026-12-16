@@ -3,13 +3,19 @@
 import json
 import math
 import os
+import asyncio
+import subprocess
+import sys
 import tempfile
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
 from triotune.agentrl import AgentConfig
-from triotune.api import ModelConfig, OutputConfig, PPOConfig, SFTConfig
+from triotune.api import DPOConfig, ModelConfig, OPDConfig, OutputConfig, PPOConfig, SFTConfig
+from triotune.trainer import DPOTrainer, OPDTrainer, PPOTrainer, SFTTrainer
 from triotune.trainer.sft.state import SFTState
 from triotune.utils.artifacts import RunArtifacts
 
@@ -189,6 +195,173 @@ class RunArtifactsTests(unittest.TestCase):
                 artifacts.start()
 
             self.assertEqual(existing.read_text(encoding="utf-8"), "keep\n")
+
+    def test_explicit_reservation_is_exclusive_across_instances(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "run"
+            instances = [
+                self.artifacts(Path(directory), output=OutputConfig(output_dir=str(target)))
+                for _ in range(2)
+            ]
+            barrier = threading.Barrier(2)
+
+            def reserve(artifacts):
+                barrier.wait()
+                try:
+                    artifacts.reserve()
+                    return "reserved"
+                except FileExistsError as error:
+                    self.assertIn(str(target), str(error))
+                    return "conflict"
+
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                results = list(executor.map(reserve, instances))
+            self.assertCountEqual(results, ["reserved", "conflict"])
+            winner = instances[results.index("reserved")]
+            paths = winner.start()
+            self.assertTrue(paths.run.exists())
+            self.assertFalse((target / ".triotune-run.lock").exists())
+
+    def test_reservation_failure_and_late_files_preserve_existing_content(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "run"
+            artifacts = self.artifacts(Path(directory), output=OutputConfig(output_dir=str(target)))
+            with self.assertRaisesRegex(RuntimeError, "initialization failed"):
+                with artifacts.preparing():
+                    raise RuntimeError("initialization failed")
+            self.assertFalse(target.exists())
+
+            target.mkdir()
+            artifacts.reserve()
+            existing = target / "user.txt"
+            existing.write_text("keep", encoding="utf-8")
+            with self.assertRaisesRegex(FileExistsError, "changed before training"):
+                artifacts.start()
+            self.assertEqual(existing.read_text(encoding="utf-8"), "keep")
+            self.assertFalse((target / ".triotune-run.lock").exists())
+
+    def test_interrupted_reservation_reports_path_and_recovery(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "run"
+            target.mkdir()
+            marker = target / ".triotune-run.lock"
+            marker.write_text("pid=123\n", encoding="utf-8")
+            artifacts = self.artifacts(Path(directory), output=OutputConfig(output_dir=str(target)))
+            with self.assertRaises(FileExistsError) as error:
+                artifacts.reserve()
+            self.assertIn(str(target), str(error.exception))
+            self.assertIn(str(marker), str(error.exception))
+            self.assertIn("--resume-from", str(error.exception))
+            self.assertTrue(marker.exists())
+
+    def test_trainers_reject_conflict_before_creating_service_client(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "run"
+            target.mkdir()
+            marker = target / "run.json"
+            marker.write_text('{"status":"previous"}', encoding="utf-8")
+            output = {"output_dir": str(target)}
+            for name, construct in (
+                ("sft", lambda: SFTTrainer(args=SFTConfig(model={"name": "model"}, output=output))),
+                ("dpo", lambda: DPOTrainer(args=DPOConfig(model={"name": "model"}, output=output))),
+                ("opd", lambda: OPDTrainer(args=OPDConfig(model={"name": "model"}, output=output), teacher_model="teacher")),
+                ("ppo", lambda: asyncio.run(PPOTrainer(args=PPOConfig.for_algorithm("grpo", model={"name": "model"}, output=output)).initialize())),
+            ):
+                with self.subTest(trainer=name), patch("pytrio.ServiceClient") as service:
+                    with self.assertRaisesRegex(FileExistsError, "already contains run.json"):
+                        construct()
+                    service.assert_not_called()
+                    self.assertEqual(marker.read_text(encoding="utf-8"), '{"status":"previous"}')
+
+    def test_sft_initialization_failure_releases_new_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "run"
+            config = SFTConfig(model={"name": "model"}, output={"output_dir": str(target)})
+            with patch("pytrio.ServiceClient", side_effect=RuntimeError("connection failed")):
+                with self.assertRaisesRegex(RuntimeError, "connection failed"):
+                    SFTTrainer(args=config)
+            self.assertFalse(target.exists())
+
+    def test_file_as_run_directory_fails_before_creating_service(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "run"
+            target.write_text("keep", encoding="utf-8")
+            config = SFTConfig(model={"name": "model"}, output={"output_dir": str(target)})
+            with patch("pytrio.ServiceClient") as service:
+                with self.assertRaisesRegex(FileExistsError, "not a directory"):
+                    SFTTrainer(args=config)
+                service.assert_not_called()
+            self.assertEqual(target.read_text(encoding="utf-8"), "keep")
+
+    def test_changing_reserved_output_path_fails_and_releases_reservation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "run"
+            artifacts = self.artifacts(Path(directory), output=OutputConfig(output_dir=str(target)))
+            artifacts.reserve()
+            artifacts.config.output.output_dir = str(Path(directory) / "other")
+            with self.assertRaisesRegex(ValueError, "configuration changed"):
+                artifacts.start()
+            self.assertFalse(target.exists())
+            self.assertFalse((Path(directory) / "other").exists())
+
+    def test_reservation_excludes_a_separate_process(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "run"
+            artifacts = self.artifacts(Path(directory), output=OutputConfig(output_dir=str(target)))
+            artifacts.reserve()
+            try:
+                script = (
+                    "import sys\n"
+                    "from triotune.api import SFTConfig\n"
+                    "from triotune.utils.artifacts import RunArtifacts\n"
+                    "config = SFTConfig(output={'output_dir': sys.argv[1]})\n"
+                    "run = RunArtifacts('sft', config, model='model', lora_rank=1, "
+                    "train_dataset=None, eval_dataset=None)\n"
+                    "try:\n"
+                    "    run.reserve()\n"
+                    "except FileExistsError:\n"
+                    "    sys.exit(0)\n"
+                    "sys.exit(1)\n"
+                )
+                result = subprocess.run([sys.executable, "-c", script, str(target)], capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue((target / ".triotune-run.lock").exists())
+            finally:
+                artifacts.release_reservation()
+
+    def test_unwritable_automatic_root_fails_before_service_client(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            config = SFTConfig(model={"name": "model"}, output={"root_dir": directory})
+            with (
+                patch("triotune.utils.artifacts.tempfile.TemporaryFile", side_effect=PermissionError("not writable")),
+                patch("pytrio.ServiceClient") as service,
+            ):
+                with self.assertRaisesRegex(PermissionError, "not writable"):
+                    SFTTrainer(args=config)
+                service.assert_not_called()
+
+    def test_sft_validation_failure_releases_reservation(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "run"
+            config = SFTConfig(model={"name": "model"}, output={"output_dir": str(target)})
+            with patch("pytrio.ServiceClient"):
+                trainer = SFTTrainer(args=config)
+                self.assertTrue((target / ".triotune-run.lock").exists())
+                with self.assertRaisesRegex(ValueError, "train_dataset is required"):
+                    asyncio.run(trainer.train())
+            self.assertFalse(target.exists())
+
+    def test_failed_artifact_write_releases_reservation_and_preserves_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "run"
+            target.mkdir()
+            artifacts = self.artifacts(Path(directory), output=OutputConfig(output_dir=str(target)))
+            artifacts.reserve()
+            with patch("triotune.utils.artifacts.write_json_atomic", side_effect=OSError("write failed")):
+                with self.assertRaisesRegex(OSError, "write failed"):
+                    artifacts.start()
+            self.assertTrue(target.is_dir())
+            self.assertFalse((target / ".triotune-run.lock").exists())
 
     def test_train_log_is_stable_sanitized_and_indexed(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

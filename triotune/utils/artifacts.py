@@ -12,8 +12,10 @@ import math
 import os
 import platform
 import re
+import tempfile
 import threading
 from collections.abc import Mapping, Sized
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, is_dataclass
 from datetime import datetime
 from importlib.metadata import PackageNotFoundError, version
@@ -276,6 +278,9 @@ class RunArtifacts:
         self._run_record: dict[str, Any] = {}
         self._items: dict[str, dict[str, Any]] = {}
         self._result_override: Path | None = None
+        self._reservation: tuple[str, Path, datetime] | None = None
+        self._reservation_marker: Path | None = None
+        self._reservation_created_dir = False
 
     # ------------------------------------------------------------------
     # Run identity and directory creation
@@ -340,21 +345,132 @@ class RunArtifacts:
         configured = self.config.output.output_dir
         if configured is None:
             return None
+        if self._reservation is not None:
+            directory = self._reservation[1]
+            if not self._reservation_marker.is_file() or any(
+                item != self._reservation_marker for item in directory.iterdir()
+            ):
+                raise FileExistsError(
+                    f"Reserved run directory changed before training started: {directory}. "
+                    "Choose a new empty --output-dir."
+                )
+            return self._reservation
         raw = Path(configured).expanduser()
         directory = (raw if raw.is_absolute() else cwd / raw).resolve()
-        directory.mkdir(parents=True, exist_ok=True)
-        marker = directory / "run.json"
-        if marker.exists():
+        directory.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            directory.mkdir()
+            created = True
+        except FileExistsError:
+            if not directory.is_dir():
+                raise FileExistsError(f"Run directory is not a directory: {directory}")
+            created = False
+        marker = directory / ".triotune-run.lock"
+        guidance = (
+            " Choose a new empty --output-dir or replace output.output_dir "
+            "with output.root_dir for automatic run directories. To resume, provide --resume-from "
+            "with a checkpoint and choose a new output directory."
+        )
+        try:
+            stream = marker.open("x", encoding="utf-8")
+        except FileExistsError as error:
             raise FileExistsError(
-                f"Run directory already contains run.json: {directory}"
-            )
-        if any(directory.iterdir()):
-            raise FileExistsError(
-                f"Explicit run directory must be empty: {directory}"
-            )
-        started = datetime.now().astimezone()
-        run_id = f"{started:%Y%m%d-%H%M%S}-{uuid4().hex[:8]}"
-        return run_id, directory, started
+                f"Run directory is reserved: {directory}. "
+                f"If no run is active, inspect and remove {marker}.{guidance}"
+            ) from error
+        except BaseException:
+            if created:
+                try:
+                    directory.rmdir()
+                except OSError:
+                    pass
+            raise
+        self._reservation_marker = marker
+        self._reservation_created_dir = created
+        try:
+            with stream:
+                stream.write(f"pid={os.getpid()}\n")
+            if (directory / "run.json").exists():
+                raise FileExistsError(
+                    f"Run directory already contains run.json: {directory}.{guidance}"
+                )
+            if any(item != marker for item in directory.iterdir()):
+                raise FileExistsError(
+                    f"Explicit run directory must be empty: {directory}.{guidance}"
+                )
+            started = datetime.now().astimezone()
+            run_id = f"{started:%Y%m%d-%H%M%S}-{uuid4().hex[:8]}"
+            self._reservation = (run_id, directory, started)
+            return self._reservation
+        except BaseException as error:
+            try:
+                self.release_reservation()
+            except OSError as cleanup_error:
+                add_exception_note(error, f"Output reservation cleanup failed: {cleanup_error}")
+            raise
+
+    def reserve(self) -> None:
+        """Reserve an explicit directory or check that the automatic root is writable."""
+
+        with self._lock:
+            if self._started:
+                return
+            if self._reservation is not None:
+                configured = self.config.output.output_dir
+                if (
+                    not self.config.output.enabled
+                    or configured is None
+                    or Path(configured).expanduser().resolve() != self._reservation[1]
+                ):
+                    self.release_reservation()
+                    raise ValueError("Output configuration changed after the run directory was reserved.")
+                return
+            if not self.config.output.enabled:
+                return
+            cwd = Path.cwd().resolve()
+            if self.config.output.output_dir is not None:
+                self._explicit_run_dir(cwd)
+            else:
+                root = self._root(cwd)
+                probe = root
+                while not probe.exists():
+                    probe = probe.parent
+                if not probe.is_dir():
+                    raise NotADirectoryError(f"Artifact output path is not a directory: {probe}")
+                with tempfile.TemporaryFile(dir=probe):
+                    pass
+
+    def release_reservation(self) -> None:
+        """Release only this instance's reservation, preserving user files."""
+
+        with self._lock:
+            marker = self._reservation_marker
+            if marker is None:
+                return
+            directory = marker.parent
+            marker.unlink(missing_ok=True)
+            self._reservation_marker = None
+            self._reservation = None
+            if self._reservation_created_dir:
+                try:
+                    directory.rmdir()
+                except OSError:
+                    pass
+            self._reservation_created_dir = False
+
+    @contextmanager
+    def preparing(self):
+        """Keep an explicit reservation through initialization and release it on failure."""
+
+        self.reserve()
+        try:
+            yield
+        except BaseException as error:
+            try:
+                self.release_reservation()
+            except OSError as cleanup_error:
+                add_exception_note(error, f"Output reservation cleanup failed: {cleanup_error}")
+            raise
 
     def _new_run_dir(self, root: Path, algorithm: str) -> tuple[str, Path, datetime]:
         for _ in range(16):
@@ -379,7 +495,7 @@ class RunArtifacts:
     ) -> RunPaths | None:
         """Create the run layout and initial manifests exactly once."""
 
-        with self._lock:
+        with self._lock, self.preparing():
             if self._started:
                 return self._paths
             if not self.config.output.enabled:
@@ -510,6 +626,7 @@ class RunArtifacts:
                 self._register_local("episodes", episodes, kind="episodes")
             self._write_index(status="running", global_step=0)
             self._started = True
+            self.release_reservation()
             return paths
 
     # ------------------------------------------------------------------
