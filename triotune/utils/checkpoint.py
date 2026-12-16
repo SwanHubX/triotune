@@ -28,6 +28,7 @@ from .dataloader import (
     training_rows_from_cursor,
 )
 from .scheduler import optimizer_horizons, scheduler_state
+from .output_paths import run_state_directory
 
 
 def checkpoint_name(algorithm: str, step: int) -> str:
@@ -462,8 +463,9 @@ class TrainingCheckpoint:
     Enabling state_dir or resume_from requires finite, stable random-access
     datasets. The manifest is published only after remote saves and local
     bookkeeping succeed. Partial updates and failed actor/critic saves leave
-    the preceding manifest usable. Files are replaced atomically in one local
-    directory; portability requires copying the JSON and retaining remote URIs.
+    the preceding manifest usable. New files are published without replacement;
+    a run can atomically refresh its own manifests. Portability requires copying
+    the JSON and retaining remote URIs.
     """
 
     def __init__(self, config, algorithm, train_dataset, eval_dataset, *, identity):
@@ -735,6 +737,24 @@ class TrainingCheckpoint:
                 else Path("output/checkpoints")
             )
         )
+        self._published_paths: set[Path] = set()
+        self._run_directory_bound = False
+
+    def bind_run_directory(
+        self, run_dir: str | Path | None, *, state_dir: Path | None = None,
+    ) -> None:
+        """Use the same version for local state as for run artifacts."""
+
+        if not self.enabled or self._run_directory_bound:
+            return
+        directory = state_dir or run_state_directory(
+            self.config,
+            Path(run_dir) if run_dir is not None else None,
+            allocate=True,
+        )
+        if self.enabled and directory is not None:
+            self.directory = directory
+        self._run_directory_bound = True
 
     _ROLLOUT_SCHEDULE_FIELDS = (
         "async_rollouts",
@@ -1091,6 +1111,16 @@ class TrainingCheckpoint:
             self.directory
             / f"{self.algorithm}-step-{trainer.state.global_step:08d}.json"
         )
+        if (
+            self.loaded is not None
+            and trainer.state.global_step == self.loaded["state"]["global_step"]
+            and target.resolve() == (
+                Path(self.config.checkpoint.resume_from).expanduser().resolve()
+            )
+        ):
+            # A resume already at its target reuses the source boundary. There
+            # is no new update to publish and the source remains immutable.
+            return str(target.resolve())
         state["checkpoint_manifest_path"] = str(target.resolve())
         actor = getattr(trainer, "_actor", None)
         components = {
@@ -1146,13 +1176,26 @@ class TrainingCheckpoint:
                 stream.write(encoded + b"\n")
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.replace(temporary, target)
+            if target.resolve() in self._published_paths:
+                # The same run may refresh exports/accounting at its boundary.
+                os.replace(temporary, target)
+            else:
+                # Publish a complete new file without replacing another run's
+                # manifest, including under an explicitly shared state path.
+                try:
+                    os.link(temporary, target)
+                except FileExistsError as error:
+                    raise FileExistsError(
+                        f"Checkpoint manifest already exists: {target.resolve()}. "
+                        "Use a new checkpoint.state_dir or enable output.add_version."
+                    ) from error
             if hasattr(os, "O_DIRECTORY"):
                 directory_fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
                 try:
                     os.fsync(directory_fd)
                 finally:
                     os.close(directory_fd)
+            self._published_paths.add(target.resolve())
         finally:
             if temporary is not None:
                 temporary.unlink(missing_ok=True)

@@ -23,7 +23,7 @@ class TrainDispatchTests(unittest.TestCase):
         return str(self.path)
 
     def test_training_output_paths_use_file_base_and_cli_override(self):
-        self.path.write_text("model: {name: base}\noutput: {root_dir: runs}\n", encoding="utf-8")
+        self.path.write_text("model: {name: base}\noutput: {output_dir: runs}\n", encoding="utf-8")
         for command, options in (
             ("rl", ("--reward", "grpo_demo_reward:make_reward")),
             ("agent", ("--workflow", "examples.agent.calculator.agent:calculator_workflow")),
@@ -32,17 +32,15 @@ class TrainDispatchTests(unittest.TestCase):
                 args = (command, "train", "--config", str(self.path), "--print-config", *options)
                 status, output, error = invoke(*args)
                 self.assertEqual(status, 0, error)
-                self.assertEqual(yaml.safe_load(output)["output"]["root_dir"], str(self.path.parent / "runs"))
+                self.assertEqual(yaml.safe_load(output)["output"]["output_dir"], str(self.path.parent / "runs"))
                 status, output, error = invoke(*args, "--output-dir", "override")
                 self.assertEqual(status, 0, error)
                 effective = yaml.safe_load(output)["output"]
                 self.assertEqual(effective["output_dir"], str(Path("override").resolve()))
-                self.assertIsNone(effective["root_dir"])
                 status, output, error = invoke(*args, "--set", "output.output_dir=set-override")
                 self.assertEqual(status, 0, error)
                 effective = yaml.safe_load(output)["output"]
                 self.assertEqual(effective["output_dir"], str(Path("set-override").resolve()))
-                self.assertIsNone(effective["root_dir"])
                 service.assert_not_called()
 
     def test_dpo_and_opd_dispatch_to_distinct_trainers(self):

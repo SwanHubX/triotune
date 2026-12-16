@@ -370,6 +370,10 @@ class PPOTrainer:
             create_episodes=create_episodes,
             config_overrides=config_overrides,
         )
+        self._checkpoint.bind_run_directory(
+            paths.run_dir if paths is not None else None,
+            state_dir=paths.state if paths is not None else None,
+        )
         await self.initialize()
         if paths is None:
             self._metrics.start()
@@ -462,6 +466,7 @@ class PPOTrainer:
         await self._ensure_run_started()
         if not str(self._artifacts.run_algorithm).startswith("agent-"):
             self._run_reporter.start(
+                state_dir=self._checkpoint.directory if self._checkpoint.enabled else None,
                 metrics_path=self._metrics.history_path,
                 artifact_paths=self._artifacts.display_paths(include_result=False),
             )
@@ -1435,6 +1440,7 @@ class PPOTrainer:
                 step=self.state.global_step,
             )
             self._run_reporter.start(
+                state_dir=self._checkpoint.directory if self._checkpoint.enabled else None,
                 metrics_path=self._metrics.history_path,
                 artifact_paths=self._artifacts.display_paths(include_result=False),
             )

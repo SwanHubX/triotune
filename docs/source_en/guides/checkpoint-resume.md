@@ -239,6 +239,6 @@ AgentConfig.async_rollouts setting.
 - After an unexpected interruption, use the latest complete JSON manifest for full local-state recovery, or a PyTRIO Train URI to restore remote model/optimizer state and infer the data cursor.
 - Keep the model, LoRA rank, batch size, seed, learning rate and scheduler configuration, sampling and evaluation settings, and data content and order the same when resuming.
 - Set stop_after_step above the current completed step count and no higher than max_steps. Keep the original total target when planning a pause.
-- Give each training task its own state_dir. A manifest resume continues writing beside the manifest unless state_dir is set. A Train URI resume writes new manifests under output/checkpoints unless state_dir is set.
+- With output.output_dir, local state follows the output version. A standalone state_dir also receives independent versions. Resuming without state_dir writes new manifests under the current run directory. Set output.add_version: false to use the exact state_dir path; an existing same-step manifest is preserved.
 - When moving to another machine, bring the JSON manifest, prepare the same data and configuration, and log in with a PyTRIO account that can access the corresponding cloud checkpoint.
 - Pass a JSON manifest path or a PyTRIO Train checkpoint URI to resume_from. Sampler URIs belong in weights_from.

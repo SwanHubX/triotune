@@ -235,6 +235,6 @@ Agent 续训用相同的 Agent 配置和 workflow 创建对应的训练循环，
 - 意外中断后，可用最近生成的 JSON 清单完整恢复本地状态，也可用 PyTRIO Train URI 恢复远端模型/优化器并推算数据游标。
 - 恢复时保持模型、LoRA rank、batch size、seed、学习率与调度配置、采样与评估设置以及数据内容和顺序一致。
 - stop_after_step 应大于当前已完成的步数，并且不超过 max_steps。预先安排暂停时，保持原来的总目标步数。
-- 每个训练任务使用独立的 state_dir。manifest 恢复默认继续写入 manifest 所在目录；Train URI 恢复未设置 state_dir 时会将新 manifest 写入 output/checkpoints。
+- 使用 output.output_dir 时，本地状态随输出版本隔离；单独设置 state_dir 时也会创建独立版本。续训未设置 state_dir 时，新 manifest 写入本次运行目录。设置 output.add_version: false 后，state_dir 使用指定的精确路径；已有同一步数的 manifest 不会被覆盖。
 - 换机器时，携带 JSON 清单并准备相同的数据和配置，使用能访问对应云端 checkpoint 的 PyTRIO 账号登录。
 - 将 JSON manifest 路径或 PyTRIO Train checkpoint URI 传给 resume_from；sampler URI 应传给 weights_from。

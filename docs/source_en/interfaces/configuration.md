@@ -21,9 +21,9 @@ For RL, Agent, and standalone commands, values from the file are applied first, 
 
 For RL and Agent training, set the top-level algorithm to a name such as grpo, dpo, or opd. A mapping such as algorithm: {name: grpo} also works. The default is grpo. Use --print-config to preview settings before loading training data or starting a service client.
 
-Dataset paths in the file are resolved relative to the file's directory when identified as local sources. Use ./ for local paths that might look like Hub IDs. Output paths in configuration files are also relative to the file's directory. Relative CLI arguments use the current working directory. SFT previously resolved YAML output paths from the working directory; after upgrading, check `output.output_dir` and `output.root_dir` and adjust them or use absolute paths. `--print-config` shows resolved output and checkpoint paths.
+Dataset paths in the file are resolved relative to the file's directory when identified as local sources. Use ./ for local paths that might look like Hub IDs. Output paths in configuration files are also relative to the file's directory. Relative CLI arguments use the current working directory. SFT previously resolved YAML output paths from the working directory; after upgrading, check output.output_dir and adjust it or use an absolute path. --print-config shows resolved output and checkpoint paths.
 
-When training allocates a run directory automatically, `--print-config` shows the `<root_dir>/<algorithm>/<run_id>` directory rule in a YAML comment. Eval and infer show absolute output file and directory paths in the preview; infer retains `-` for standard output.
+When training allocates a run directory, --print-config shows the directory rule. An explicit output_dir creates a version directory per run by default. Eval and infer show absolute output paths; infer uses - for standard output.
 
 ## Save and preview a recipe
 
@@ -176,7 +176,7 @@ reporting:
 output:
   enabled: true
   output_dir: null
-  root_dir: ./output
+  add_version: true
   save_config: true
   save_result: true
   save_train_log: true
@@ -195,7 +195,8 @@ output:
 | pytrio.sampler_weights.display_name, description | Labels for exported sampler weights used for inference. The name supports `{algorithm}`, `{component}`, `{step}` and `{phase}` templates. |
 | reporting.report_to | swanlab, tensorboard, or null. |
 | reporting.logging_steps, record_histograms | Positive logging interval and a boolean histogram switch. SFT records histograms with TensorBoard. |
-| output.output_dir, root_dir | Set one path. output_dir names the run directory, while root_dir groups runs under algorithm and run ID subdirectories. |
+| output.output_dir | Optional experiment parent; each run gets a separate version directory. Without it, artifacts go under output/<algorithm>/<run-id> in the working directory. TRIOTUNE_OUTPUT_DIR can set the default root. |
+| output.add_version | Defaults to true for output_dir and standalone state_dir. Set false to use exact paths. |
 | output.enabled, save_config, save_result, save_train_log | Boolean switches for the output directory and individual artifacts. |
 
 ### PyTRIO resource names

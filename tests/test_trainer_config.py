@@ -88,19 +88,18 @@ class TrainerConfigTests(unittest.TestCase):
                 TrainingConfig(epochs=invalid)
 
     def test_output_configuration_has_one_explicit_disable_switch(self) -> None:
-        config = SFTConfig(output={"root_dir": None})
+        config = SFTConfig(output={"output_dir": None})
         self.assertTrue(config.output.enabled)
-        self.assertIsNone(config.output.root_dir)
+        self.assertIsNone(config.output.output_dir)
         self.assertIsInstance(config.output, OutputConfig)
         self.assertFalse(SFTConfig(output={"enabled": False}).output.enabled)
         for values in (
             {"enabled": "false"},
-            {"root_dir": " "},
             {"output_dir": " "},
-            {"output_dir": "run", "root_dir": "runs"},
             {"save_config": 1},
             {"save_result": None},
             {"save_train_log": 1},
+            {"add_version": "false"},
         ):
             with self.subTest(values=values), self.assertRaises(ValueError):
                 SFTConfig(output=values)

@@ -113,7 +113,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --stop-after-step | 在指定 global step 后结束本次训练调用。要从该状态继续训练，需配置并使用兼容的完整训练状态 checkpoint。 |
 | --print-config | 打印有效 SFT 配置，不创建 trainer。 |
 | --output-format、--result-path | 终端结果格式为 text 或 json；可将最终 SFTState 写到 JSON 文件。 |
-| --output-dir | 指定精确产物目录。省略时，run artifacts 写入当前工作目录下的 `output/<algorithm>/<run-id>`。 |
+| --output-dir | 指定实验父目录，默认按运行创建版本子目录。设置 output.add_version: false 可使用精确空目录。省略时写入当前目录的 output/<algorithm>/<run-id>。 |
 
 --dataset 是隐藏的旧式训练数据别名；--dataset-split、--dataset-max-examples、--dataset-shuffle、--eval-dataset、--eval-dataset-split、--eval-max-examples 也是隐藏的兼容别名，分别映射到训练数据 split/样本数/shuffle 和验证数据路径/split/样本数。新脚本建议使用上表中的 train/valid 参数。
 

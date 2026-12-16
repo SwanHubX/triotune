@@ -25,6 +25,12 @@ from uuid import uuid4
 
 from .exception_compat import add_exception_note
 from .lifecycle import launch_command
+from .output_paths import (
+    allocate_version_directory,
+    run_state_directory,
+    standalone_state_version,
+    versioned_output,
+)
 
 SCHEMA_VERSION = 1
 _SECRET_NAMES = {
@@ -79,6 +85,7 @@ class RunPaths:
     logs: Path
     train_log: Path | None = None
     episodes: Path | None = None
+    state: Path | None = None
 
 
 def _package_version(name: str) -> str | None:
@@ -242,11 +249,65 @@ def _safe_dataset_length(dataset: object) -> int | None:
     return None
 
 
+def _resume_metadata(config: Any) -> dict[str, Any]:
+    """Describe how this run starts without requiring a local source record."""
+
+    checkpoint = config.checkpoint
+    resume_from = checkpoint.resume_from
+    weights_from = checkpoint.weights_from
+    if weights_from is not None:
+        return {
+            "start_mode": "weights_warm_start",
+            "source_run_id": None,
+            "start_step": 0,
+        }
+    if resume_from is None:
+        return {
+            "start_mode": "new_training",
+            "source_run_id": None,
+            "start_step": 0,
+        }
+
+    metadata: dict[str, Any] = {
+        "start_mode": "full_resume",
+        "source_run_id": None,
+        "start_step": 0,
+    }
+    if resume_from.startswith("trio://"):
+        step = re.search(r"(?:^|-)step-(\d+)$", resume_from)
+        if step:
+            metadata["start_step"] = int(step.group(1))
+        return metadata
+
+    source = Path(resume_from).expanduser()
+    try:
+        with source.open(encoding="utf-8") as stream:
+            manifest = json.load(stream)
+        state = manifest.get("state", {})
+        step = state.get("global_step", 0)
+        if type(step) is int and step >= 0:
+            metadata["start_step"] = step
+        for parent in source.resolve().parents:
+            run_record = parent / "run.json"
+            try:
+                with run_record.open(encoding="utf-8") as stream:
+                    run = json.load(stream)
+            except (OSError, ValueError, TypeError):
+                continue
+            run_id = run.get("run_id") if isinstance(run, dict) else None
+            if isinstance(run_id, str) and run_id:
+                metadata["source_run_id"] = run_id
+            break
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return metadata
+
+
 class RunArtifacts:
     """Manage one idempotently created training-output directory.
 
-    Paths explicitly configured by a caller are indexed in place. Only a
-    missing reporting log directory and a missing AgentRL episode path receive
+    Explicit output parents allocate a versioned child unless add_version is
+    disabled. A missing reporting log directory and AgentRL episode path get
     defaults inside ``run_dir``. Complete checkpoint manifests remain opt-in
     because assigning ``checkpoint.state_dir`` changes resume semantics.
     """
@@ -281,6 +342,8 @@ class RunArtifacts:
         self._reservation: tuple[str, Path, datetime] | None = None
         self._reservation_marker: Path | None = None
         self._reservation_created_dir = False
+        self._reserved_output: tuple[Path, bool] | None = None
+        self._state_reservation: Path | None = None
 
     # ------------------------------------------------------------------
     # Run identity and directory creation
@@ -322,22 +385,18 @@ class RunArtifacts:
                 raise RuntimeError("result_path must be selected before training starts.")
             self._result_override = Path(path).expanduser()
 
-    def _root(self, cwd: Path) -> Path:
-        """Resolve the root used only for automatically allocated runs."""
+    def _default_output_root(self, cwd: Path) -> Path:
+        """Resolve the default output root used when output_dir is omitted."""
 
-        configured = self.config.output.root_dir
-        raw = configured if configured is not None else os.getenv(
-            "TRIOTUNE_OUTPUT_DIR", "output"
-        )
-        if not isinstance(raw, str) or not raw.strip():
-            raise ValueError("The artifact output root must be a non-empty path.")
-        root = Path(raw).expanduser()
+        configured = os.getenv("TRIOTUNE_OUTPUT_DIR", "output")
+        root = Path(configured).expanduser()
         return (root if root.is_absolute() else cwd / root).resolve()
 
     def _explicit_run_dir(self, cwd: Path) -> tuple[str, Path, datetime] | None:
-        """Create or claim the exact configured directory.
+        """Reserve a versioned child or claim an exact configured directory.
 
-        ``run.json`` is the durable ownership marker and receives the most
+        Within the selected child or exact directory, ``run.json`` is the
+        durable ownership marker and receives the most
         specific error. Any other content also makes the directory unsafe,
         because no overwrite option exists in this lifecycle contract.
         """
@@ -357,18 +416,25 @@ class RunArtifacts:
             return self._reservation
         raw = Path(configured).expanduser()
         directory = (raw if raw.is_absolute() else cwd / raw).resolve()
-        directory.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            directory.mkdir()
+        requested = directory
+        versioned = versioned_output(self.config)
+        if versioned:
+            directory = allocate_version_directory(directory)
+        if versioned:
             created = True
-        except FileExistsError:
-            if not directory.is_dir():
-                raise FileExistsError(f"Run directory is not a directory: {directory}")
-            created = False
+        else:
+            directory.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                directory.mkdir()
+                created = True
+            except FileExistsError:
+                if not directory.is_dir():
+                    raise FileExistsError(f"Run directory is not a directory: {directory}")
+                created = False
         marker = directory / ".triotune-run.lock"
         guidance = (
-            " Choose a new empty --output-dir or replace output.output_dir "
-            "with output.root_dir for automatic run directories. To resume, provide --resume-from "
+            " Choose a new empty --output-dir or enable output.add_version "
+            "for independent run directories. To resume, provide --resume-from "
             "with a checkpoint and choose a new output directory."
         )
         try:
@@ -399,8 +465,12 @@ class RunArtifacts:
                     f"Explicit run directory must be empty: {directory}.{guidance}"
                 )
             started = datetime.now().astimezone()
-            run_id = f"{started:%Y%m%d-%H%M%S}-{uuid4().hex[:8]}"
+            run_id = (
+                directory.name if versioned
+                else f"{started:%Y%m%d-%H%M%S}-{uuid4().hex[:8]}"
+            )
             self._reservation = (run_id, directory, started)
+            self._reserved_output = (requested, versioned)
             return self._reservation
         except BaseException as error:
             try:
@@ -410,17 +480,28 @@ class RunArtifacts:
             raise
 
     def reserve(self) -> None:
-        """Reserve an explicit directory or check that the automatic root is writable."""
+        """Reserve an explicit directory or check the default output path."""
 
         with self._lock:
             if self._started:
                 return
+            if standalone_state_version(self.config):
+                probe = Path(self.config.checkpoint.state_dir).expanduser().resolve()
+                while not probe.exists():
+                    probe = probe.parent
+                if not probe.is_dir():
+                    raise NotADirectoryError(f"Checkpoint state path is not a directory: {probe}")
+                with tempfile.TemporaryFile(dir=probe):
+                    pass
             if self._reservation is not None:
                 configured = self.config.output.output_dir
                 if (
                     not self.config.output.enabled
                     or configured is None
-                    or Path(configured).expanduser().resolve() != self._reservation[1]
+                    or (
+                        Path(configured).expanduser().resolve(),
+                        versioned_output(self.config),
+                    ) != self._reserved_output
                 ):
                     self.release_reservation()
                     raise ValueError("Output configuration changed after the run directory was reserved.")
@@ -431,7 +512,7 @@ class RunArtifacts:
             if self.config.output.output_dir is not None:
                 self._explicit_run_dir(cwd)
             else:
-                root = self._root(cwd)
+                root = self._default_output_root(cwd)
                 probe = root
                 while not probe.exists():
                     probe = probe.parent
@@ -444,6 +525,13 @@ class RunArtifacts:
         """Release only this instance's reservation, preserving user files."""
 
         with self._lock:
+            if self._state_reservation is not None:
+                if not self._started:
+                    try:
+                        self._state_reservation.rmdir()
+                    except OSError:
+                        pass
+                self._state_reservation = None
             marker = self._reservation_marker
             if marker is None:
                 return
@@ -451,6 +539,7 @@ class RunArtifacts:
             marker.unlink(missing_ok=True)
             self._reservation_marker = None
             self._reservation = None
+            self._reserved_output = None
             if self._reservation_created_dir:
                 try:
                     directory.rmdir()
@@ -509,7 +598,9 @@ class RunArtifacts:
             run_id, run_dir, started = (
                 explicit
                 if explicit is not None
-                else self._new_run_dir(self._root(cwd), selected_algorithm)
+                else self._new_run_dir(
+                    self._default_output_root(cwd), selected_algorithm
+                )
             )
             logs = run_dir / "logs"
             if self.config.reporting.log_dir is not None:
@@ -546,6 +637,9 @@ class RunArtifacts:
             result = self._result_override or run_dir / "result.json"
             if not result.is_absolute():
                 result = (cwd / result).resolve()
+            state_dir = run_state_directory(self.config, run_dir, allocate=True)
+            if standalone_state_version(self.config):
+                self._state_reservation = state_dir
             paths = RunPaths(
                 run_dir=run_dir,
                 config=run_dir / "config.json",
@@ -559,6 +653,7 @@ class RunArtifacts:
                     else None
                 ),
                 episodes=episodes,
+                state=state_dir,
             )
             self._paths = paths
             self._run_id = run_id
@@ -569,11 +664,13 @@ class RunArtifacts:
             if isinstance(config_payload.get("data"), Mapping):
                 config_payload.pop("train_dataset", None)
                 config_payload.pop("valid_dataset", None)
-            if explicit is not None:
-                config_payload["output"]["output_dir"] = str(run_dir)
-            else:
-                config_payload["output"]["root_dir"] = str(self._root(cwd))
+            config_payload["output"]["output_dir"] = str(run_dir)
+            # This snapshot records the allocated run path. Do not allocate a
+            # second version when reusing config.json as an input recipe.
+            config_payload["output"]["add_version"] = False
             config_payload["reporting"]["log_dir"] = str(logs)
+            if paths.state is not None:
+                config_payload["checkpoint"]["state_dir"] = str(paths.state)
             if effective_agent is not None:
                 config_payload["agent"] = _redact(effective_agent)
             if self.config.output.save_config:
@@ -592,13 +689,14 @@ class RunArtifacts:
                     )
                 ),
             }
+            resume_metadata = _resume_metadata(self.config)
             self._run_record = {
                 "schema_version": SCHEMA_VERSION,
                 "run_id": run_id,
                 "algorithm": selected_algorithm,
                 "agent_mode": agent_config is not None,
                 "status": "running",
-                "global_step": 0,
+                "global_step": resume_metadata["start_step"],
                 "started_at": started.isoformat(),
                 "finished_at": None,
                 "cwd": str(cwd),
@@ -608,6 +706,8 @@ class RunArtifacts:
                 "seed": self.config.seed,
                 "datasets": datasets,
                 "resume_from": self.config.checkpoint.resume_from,
+                "weights_from": self.config.checkpoint.weights_from,
+                **resume_metadata,
                 "versions": {
                     "python": platform.python_version(),
                     "triotune": _package_version("triotune"),
@@ -624,7 +724,7 @@ class RunArtifacts:
                 self._register_local("train_log", paths.train_log, kind="log")
             if episodes is not None and episodes.exists():
                 self._register_local("episodes", episodes, kind="episodes")
-            self._write_index(status="running", global_step=0)
+            self._write_index(status="running", global_step=resume_metadata["start_step"])
             self._started = True
             self.release_reservation()
             return paths

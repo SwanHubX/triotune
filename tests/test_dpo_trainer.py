@@ -293,8 +293,9 @@ class DPOTrainerTests(unittest.TestCase):
     def test_step_starts_artifacts_and_close_finalizes_result(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "runs"
-            trainer = self.trainer(output={"root_dir": str(root)})
-            self.assertFalse(root.exists())
+            trainer = self.trainer(output={"output_dir": str(root)})
+            self.assertTrue(root.exists())
+            self.assertEqual(len(list(root.glob("v*-*"))), 1)
 
             trainer.step([{"messages": "P", "chosen": "A", "rejected": "B"}])
             paths = trainer._artifacts.paths

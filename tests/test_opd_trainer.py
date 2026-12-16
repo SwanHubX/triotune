@@ -321,10 +321,11 @@ class OPDTrainerTests(unittest.TestCase):
     def test_step_starts_artifacts_and_close_finalizes_result(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "runs"
-            trainer = self.trainer(output={"root_dir": str(root)})
+            trainer = self.trainer(output={"output_dir": str(root)})
             status_stream = io.StringIO()
             trainer._run_reporter.stream = status_stream
-            self.assertFalse(root.exists())
+            self.assertTrue(root.exists())
+            self.assertEqual(len(list(root.glob("v*-*"))), 1)
 
             trainer.step([{"messages": "P"}])
             self.assertIn("Preparing the first OPD training update", status_stream.getvalue())

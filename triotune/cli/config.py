@@ -21,6 +21,9 @@ import yaml
 
 from ..api.cli_args import BaseTrainerConfig, SFTConfig
 from ..utils.config import load_yaml_config
+from ..utils.output_paths import (
+    run_state_directory, standalone_state_version, versioned_output,
+)
 
 
 def _boolean(value: str) -> bool:
@@ -138,7 +141,6 @@ _CONFIG_PATH_ROUTES: tuple[tuple[str, ...], ...] = (
     ("checkpoint", "resume_from"),
     ("reporting", "log_dir"),
     ("output", "output_dir"),
-    ("output", "root_dir"),
 )
 
 
@@ -350,8 +352,6 @@ def resolve_sft_settings(namespace: argparse.Namespace) -> dict[str, Any]:
     for option, route in SFT_OPTION_ROUTES.items():
         if hasattr(namespace, option):
             _set_nested(settings, route, getattr(namespace, option))
-    if hasattr(namespace, "output_dir"):
-        _set_nested(settings, ("output", "root_dir"), None)
     data = settings.get("data")
     for role, overrides in _DATASET_ROLE_OVERRIDES.items():
         selected = {
@@ -427,13 +427,8 @@ def render_config(config, **sections: Any) -> str:
     if isinstance(config, BaseTrainerConfig):
         output = payload["output"]
         automatic_run = output["enabled"] and output["output_dir"] is None
-        if output["enabled"] and output["output_dir"] is None and output["root_dir"] is None:
-            root = os.getenv("TRIOTUNE_OUTPUT_DIR", "output")
-            if not root.strip():
-                raise ValueError("The artifact output root must be a non-empty path.")
-            output["root_dir"] = root
         for section, names in (
-            (output, ("output_dir", "root_dir")),
+            (output, ("output_dir",)),
             (payload["checkpoint"], ("state_dir", "resume_from")),
             (payload["reporting"], ("log_dir",)),
             (payload.get("agent", {}), ("log_path",)),
@@ -449,7 +444,16 @@ def render_config(config, **sections: Any) -> str:
                 payload[name] = str(Path(value).expanduser().resolve())
     rendered = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True).rstrip()
     if automatic_run:
-        rendered += "\n# Run directory: <root_dir>/<algorithm>/<run_id>"
+        root = Path(os.getenv("TRIOTUNE_OUTPUT_DIR", "output")).expanduser()
+        if not root.is_absolute():
+            root = Path.cwd() / root
+        rendered += f"\n# Run directory: {root.resolve()}/<algorithm>/<run_id>"
+    elif isinstance(config, BaseTrainerConfig) and versioned_output(config):
+        rendered += "\n# Run directory: <output_dir>/v<index>-<timestamp>"
+        if config.checkpoint.state_dir or config.checkpoint.resume_from:
+            rendered += "\n# State directory: follows the allocated output version"
+    if isinstance(config, BaseTrainerConfig) and standalone_state_version(config):
+        rendered += "\n# State directory: <state_dir>/v<index>-<timestamp>"
     return rendered
 
 
@@ -463,10 +467,28 @@ def report_training_paths(namespace: argparse.Namespace, config: BaseTrainerConf
     checkpoint = config.checkpoint
     resume = checkpoint.resume_from
     state_dir = checkpoint.state_dir
+    if versioned_output(config):
+        parent = Path(config.output.output_dir).expanduser().resolve()
+        print(
+            f"[INFO:triotune] run_directory_rule: {parent}/v<index>-<timestamp>",
+            file=sys.stderr,
+        )
+        mapped = run_state_directory(config, parent / "v<index>-<timestamp>")
+        if mapped is not None:
+            print(f"[INFO:triotune] state_directory_rule: {mapped}", file=sys.stderr)
+        state_dir = None
+    elif standalone_state_version(config):
+        mapped = run_state_directory(config, None)
+        print(f"[INFO:triotune] state_directory_rule: {mapped}", file=sys.stderr)
+        state_dir = None
     if state_dir is None and resume and not resume.startswith("trio://"):
-        state_dir = str(Path(resume).expanduser().parent)
+        if not versioned_output(config) and not standalone_state_version(config):
+            state_dir = str(Path(resume).expanduser().parent)
     if state_dir is not None:
-        print(f"[INFO:triotune] state_manifests: {Path(state_dir).expanduser().resolve()}", file=sys.stderr)
+        print(
+            f"[INFO:triotune] state_manifests: {Path(state_dir).expanduser().resolve()}",
+            file=sys.stderr,
+        )
     if resume:
         source = resume if resume.startswith("trio://") else str(Path(resume).expanduser().resolve())
         print(f"[INFO:triotune] resume_from: {source}", file=sys.stderr)

@@ -804,6 +804,8 @@ class CheckpointConfig:
             the remote model/optimizer snapshots. Complete mode requires fixed,
             sized random-access training and evaluation datasets. SFT drains
             each submitted update; agent rollout prefetch is unsupported.
+            With a versioned output.output_dir, nested paths follow the run
+            directory and external paths receive the same version child.
         resume_from (`str` or `None`, default `None`):
             Path to a complete JSON manifest or a PyTRIO Train checkpoint URI.
             A manifest restores optimizer and local runtime state. A Train URI
@@ -1027,32 +1029,27 @@ class ReportingConfig:
 class OutputConfig:
     """Control the local artifact directory for one training run.
 
-    ``output_dir`` names the final run directory exactly. ``root_dir`` instead
-    allocates a new ``<algorithm>/<run-id>`` child. When neither is supplied,
-    ``TRIOTUNE_OUTPUT_DIR`` and then ``<cwd>/output`` provide the automatic
-    root. Disabling output is intentionally represented only by
-    ``enabled=False`` so a null path never has two conflicting meanings.
+    ``output_dir`` groups runs in ``v<index>-<timestamp>`` children by default.
+    When it is omitted, run artifacts go under ``<cwd>/output`` or the path in
+    ``TRIOTUNE_OUTPUT_DIR``. Set
+    ``add_version=False`` to select an exact, empty run directory. Disabling
+    output is intentionally represented only by ``enabled=False`` so a null
+    path never has two conflicting meanings.
     """
 
     enabled: bool = True
     output_dir: str | None = None
-    root_dir: str | None = None
     save_config: bool = True
     save_result: bool = True
     save_train_log: bool = True
+    add_version: bool = True
 
     def __post_init__(self) -> None:
-        for name in ("enabled", "save_config", "save_result", "save_train_log"):
+        for name in ("enabled", "save_config", "save_result", "save_train_log", "add_version"):
             if not isinstance(getattr(self, name), bool):
                 raise ValueError(f"output.{name} must be boolean.")
-        for name in ("output_dir", "root_dir"):
-            value = getattr(self, name)
-            if value is not None:
-                _non_empty_string(f"output.{name}", value)
-        if self.output_dir is not None and self.root_dir is not None:
-            raise ValueError(
-                "output.output_dir and output.root_dir cannot both be set."
-            )
+        if self.output_dir is not None:
+            _non_empty_string("output.output_dir", self.output_dir)
 
 
 @dataclass(frozen=True, slots=True)

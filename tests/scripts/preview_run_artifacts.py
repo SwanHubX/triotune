@@ -135,10 +135,10 @@ def parser() -> argparse.ArgumentParser:
         help="Use one exact absent or empty run directory.",
     )
     paths.add_argument(
-        "--output-root",
+        "--output-parent",
         type=Path,
         default=Path("output/local-artifact-preview"),
-        help="Allocate <algorithm>/<run-id> below this root.",
+        help="Create a versioned run directory below this experiment parent.",
     )
     return result
 
@@ -147,9 +147,9 @@ async def run(arguments: argparse.Namespace) -> Path:
     """Execute three real Trainer steps without adding presentation output."""
 
     output = (
-        {"output_dir": str(arguments.output_dir)}
+        {"output_dir": str(arguments.output_dir), "add_version": False}
         if arguments.output_dir is not None
-        else {"root_dir": str(arguments.output_root)}
+        else {"output_dir": str(arguments.output_parent)}
     )
     config = SFTConfig(
         model=ModelConfig("preview/local-model", 8),

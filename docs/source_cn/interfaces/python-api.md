@@ -81,7 +81,7 @@ SFTConfig、PPOConfig、DPOConfig 和 OPDConfig 都接受嵌套字典。下表�
 | optimizer、evaluation | 在 optimizer.scheduler 设置学习率调度。在 evaluation 设置 before_train、after_train、steps、batch_size 和 max_batches，训练器从 eval_dataset 读取验证数据。 |
 | checkpoint | save_every 控制 Train checkpoint 的周期保存。sampler.enabled、sampler.save_every 和 sampler.ttl_seconds 控制 sampler 导出。旧版 display_name 和 description 作为回退值。 |
 | pytrio | 为会话、训练任务、Train checkpoint 和 sampler 权重分别配置名称与描述。 |
-| reporting、output | 用 reporting.report_to 选择 SwanLab 或 TensorBoard，用 reporting.run_name 设置实验名，用 output.output_dir 或 output.root_dir 设置产物路径。 |
+| reporting、output | 用 reporting.report_to 选择 SwanLab 或 TensorBoard，用 reporting.run_name 设置实验名，用 output.output_dir 设置产物路径。 |
 
 SFT、DPO、OPD、PPO 系列和 Agent 训练都接受 `pytrio` 字典或 `PyTRIOConfig` 实例。设置元数据需要 PyTRIO 0.2.12 或更高版本。TrioTune 只在创建资源时设置元数据。外部注入的客户端保留原名，后续由训练器保存的权重仍可单独命名。
 
