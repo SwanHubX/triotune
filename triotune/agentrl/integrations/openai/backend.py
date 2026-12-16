@@ -39,7 +39,7 @@ from ...types import (
     validate_tokens,
 )
 from .native import ModelOutput, ModelOutputParser
-from .tool_formats import resolve_tool_format, tokenizer_chat_template
+from .tool_formats import matches_tool_format, resolve_tool_format, tokenizer_tool_evidence
 
 
 class OpenAIBackend(Protocol):
@@ -267,7 +267,7 @@ class PyTRIOBackend:
         # Reuse renderer validation for reserved tokenize/generation controls.
         ChatTemplateRenderer(snapshot.tokenizer, **self.template_kwargs)
         self.tool_format, self.tool_format_source, self._native_template = resolve_tool_format(
-            snapshot.tokenizer, model_format,
+            snapshot.tokenizer, model_format, template_kwargs=self.template_kwargs,
         )
         self.model_format = self.tool_format.name if self.tool_format is not None else None
         self.native_tools = self.tool_format is not None
@@ -722,7 +722,10 @@ class PyTRIOBackend:
 
     def _native_prompt(self, endpoint, payload, session, *, preflight: bool = False):
         """Verify parent messages, tools, and results before token-safe appending."""
-        if tokenizer_chat_template(self.snapshot.tokenizer) != self._native_template:
+        evidence = tokenizer_tool_evidence(self.snapshot.tokenizer, self.template_kwargs)
+        if evidence != self._native_template or not matches_tool_format(
+            self.tool_format, self.snapshot.tokenizer, evidence
+        ):
             raise AgentContractError("The bound native tokenizer template was changed.")
         if self.renderer is not None or "_triotune_input_ids" in payload:
             raise AgentContractError(

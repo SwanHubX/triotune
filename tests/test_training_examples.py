@@ -24,9 +24,13 @@ CASES = (
 ROOT = gsm8k_dpo.ROOT
 SUPPORTED_PYTRIO_MODELS = {"Qwen/Qwen3.5-4B", "Qwen/Qwen3.8-27B"}
 MS_SWIFT_PREVIEW_MODEL = "Qwen/" + "Qwen2.5-0.5B-Instruct"
+QWEN4_TOKENIZER_MODEL = "Qwen/" + "Qwen4-35B-A3B"
 EXTERNAL_MODEL_REFERENCES = {
     "tests/scripts/README.md": {MS_SWIFT_PREVIEW_MODEL},
     "tests/scripts/train_ms_swift_sft.sh": {MS_SWIFT_PREVIEW_MODEL},
+    "tests/test_qwen4_native_tokenizer.py": {QWEN4_TOKENIZER_MODEL},
+    "docs/source_cn/services/agentrl/openai-integration.md": {QWEN4_TOKENIZER_MODEL},
+    "docs/source_en/services/agentrl/openai-integration.md": {QWEN4_TOKENIZER_MODEL},
 }
 
 

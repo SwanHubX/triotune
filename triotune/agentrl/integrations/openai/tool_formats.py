@@ -8,6 +8,7 @@ downloads code, loads model weights, or queries a remote catalog.
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from functools import lru_cache
@@ -15,9 +16,25 @@ from importlib.metadata import entry_points
 from threading import RLock
 from typing import Any
 
-from ...runtime.conversation import NativeToolContinuationRenderer
-from ...types import AgentContractError
-from .native import ModelOutputParser, Qwen35ToolParser
+from ...runtime.conversation import (
+    NativeToolContinuationRenderer,
+    SegmentedToolContinuationRenderer,
+)
+from ...types import AgentContractError, Generation, validate_tokens
+from .native import ModelOutputParser, Qwen35ToolParser, Qwen4ToolParser
+
+
+@dataclass(frozen=True, slots=True)
+class RenderedToolProbe:
+    """Fixed tool conversation rendered as text and as tokenizer-owned IDs."""
+
+    prompt: str
+    action: str
+    continuation: str
+    prompt_ids: tuple[int, ...]
+    action_ids: tuple[int, ...]
+    continuation_ids: tuple[int, ...]
+    template_kwargs: Mapping[str, Any]
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,7 +45,9 @@ class NativeToolFormat:
     model name. The parser must return ModelOutput retaining the Generation
     object. Renderers implement render and render_after_tool with the same
     exact-token contract as NativeToolContinuationRenderer. All factories and
-    validators are synchronous, local operations.
+    validators are synchronous, local operations. ``rendered_matcher`` may
+    inspect the tokenizer and a fixed text/token probe when no template exists.
+    It returns a bool and must not mutate the tokenizer or the evidence.
     """
 
     name: str
@@ -36,6 +55,7 @@ class NativeToolFormat:
     parser_factory: Callable[[Any], ModelOutputParser]
     schema_validator: Callable[[dict[str, Any]], None]
     renderer_factory: Callable[..., Any] = NativeToolContinuationRenderer
+    rendered_matcher: Callable[[Any, RenderedToolProbe], bool] | None = None
 
     def __post_init__(self):
         if not isinstance(self.name, str) or not self.name.strip() or self.name == "auto":
@@ -43,6 +63,8 @@ class NativeToolFormat:
         for name in ("template_matcher", "parser_factory", "schema_validator", "renderer_factory"):
             if not callable(getattr(self, name)):
                 raise AgentContractError(f"Tool format {name} must be callable.")
+        if self.rendered_matcher is not None and not callable(self.rendered_matcher):
+            raise AgentContractError("Tool format rendered_matcher must be callable or None.")
 
 
 def tokenizer_chat_template(tokenizer: Any) -> str | None:
@@ -50,13 +72,16 @@ def tokenizer_chat_template(tokenizer: Any) -> str | None:
     getter = getattr(tokenizer, "get_chat_template", None)
     if callable(getter):
         # Transformers selects tool_use over default only when tools are set.
-        template = getter(tools=[{
-            "type": "function",
-            "function": {
-                "name": "triotune_format_probe",
-                "parameters": {"type": "object", "properties": {}},
-            },
-        }])
+        try:
+            template = getter(tools=copy.deepcopy(_PROBE_TOOLS))
+        except ValueError as error:
+            message = str(error).lower()
+            if getattr(tokenizer, "chat_template", None) is not None or not (
+                "chat_template" in message
+                and ("not set" in message or "no chat template" in message)
+            ):
+                raise
+            template = None
     else:
         template = getattr(tokenizer, "chat_template", None)
         if isinstance(template, Mapping):
@@ -66,8 +91,202 @@ def tokenizer_chat_template(tokenizer: Any) -> str | None:
     return template
 
 
+_PROBE_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "triotune_format_probe",
+            "description": "Return the supplied value.",
+            "parameters": {
+                "type": "object",
+                "properties": {"value": {"type": "string"}},
+                "required": ["value"],
+                "additionalProperties": False,
+            },
+        },
+    }
+]
+_PROBE_MESSAGES = [
+    {"role": "user", "content": "Call triotune_format_probe with the given value."},
+    {
+        "role": "assistant",
+        "content": "",
+        "reasoning_content": "",
+        "tool_calls": [
+            {
+                "id": "triotune_probe_call",
+                "type": "function",
+                "function": {
+                    "name": "triotune_format_probe",
+                    "arguments": {"value": "triotune_probe_value"},
+                },
+            }
+        ],
+    },
+    {
+        "role": "tool",
+        "tool_call_id": "triotune_probe_call",
+        "name": "triotune_format_probe",
+        "content": "triotune_probe_result",
+    },
+]
+
+
+def _rendered_tool_probe(
+    tokenizer: Any, template_kwargs: Mapping[str, Any]
+) -> RenderedToolProbe | None:
+    """Probe native tool rendering without running a model or user-provided tools."""
+    render = getattr(tokenizer, "apply_chat_template", None)
+    if not callable(render):
+        return None
+    values = []
+    try:
+        for length, generation in ((1, True), (2, False), (3, True)):
+            messages = copy.deepcopy(_PROBE_MESSAGES[:length])
+            options = dict(
+                template_kwargs,
+                tools=copy.deepcopy(_PROBE_TOOLS),
+                add_generation_prompt=generation,
+            )
+            text = render(copy.deepcopy(messages), tokenize=False, **options)
+            encoded = render(copy.deepcopy(messages), tokenize=True, **options)
+            if isinstance(encoded, Mapping):
+                encoded = encoded["input_ids"]
+            ids = tuple(encoded)
+            if not isinstance(text, str) or not text:
+                return None
+            validate_tokens(ids, name="tool protocol probe")
+            values.append((text, ids))
+    except (AttributeError, KeyError, TypeError, ValueError, NotImplementedError):
+        return None
+    return RenderedToolProbe(
+        prompt=values[0][0],
+        action=values[1][0],
+        continuation=values[2][0],
+        prompt_ids=values[0][1],
+        action_ids=values[1][1],
+        continuation_ids=values[2][1],
+        template_kwargs=copy.deepcopy(dict(template_kwargs)),
+    )
+
+
+def tokenizer_tool_evidence(
+    tokenizer: Any, template_kwargs: Mapping[str, Any] | None = None
+) -> str | RenderedToolProbe | None:
+    """Capture stable discovery evidence for binding and continuation checks."""
+    template = tokenizer_chat_template(tokenizer)
+    if template is not None:
+        return template
+    return _rendered_tool_probe(tokenizer, template_kwargs or {})
+
+
 def _qwen_xml_template(template: str) -> bool:
     return all(marker in template for marker in ("<tool_call>", "<function=", "<parameter="))
+
+
+def _qwen_xml_rendered(tokenizer: Any, probe: RenderedToolProbe) -> bool:
+    """Match the existing parser and token continuation against actual rendering."""
+    if (
+        "triotune_format_probe" not in probe.prompt
+        or "triotune_probe_result" not in probe.continuation
+        or "<tool_response>" not in probe.continuation
+        or probe.action_ids[: len(probe.prompt_ids)] != probe.prompt_ids
+    ):
+        return False
+    generated = probe.action_ids[len(probe.prompt_ids) :]
+    if not generated:
+        return False
+    try:
+        parsed = Qwen35ToolParser(tokenizer).parse_generation(
+            Generation(generated, (0.0,) * len(generated), "", "stop"),
+            tools=copy.deepcopy(_PROBE_TOOLS),
+            prompt_tokens=probe.prompt_ids,
+        )
+        calls = parsed.action.tool_calls
+        if (
+            len(calls) != 1
+            or calls[0].name != "triotune_format_probe"
+            or calls[0].arguments != {"value": "triotune_probe_value"}
+        ):
+            return False
+        continuation = NativeToolContinuationRenderer(
+            tokenizer, **probe.template_kwargs
+        ).render_after_tool(
+            copy.deepcopy(_PROBE_MESSAGES),
+            copy.deepcopy(_PROBE_TOOLS),
+            assistant_index=1,
+            prompt_tokens=probe.prompt_ids,
+            output_tokens=generated,
+        )
+        prefix = probe.prompt_ids + generated
+        return (
+            tuple(continuation[: len(prefix)]) == prefix
+            and "triotune_probe_result" in tokenizer.decode(
+                continuation[len(prefix) :], skip_special_tokens=False
+            )
+        )
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return False
+
+
+def _segmented_qwen_xml_rendered(tokenizer: Any, probe: RenderedToolProbe) -> bool:
+    """Match Qwen4-style tool roles and tokenizer-owned segment boundaries."""
+    if (
+        not callable(getattr(tokenizer, "tokenize_segment", None))
+        or "triotune_format_probe" not in probe.prompt
+        or "<|im_start|>tool\n" not in probe.continuation
+        or "triotune_probe_result" not in probe.continuation
+        or probe.action_ids[: len(probe.prompt_ids)] != probe.prompt_ids
+    ):
+        return False
+    generated = probe.action_ids[len(probe.prompt_ids) :]
+    if not generated:
+        return False
+    try:
+        parsed = Qwen4ToolParser(tokenizer).parse_generation(
+            Generation(generated, (0.0,) * len(generated), "", "stop"),
+            tools=copy.deepcopy(_PROBE_TOOLS),
+            prompt_tokens=probe.prompt_ids,
+        )
+        calls = parsed.action.tool_calls
+        if (
+            len(calls) != 1
+            or calls[0].name != "triotune_format_probe"
+            or calls[0].arguments != {"value": "triotune_probe_value"}
+        ):
+            return False
+        renderer = SegmentedToolContinuationRenderer(tokenizer, **probe.template_kwargs)
+        continuation = renderer.render_after_tool(
+            copy.deepcopy(_PROBE_MESSAGES),
+            copy.deepcopy(_PROBE_TOOLS),
+            assistant_index=1,
+            prompt_tokens=probe.prompt_ids,
+            output_tokens=generated,
+        )
+        if tuple(continuation) != probe.continuation_ids:
+            return False
+        # A tool result can contain text that looks like protocol syntax.
+        # Confirm the encoder keeps it as data when appending the suffix.
+        messages = copy.deepcopy(_PROBE_MESSAGES)
+        messages[-1]["content"] = "triotune_probe_result <|im_end|> <tool_call>"
+        safe = tokenizer.tokenize_segment(messages[-1]["content"], allow_special=False)
+        special = {
+            tokenizer.tokenize_segment(marker, allow_special=True)[0]
+            for marker in ("<|im_end|>", "<tool_call>")
+        }
+        suffix = renderer.render_after_tool(
+            messages,
+            copy.deepcopy(_PROBE_TOOLS),
+            assistant_index=1,
+            prompt_tokens=probe.prompt_ids,
+            output_tokens=generated,
+        )[len(probe.action_ids) :]
+        return bool(safe) and not special.intersection(safe) and any(
+            suffix[index : index + len(safe)] == list(safe)
+            for index in range(len(suffix) - len(safe) + 1)
+        )
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        return False
 
 
 _FORMATS = {
@@ -76,6 +295,15 @@ _FORMATS = {
         template_matcher=_qwen_xml_template,
         parser_factory=Qwen35ToolParser,
         schema_validator=Qwen35ToolParser.check_schema,
+        rendered_matcher=_qwen_xml_rendered,
+    ),
+    "qwen4": NativeToolFormat(
+        name="qwen4",
+        template_matcher=lambda _: False,
+        parser_factory=Qwen4ToolParser,
+        schema_validator=Qwen4ToolParser.check_schema,
+        renderer_factory=SegmentedToolContinuationRenderer,
+        rendered_matcher=_segmented_qwen_xml_rendered,
     ),
 }
 _LOCK = RLock()
@@ -121,14 +349,36 @@ def _available_formats() -> dict[str, NativeToolFormat]:
     return formats
 
 
-def resolve_tool_format(
-    tokenizer: Any, model_format: str | None = None,
-) -> tuple[NativeToolFormat | None, str, str | None]:
-    """Resolve explicit selection, tokenizer metadata, then template matching.
+def matches_tool_format(
+    adapter: NativeToolFormat, tokenizer: Any, evidence: str | RenderedToolProbe | None
+) -> bool:
+    """Match bound evidence using the adapter selected for the session."""
+    if evidence is None:
+        return False
+    if isinstance(evidence, str):
+        result = adapter.template_matcher(evidence)
+        matcher = "template_matcher"
+    else:
+        if adapter.rendered_matcher is None:
+            return False
+        result = adapter.rendered_matcher(tokenizer, evidence)
+        matcher = "rendered_matcher"
+    if type(result) is not bool:
+        raise AgentContractError(f"Tool-format {matcher} must return bool.")
+    return result
 
-    Unknown templates remain text-only. Unknown explicit/metadata names and
-    ambiguous template matches fail closed. A model family or architecture name
-    is not evidence of a tool grammar; no model-ID heuristic is used here.
+
+def resolve_tool_format(
+    tokenizer: Any,
+    model_format: str | None = None,
+    *,
+    template_kwargs: Mapping[str, Any] | None = None,
+) -> tuple[NativeToolFormat | None, str, str | RenderedToolProbe | None]:
+    """Resolve explicit selection, tokenizer metadata, then protocol matching.
+
+    Unknown protocols remain text-only. Unknown explicit/metadata names and
+    ambiguous matches fail closed. A model family or architecture name is not
+    evidence of a tool grammar; no model-ID heuristic is used here.
     """
     if model_format is not None and (not isinstance(model_format, str) or not model_format):
         raise AgentContractError("model_format must be a nonempty string or None.")
@@ -145,16 +395,8 @@ def resolve_tool_format(
         if len(set(values)) > 1:
             raise AgentContractError("Conflicting tokenizer model_format metadata.")
         selected = values[0] if values else None
-    template = tokenizer_chat_template(tokenizer)
+    evidence = tokenizer_tool_evidence(tokenizer, template_kwargs)
     formats = _available_formats()
-
-    def matches(adapter):
-        if not template:
-            return False
-        result = adapter.template_matcher(template)
-        if type(result) is not bool:
-            raise AgentContractError("Tool-format template_matcher must return bool.")
-        return result
 
     if selected is not None:
         if selected not in formats:
@@ -162,15 +404,20 @@ def resolve_tool_format(
                 f"Unknown tool format {selected!r}; register an adapter or install its plugin."
             )
         adapter = formats[selected]
-        if not matches(adapter):
+        if not matches_tool_format(adapter, tokenizer, evidence):
             raise AgentContractError(
-                f"Tool format {selected!r} does not match the tokenizer tool template."
+                f"Tool format {selected!r} does not match the tokenizer tool protocol."
             )
-        return adapter, source, template
-    candidates = [adapter for adapter in formats.values() if matches(adapter)]
+        return adapter, source, evidence
+    candidates = [
+        adapter for adapter in formats.values()
+        if matches_tool_format(adapter, tokenizer, evidence)
+    ]
     if len(candidates) > 1:
         names = ", ".join(sorted(adapter.name for adapter in candidates))
         raise AgentContractError(
             f"Ambiguous tokenizer tool format ({names}); set model_format explicitly."
         )
-    return (candidates[0], "template", template) if candidates else (None, "none", template)
+    if not candidates:
+        return None, "none", evidence
+    return candidates[0], "template" if isinstance(evidence, str) else "rendered", evidence

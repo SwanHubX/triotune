@@ -262,7 +262,7 @@ uv run --extra ppo --extra openai python train_openai_agent.py
 
 ## PyTRIO 上的模型原生工具
 
-PyTRIOBackend 根据快照中的 tokenizer 选择工具语法，不依赖模型名称白名单。新上架模型或本地别名只要使用已支持的语法，通常不需要传入 model_format：
+PyTRIOBackend 根据快照中的 tokenizer 选择工具语法，不依赖模型名称白名单。存在 chat template 时检查模板；使用 Python 编码器且没有模板时，检查固定的本地渲染探针。识别到已支持的语法时，通常不需要传入 model_format：
 
 ```python
 from triotune.agentrl.integrations.openai import (
@@ -302,10 +302,25 @@ def make_native_workflow(snapshot, model):
 | --- | --- |
 | 文本 Chat Completions 和携带完整历史的 Responses 输入 | 多模态输入，以及由服务端管理的 previous_response_id 续接 |
 | tool_choice="auto" 或 "none" 的函数工具 | 强制或 required 工具，以及受约束的 strict 生成 |
-| 匹配的 Qwen3.5 模板和经过校验的 schema | 不支持的 schema 关键字和任意 token ID 覆盖 |
+| 匹配的 Qwen3.5 模板或 Qwen4 Python 编码器，以及经过校验的 schema | 不支持的 schema 关键字和任意 token ID 覆盖 |
 | temperature=1、top_p=1 | 改变 PPO 行为策略概率的采样设置 |
 
-无法识别的 tokenizer 模板只保留文本采样能力，会拒绝工具请求。执行工具前会校验参数，包括重复字段、未知函数和非有限数值。解析失败时，session trace 仍保留原始 token ID、logprob 和错误信息。
+Qwen4 适配器会检查工具调用语法、控制 token ID、工具结果边界和 token 级续接，然后才开启原生工具。解析时保留采样结果中的特殊 token；工具结果使用 tokenizer 的分段编码，因此结果中与控制 token 同名的普通文本不会被当成协议控制 token。隐藏模型的服务端 ID 为 `qwen4-35b-a3b`，支持 64k 上下文，LoRA rank 最大为 64；它不会显示在普通模型列表中，需要服务端支持和新版 SDK。使用 PyTRIO 0.2.13.dev0 完成过 Chat Completions、Responses 的真实工具调用，以及 rank 8 的 1 步 Agent REINFORCE 验证。
+
+本地 tokenizer 测试覆盖服务端提供的 ModelScope tokenizer 和 `Qwen/Qwen4-35B-A3B` 的 `c93e56b88723044caa5fb44d752795e41f7a0cc8` 版本，并安装了 `tiktoken`、`xgrammar` 及其依赖；加载依赖可能随 tokenizer 和 Transformers 版本变化。
+
+该 tokenizer 版本不会返回 SFT 的 `assistant_masks`，因此 `assistant_only_loss: true` 会报错。可以对 prompt/completion 数据使用 `completion_only_loss`，或提供带有 `labels`/`loss_mask` 的预分词数据。
+
+可以通过下列命令对可信的本地 tokenizer 快照重复协议测试。测试会加载快照中的自定义 tokenizer 代码，不下载模型权重：
+
+```bash
+TRIOTUNE_QWEN4_TOKENIZER=/path/to/trusted/tokenizer \
+  python -m unittest discover -s tests -p 'test_qwen4_native_tokenizer.py'
+```
+
+其他 Python 编码器可以注册 `NativeToolFormat`，并提供返回 bool 的 `rendered_matcher(tokenizer, probe)`。公开的 `RenderedToolProbe` 包含固定 prompt、工具调用和续接的文本与 token ID，以及模板参数。适配器仍需提供解析器、schema 校验器和续接渲染器。显式指定的格式和 tokenizer 元数据必须符合实际协议；多个格式匹配时需要显式选择。后端在原生请求前重新检查绑定的证据和适配器。
+
+无法识别的 tokenizer 协议只保留文本采样能力，会拒绝工具请求。执行工具前会校验参数，包括重复字段、未知函数和非有限数值。解析失败时，session trace 仍保留原始 token ID、logprob 和错误信息。
 
 保持此前的消息、工具 schema 和实际 assistant 输出不变。工具观察必须匹配原始 call ID。续接渲染器只编码新增的观察和模板后缀，不会用重新编码的显示文本替换此前采样动作。
 
