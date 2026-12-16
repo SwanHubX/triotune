@@ -326,7 +326,7 @@ class TCODB2FTrainingLoop(AgentOPDTrainingLoop):
         self.curriculum = config.curriculum
         super().__init__(trainer, workflow, config=config, **kwargs)
 
-    async def collect_and_update(self, rows):
+    async def collect_and_update(self, rows, *, completed_epochs=None):
         completed_steps = self.trainer.state.global_step
         k = self.curriculum.horizon(
             completed_steps,
@@ -337,7 +337,7 @@ class TCODB2FTrainingLoop(AgentOPDTrainingLoop):
         update = None
         for attempt in range(1, self.config.retry.max_attempts + 1):
             try:
-                update = await super().collect_and_update(rows)
+                update = await super().collect_and_update(rows, completed_epochs=completed_epochs)
                 break
             except EpisodeCollectionError as error:
                 self._seed_offset = seed_offset

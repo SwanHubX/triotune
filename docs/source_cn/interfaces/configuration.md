@@ -21,7 +21,9 @@ RL、Agent 和独立命令先加载配置文件，再按顺序应用重复传入
 
 RL 和 Agent 训练通过顶层 algorithm 选择算法，例如 grpo、dpo 或 opd。也可写成 algorithm: {name: grpo}。默认使用 grpo。用 --print-config 可在加载训练数据或启动服务客户端前预览生效配置。
 
-配置文件中的本地数据集路径以配置文件所在目录为基准。对于容易被识别成 Hub ID 的本地路径，请加上 ./ 前缀。RL、Agent 和独立命令也以配置文件所在目录解析 YAML 中的输出目录。SFT 的 output.output_dir 和 output.root_dir 相对于当前工作目录解析。
+配置文件中的本地数据集和输出路径以配置文件所在目录为基准。对于容易被识别成 Hub ID 的本地路径，请加上 ./ 前缀。CLI 直接传入的相对路径以当前工作目录为基准。SFT 的 YAML 输出路径此前以当前工作目录为基准，升级后请检查已有的 `output.output_dir` 和 `output.root_dir`，必要时调整路径或使用绝对路径。`--print-config` 显示解析后的输出和 checkpoint 路径。
+
+训练自动分配运行目录时，`--print-config` 在 YAML 注释中显示 `<root_dir>/<algorithm>/<run_id>` 的目录规则。eval 和 infer 的输出文件及目录在预览中显示为绝对路径；infer 的 `-` 仍表示标准输出。
 
 ## 保存并预览配方
 
@@ -195,6 +197,8 @@ output:
 ### PyTRIO 资源名称
 
 每个资源可独立设置 `display_name` 和 `description`。设置任一字段或使用 `checkpoint.weights_from` 需要 PyTRIO 0.2.12 或更新版本。默认值 `null` 表示不向 SDK 传递该字段，已有的旧字段可提供回退值。空白字符串无效。
+
+版本按 PEP 440 比较，例如 `0.2.13.dev0` 高于 `0.2.12`，而 `0.2.12.dev1` 低于 `0.2.12`。使用内测包时还应确认该包提供所需的 SDK 接口。
 
 | 配置段 | 控制台资源和 SDK 调用 | 未自定义名称时 |
 | --- | --- | --- |

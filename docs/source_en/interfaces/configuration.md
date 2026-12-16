@@ -21,7 +21,9 @@ For RL, Agent, and standalone commands, values from the file are applied first, 
 
 For RL and Agent training, set the top-level algorithm to a name such as grpo, dpo, or opd. A mapping such as algorithm: {name: grpo} also works. The default is grpo. Use --print-config to preview settings before loading training data or starting a service client.
 
-Dataset paths in the file are resolved relative to the file's directory when identified as local sources. Use ./ for local paths that might look like Hub IDs. RL, Agent, and standalone commands also resolve their YAML output directories from the file's directory. SFT resolves output.output_dir and output.root_dir from the working directory.
+Dataset paths in the file are resolved relative to the file's directory when identified as local sources. Use ./ for local paths that might look like Hub IDs. Output paths in configuration files are also relative to the file's directory. Relative CLI arguments use the current working directory. SFT previously resolved YAML output paths from the working directory; after upgrading, check `output.output_dir` and `output.root_dir` and adjust them or use absolute paths. `--print-config` shows resolved output and checkpoint paths.
+
+When training allocates a run directory automatically, `--print-config` shows the `<root_dir>/<algorithm>/<run_id>` directory rule in a YAML comment. Eval and infer show absolute output file and directory paths in the preview; infer retains `-` for standard output.
 
 ## Save and preview a recipe
 
@@ -199,6 +201,8 @@ output:
 ### PyTRIO resource names
 
 Each resource accepts its own `display_name` and `description`. Setting metadata or using `checkpoint.weights_from` requires PyTRIO 0.2.12 or newer. A `null` field falls back to a legacy value if applicable, then the SDK default. Blank strings are invalid. Metadata text is limited to 200 characters for names and 512 for descriptions when sent to PyTRIO. Train and sampler names are expanded from their templates before those limits are applied.
+
+Versions are compared according to PEP 440: for example, `0.2.13.dev0` is newer than `0.2.12`, while `0.2.12.dev1` is older. Verify that a prerelease SDK provides the required interfaces before using it.
 
 | Section | Console resource and SDK operation | Default naming |
 | --- | --- | --- |

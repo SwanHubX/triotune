@@ -46,6 +46,7 @@ Triotune 提供 Python 训练器和命令行配方，支持 sft 、rlvf 、rlhf 
 
 ## 📰 项目动态
 
+- **0.1.6，2026-12-16** 新增 GSM8K 和 MMLU 基准评测套件、独立配置 PyTRIO 资源名称的能力，以及按数据集轮数控制训练的功能。 [发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.6)
 - **0.1.5，2026-12-11** 新增 RL 和 AgentRL 训练、推理与评测命令，支持 PPO 和 AgentRL 的异步 rollout 调度、TensorBoard 报告，以及从采样权重启动训练。 [发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.5)
 - **0.1.4，2026-12-07** 新增 SFT CLI 和 Python 3.10 支持，并加入 ReViSQL、WebShop OPD、采样 checkpoint 和 GiGPO 示例。 [发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.4)
 - **0.1.3，2026-10-27** 新增多轮 AgentRL、工具执行、轨迹对齐和 OpenAI 集成。 [发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.3)

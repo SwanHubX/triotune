@@ -39,7 +39,7 @@ from ...utils.dataloader import (
     validate_iterable_replay,
 )
 from ...utils.exception_compat import add_exception_note
-from ...utils.lifecycle import RunReporter
+from ...utils.lifecycle import FirstUpdateStatus, RunReporter
 from ...utils.terminal import (
     AGENT_EVAL_FIELDS,
     AGENT_PPO_TRAIN_FIELDS,
@@ -1006,6 +1006,7 @@ class AgentTrainingLoop:
         """
         trainer, config = self.trainer, self.trainer.args
         episodes_path = None
+        first_update = None
         try:
             if trainer.train_dataset is None:
                 raise ValueError("Agent training requires a train dataset.")
@@ -1071,6 +1072,14 @@ class AgentTrainingLoop:
                 )
             if checkpoint.evaluation_due(trainer, self._last_eval_step):
                 await self.evaluate()
+            planned_total = planned_update_total(config, trainer.train_dataset)
+            if (limit is None or initial_step < limit) and (
+                planned_total is None or initial_step < planned_total
+            ):
+                first_update = FirstUpdateStatus(
+                    self._run_reporter, lambda: trainer.state.global_step, initial_step
+                )
+                first_update.start("Preparing the first agent rollout and training update")
             replayable = (
                 hasattr(trainer.train_dataset, "__len__")
                 and hasattr(trainer.train_dataset, "__getitem__")
@@ -1296,6 +1305,8 @@ class AgentTrainingLoop:
                 await trainer.save_sampler_checkpoint_async(final=True)
             trainer._checkpoint.publish(trainer)
         except BaseException as exc:
+            if first_update is not None:
+                first_update.cancel()
             if self.config.async_rollouts:
                 self._update_incomplete = True
             # Preserve cancellation and the original training exception even
@@ -1360,5 +1371,7 @@ class AgentTrainingLoop:
                 sampler_step=trainer._sampler_checkpoint.saved_step,
             )
         finally:
+            if first_update is not None:
+                await first_update.close()
             trainer._checkpoint.end()
         return trainer.state

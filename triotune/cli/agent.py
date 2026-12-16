@@ -14,7 +14,7 @@ from ..trainer.opd_trainer import OPDTrainer
 from ..trainer.rl_trainer import PPOTrainer
 from ..trainer.rollout_pipeline import RolloutSchedule
 from ..utils.exception_compat import add_exception_note
-from .config import render_config
+from .config import render_config, report_training_paths
 from .rl import (
     SCHEDULE_FIELDS,
     add_train_parser,
@@ -239,6 +239,7 @@ def _run_opd(namespace, config, agent_settings, workflow, opd_options):
             **(opd_options["display"] | {"teacher_group": opd_options["teacher_group"]}),
         ))
         return 0
+    report_training_paths(namespace, config)
     asyncio.run(_train_opd(config, agent, workflow, stop, opd_options, identity))
     return 0
 
@@ -272,5 +273,6 @@ def run(namespace):
             )
         )
         return 0
+    report_training_paths(namespace, config)
     asyncio.run(train(config, agent, workflow, stop))
     return 0

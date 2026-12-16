@@ -1,6 +1,7 @@
 """Exercise the shared Agent scheduling path through the real training loop."""
 
 import asyncio
+import io
 import json
 import tempfile
 import unittest
@@ -62,6 +63,8 @@ class AgentAsyncTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fifo_overlap_and_exact_eof(self):
         trainer, loop = self.make()
+        status_stream = io.StringIO()
+        loop._run_reporter.stream = status_stream
         original_collect = loop.workflow.collect
         original_step = trainer.step
         collected = asyncio.Event()
@@ -87,6 +90,7 @@ class AgentAsyncTests(unittest.IsolatedAsyncioTestCase):
             trainer, "publish_metrics", wraps=trainer.publish_metrics
         ) as publish:
             state = await loop.train()
+        self.assertIn("Preparing the first agent rollout and training update", status_stream.getvalue())
         self.assertEqual(launches, [("task-0", 0), ("task-1", 0), ("task-2", 1)])
         self.assertEqual(
             [item["end_cursor"] for item in loop.update_history], [1, 2, 3]

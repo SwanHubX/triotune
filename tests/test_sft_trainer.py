@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import math
 import tempfile
@@ -175,9 +176,12 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "runs"
             trainer = self.trainer(output={"root_dir": str(root)})
+            status_stream = io.StringIO()
+            trainer._run_reporter.stream = status_stream
             self.assertFalse(root.exists())
 
             await trainer.step([{"text": "ab"}])
+            self.assertIn("Preparing the first training update", status_stream.getvalue())
             paths = trainer._artifacts.paths
             running = json.loads(paths.run.read_text())
             self.assertEqual(running["status"], "running")
@@ -229,6 +233,8 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_pipeline_submits_batches_and_checkpoints_in_order(self) -> None:
         trainer = self.trainer(report_to="swanlab", max_steps=3, save_every=2)
+        status_stream = io.StringIO()
+        trainer._run_reporter.stream = status_stream
         trainer.train_dataset = [{"text": "ab"}] * 3
         release, all_submitted = asyncio.Event(), asyncio.Event()
         count = 0
@@ -246,7 +252,10 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
                 all_submitted.set()
             return PendingFuture(result) if count == 1 else _Future(result)
 
-        with patch.object(self.client, "forward_backward_async", side_effect=forward):
+        with (
+            patch.object(self.client, "forward_backward_async", side_effect=forward),
+            patch("triotune.utils.lifecycle.FIRST_UPDATE_WAIT_SECONDS", 0.01),
+        ):
             task = asyncio.create_task(trainer.train())
             try:
                 await asyncio.wait_for(all_submitted.wait(), 1)
@@ -255,6 +264,10 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
                 ])
                 self.assertEqual(self.run.logs, [])
                 self.assertEqual(trainer.state.global_step, 0)
+                self.assertIn("Preparing and submitting the first training batch", status_stream.getvalue())
+                self.assertIn("Waiting for the first training update", status_stream.getvalue())
+                await asyncio.sleep(0.035)
+                self.assertIn("elapsed:", status_stream.getvalue())
                 release.set()
                 state = await asyncio.wait_for(task, 1)
                 self.assertEqual(state.global_step, 3)
@@ -262,6 +275,9 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(state.checkpoint_path, "checkpoint://sft-trainer-step-00000003")
                 total = sum(values["time/step"] for values, _ in self.run.logs[:3])
                 self.assertAlmostEqual(total, state.metrics["time/train"])
+                output = status_stream.getvalue()
+                await asyncio.sleep(0.025)
+                self.assertEqual(status_stream.getvalue(), output)
             finally:
                 release.set()
                 if not task.done():

@@ -1,16 +1,19 @@
 """Contracts for truthful, side-effect-free run lifecycle summaries."""
 
+import asyncio
 import io
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from triotune.agentrl import AgentConfig
 from triotune.api import ModelConfig, PPOConfig, SFTConfig
 from triotune.trainer.sft.state import SFTState
 from triotune.utils.artifacts import RunArtifacts
-from triotune.utils.lifecycle import RunReporter, launch_command
+from triotune.utils.lifecycle import FirstUpdateStatus, RunReporter, first_update_step, launch_command
 
 
 class _StreamingRows:
@@ -266,6 +269,134 @@ class RunLifecycleTests(unittest.TestCase):
         self.assertIn("max_generated_tokens: 512", output)
         self.assertIn("rollout_concurrency: 6", output)
         self.assertIn(f"episodes: {episodes}", output)
+
+
+class FirstUpdateStatusTests(unittest.IsolatedAsyncioTestCase):
+    async def test_heartbeat_stops_when_update_completes(self):
+        stream = io.StringIO()
+        reporter = RunReporter("sft", SFTConfig(), model="model", lora_rank=8,
+                               train_dataset=[], eval_dataset=None, stream=stream)
+        state = SFTState(global_step=4)
+        status = FirstUpdateStatus(reporter, lambda: state.global_step, 4)
+        with patch("triotune.utils.lifecycle.FIRST_UPDATE_WAIT_SECONDS", 0.01):
+            status.start("Preparing the first batch")
+            status.update("Waiting for the first update")
+            await asyncio.sleep(0.035)
+            self.assertIn("elapsed:", stream.getvalue())
+            self.assertIn("Waiting for the first update", stream.getvalue())
+            state.global_step = 5
+            await asyncio.sleep(0.025)
+            output = stream.getvalue()
+            await asyncio.sleep(0.025)
+            self.assertEqual(stream.getvalue(), output)
+            await status.close()
+        self.assertTrue(status.task.done())
+
+    async def test_close_cancels_pending_heartbeat(self):
+        stream = io.StringIO()
+        reporter = RunReporter("sft", SFTConfig(), model="model", lora_rank=8,
+                               train_dataset=[], eval_dataset=None, stream=stream)
+        status = FirstUpdateStatus(reporter, lambda: 0, 0)
+        with patch("triotune.utils.lifecycle.FIRST_UPDATE_WAIT_SECONDS", 0.01):
+            status.start("Preparing the first batch")
+            await status.close()
+            output = stream.getvalue()
+            await asyncio.sleep(0.025)
+        self.assertEqual(stream.getvalue(), output)
+        self.assertTrue(status.task.done())
+
+    async def test_cancelled_direct_update_stops_heartbeat_and_allows_retry(self):
+        stream = io.StringIO()
+        reporter = RunReporter("sft", SFTConfig(), model="model", lora_rank=8,
+                               train_dataset=[], eval_dataset=None, stream=stream)
+        entered = asyncio.Event()
+
+        class Trainer:
+            _run_reporter = reporter
+            _checkpoint = SimpleNamespace(in_train_loop=False)
+            _artifacts = SimpleNamespace(run_algorithm=None)
+
+            def __init__(self):
+                self.state = SimpleNamespace(global_step=0)
+
+            @first_update_step("Preparing the first update")
+            async def step(self):
+                entered.set()
+                await asyncio.Future()
+
+        trainer = Trainer()
+        with patch("triotune.utils.lifecycle.FIRST_UPDATE_WAIT_SECONDS", 0.01):
+            task = asyncio.create_task(trainer.step())
+            await entered.wait()
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            output = stream.getvalue()
+            await asyncio.sleep(0.025)
+            self.assertEqual(stream.getvalue(), output)
+            self.assertFalse(trainer._first_direct_update_active)
+            self.assertFalse(getattr(trainer, "_first_direct_update_reported", False))
+
+
+class SynchronousFirstUpdateTests(unittest.TestCase):
+    def test_blocking_update_reports_wait_and_stops_after_completion(self):
+        stream = io.StringIO()
+        reporter = RunReporter("dpo", SFTConfig(), model="model", lora_rank=8,
+                               train_dataset=[], eval_dataset=None, stream=stream)
+
+        class Trainer:
+            _run_reporter = reporter
+            _checkpoint = SimpleNamespace(in_train_loop=False)
+            _artifacts = SimpleNamespace(run_algorithm=None)
+
+            def __init__(self):
+                self.state = SimpleNamespace(global_step=0)
+
+            @first_update_step("Preparing the first DPO training update")
+            def step(self):
+                time.sleep(0.05)
+                self.state.global_step += 1
+
+        trainer = Trainer()
+        with patch("triotune.utils.lifecycle.FIRST_UPDATE_WAIT_SECONDS", 0.01):
+            trainer.step()
+            output = stream.getvalue()
+            self.assertIn("elapsed:", output)
+            time.sleep(0.03)
+            self.assertEqual(stream.getvalue(), output)
+            trainer.step()
+        self.assertEqual(stream.getvalue(), output)
+
+    def test_failed_update_stops_heartbeat_and_reports_again_on_retry(self):
+        stream = io.StringIO()
+        reporter = RunReporter("dpo", SFTConfig(), model="model", lora_rank=8,
+                               train_dataset=[], eval_dataset=None, stream=stream)
+
+        class Trainer:
+            _run_reporter = reporter
+            _checkpoint = SimpleNamespace(in_train_loop=False)
+            _artifacts = SimpleNamespace(run_algorithm=None)
+
+            def __init__(self):
+                self.state = SimpleNamespace(global_step=0)
+                self.fail = True
+
+            @first_update_step("Preparing the first DPO training update")
+            def step(self):
+                if self.fail:
+                    raise RuntimeError("update failed")
+                self.state.global_step += 1
+
+        trainer = Trainer()
+        with patch("triotune.utils.lifecycle.FIRST_UPDATE_WAIT_SECONDS", 0.01):
+            with self.assertRaisesRegex(RuntimeError, "update failed"):
+                trainer.step()
+            output = stream.getvalue()
+            time.sleep(0.03)
+            self.assertEqual(stream.getvalue(), output)
+            trainer.fail = False
+            trainer.step()
+        self.assertEqual(stream.getvalue().count("first_update:"), 2)
 
 
 if __name__ == "__main__":

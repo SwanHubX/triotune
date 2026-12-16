@@ -41,7 +41,7 @@ from ..utils.dataloader import (
     planned_update_total,
     validate_iterable_replay,
 )
-from ..utils.lifecycle import RunReporter
+from ..utils.lifecycle import RunReporter, first_update_step
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
 from ..utils.scoring import (
@@ -110,47 +110,6 @@ class DPOTrainer:
         )
         self._sampler_checkpoint = SamplerCheckpoint.from_config(self._checkpoint.config, "dpo")
         self._checkpoint.bind_loop()
-        self._service_client = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
-        self._training_client = self._checkpoint.create_client(self._service_client,
-            base_model=self.model, rank=lora_rank, seed=self.args.seed
-        )
-        self._reference_client = self._service_client.create_sampling_client(
-            base_model=self.ref_model
-        )
-        self._tokenizer = self._training_client.get_tokenizer()
-        reference_tokenizer = getattr(
-            self._reference_client, "get_tokenizer", lambda: None
-        )()
-        policy_vocab = getattr(self._tokenizer, "get_vocab", None)
-        reference_vocab = getattr(reference_tokenizer, "get_vocab", None)
-        if (
-            callable(policy_vocab)
-            and callable(reference_vocab)
-            and policy_vocab() != reference_vocab()
-        ):
-            raise ValueError(
-                "DPO policy and reference models must use identical token-to-ID vocabularies."
-            )
-        self.state = DPOState()
-        self._last_eval_step: int | None = None
-        self._total_tokens = 0
-        self._total_pairs = 0
-        self._sample_input_tokens = 0
-        self._sample_output_tokens = 0
-        self._metrics_api = MetricsAPI.from_config(
-            self.args,
-            default_name=f"{self.model.rsplit('/', 1)[-1]}-dpo",
-            metadata={
-                "model": self.model,
-                "ref_model": self.ref_model,
-                "lora_rank": lora_rank,
-                "dataset_provenance": dataset_provenance_metadata(
-                    self.train_dataset, self.eval_dataset
-                ),
-            },
-            logging_steps=self.args.logging_steps,
-            defer_start=True,
-        )
         self._artifacts = RunArtifacts(
             "dpo",
             self.args,
@@ -160,18 +119,60 @@ class DPOTrainer:
             eval_dataset=self.eval_dataset,
             metadata={"reference_model": self.ref_model},
         )
-        self._run_reporter = RunReporter(
-            "dpo",
-            self.args,
-            model=self.model,
-            lora_rank=lora_rank,
-            train_dataset=self.train_dataset,
-            eval_dataset=self.eval_dataset,
-            reference_model=self.ref_model,
-            artifacts=self._artifacts,
-        )
+        with self._artifacts.preparing():
+            self._service_client = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
+            self._training_client = self._checkpoint.create_client(self._service_client,
+                base_model=self.model, rank=lora_rank, seed=self.args.seed
+            )
+            self._reference_client = self._service_client.create_sampling_client(
+                base_model=self.ref_model
+            )
+            self._tokenizer = self._training_client.get_tokenizer()
+            reference_tokenizer = getattr(
+                self._reference_client, "get_tokenizer", lambda: None
+            )()
+            policy_vocab = getattr(self._tokenizer, "get_vocab", None)
+            reference_vocab = getattr(reference_tokenizer, "get_vocab", None)
+            if (
+                callable(policy_vocab)
+                and callable(reference_vocab)
+                and policy_vocab() != reference_vocab()
+            ):
+                raise ValueError(
+                    "DPO policy and reference models must use identical token-to-ID vocabularies."
+                )
+            self.state = DPOState()
+            self._last_eval_step: int | None = None
+            self._total_tokens = 0
+            self._total_pairs = 0
+            self._sample_input_tokens = 0
+            self._sample_output_tokens = 0
+            self._metrics_api = MetricsAPI.from_config(
+                self.args,
+                default_name=f"{self.model.rsplit('/', 1)[-1]}-dpo",
+                metadata={
+                    "model": self.model,
+                    "ref_model": self.ref_model,
+                    "lora_rank": lora_rank,
+                    "dataset_provenance": dataset_provenance_metadata(
+                        self.train_dataset, self.eval_dataset
+                    ),
+                },
+                logging_steps=self.args.logging_steps,
+                defer_start=True,
+            )
+            self._run_reporter = RunReporter(
+                "dpo",
+                self.args,
+                model=self.model,
+                lora_rank=lora_rank,
+                train_dataset=self.train_dataset,
+                eval_dataset=self.eval_dataset,
+                reference_model=self.ref_model,
+                artifacts=self._artifacts,
+            )
 
-        self._checkpoint.restore(self)
+            self._checkpoint.restore(self)
 
     def _ensure_run_started(self) -> None:
         """Start local artifacts, metrics, and terminal reporting idempotently."""
@@ -523,6 +524,7 @@ class DPOTrainer:
     def close(self) -> None:
         """Finalize metrics and artifacts for callers driving individual steps."""
 
+        self._artifacts.release_reservation()
         self._finish_run("success")
         self._artifacts.finish(
             self.state,
@@ -556,6 +558,7 @@ class DPOTrainer:
         self._checkpoint.remote_saved(self, publish=False)
         return path
 
+    @first_update_step("Preparing the first DPO training update", include_training=True)
     def step(
         self,
         rows: Sequence[Mapping[str, Any]],
@@ -604,6 +607,7 @@ class DPOTrainer:
         )
         return result
 
+    @first_update_step("Preparing the first DPO training update", include_training=True)
     async def step_async(
         self,
         rows: Sequence[Mapping[str, Any]],
@@ -836,26 +840,27 @@ class DPOTrainer:
     def train(self, *, stop_after_step: int | None = None) -> DPOState:
         """Train through the configured dataset epoch or update target."""
 
-        if self.train_dataset is None:
-            raise ValueError("train_dataset is required for train().")
-        if (
-            hasattr(self.train_dataset, "__len__")
-            and len(self.train_dataset) == 0
-            and (self.args.epochs is not None or self.args.max_steps is not None)
-        ):
-            raise ValueError("DPO training dataset is empty.")
-        stream_replay = validate_iterable_replay(
-            self.train_dataset,
-            epochs=self.args.epochs,
-            max_steps=self.args.max_steps,
-            state=self.state,
-            checkpoint_enabled=self._checkpoint.enabled,
-            stop_after_step=stop_after_step,
-            algorithm="DPO",
-        )
-        started = time.perf_counter()
-        limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
-        self._ensure_run_started()
+        with self._artifacts.preparing():
+            if self.train_dataset is None:
+                raise ValueError("train_dataset is required for train().")
+            if (
+                hasattr(self.train_dataset, "__len__")
+                and len(self.train_dataset) == 0
+                and (self.args.epochs is not None or self.args.max_steps is not None)
+            ):
+                raise ValueError("DPO training dataset is empty.")
+            stream_replay = validate_iterable_replay(
+                self.train_dataset,
+                epochs=self.args.epochs,
+                max_steps=self.args.max_steps,
+                state=self.state,
+                checkpoint_enabled=self._checkpoint.enabled,
+                stop_after_step=stop_after_step,
+                algorithm="DPO",
+            )
+            started = time.perf_counter()
+            limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
+            self._ensure_run_started()
         self._checkpoint.begin()
         self._checkpoint.in_train_loop = True
         if is_sized_random_access(self.train_dataset) and len(self.train_dataset) > 0:
@@ -1006,26 +1011,27 @@ class DPOTrainer:
     async def train_async(self, *, stop_after_step: int | None = None) -> DPOState:
         """Train asynchronously through the configured training target."""
 
-        if self.train_dataset is None:
-            raise ValueError("train_dataset is required for train_async().")
-        if (
-            hasattr(self.train_dataset, "__len__")
-            and len(self.train_dataset) == 0
-            and (self.args.epochs is not None or self.args.max_steps is not None)
-        ):
-            raise ValueError("DPO training dataset is empty.")
-        stream_replay = validate_iterable_replay(
-            self.train_dataset,
-            epochs=self.args.epochs,
-            max_steps=self.args.max_steps,
-            state=self.state,
-            checkpoint_enabled=self._checkpoint.enabled,
-            stop_after_step=stop_after_step,
-            algorithm="DPO",
-        )
-        started = time.perf_counter()
-        limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
-        self._ensure_run_started()
+        with self._artifacts.preparing():
+            if self.train_dataset is None:
+                raise ValueError("train_dataset is required for train_async().")
+            if (
+                hasattr(self.train_dataset, "__len__")
+                and len(self.train_dataset) == 0
+                and (self.args.epochs is not None or self.args.max_steps is not None)
+            ):
+                raise ValueError("DPO training dataset is empty.")
+            stream_replay = validate_iterable_replay(
+                self.train_dataset,
+                epochs=self.args.epochs,
+                max_steps=self.args.max_steps,
+                state=self.state,
+                checkpoint_enabled=self._checkpoint.enabled,
+                stop_after_step=stop_after_step,
+                algorithm="DPO",
+            )
+            started = time.perf_counter()
+            limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
+            self._ensure_run_started()
         self._checkpoint.begin()
         self._checkpoint.in_train_loop = True
         if is_sized_random_access(self.train_dataset) and len(self.train_dataset) > 0:

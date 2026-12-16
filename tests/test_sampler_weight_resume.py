@@ -126,6 +126,22 @@ class TrainCheckpointResumeTests(unittest.TestCase):
 
 
 class SamplerWeightClientTests(unittest.TestCase):
+    @patch("triotune.api.cli_args.version", return_value="0.2.13.dev0")
+    @patch("triotune.utils.checkpoint.version", return_value="0.2.13.dev0")
+    def test_missing_sampler_factory_reports_feature_and_version(self, _sdk_version, _config_version):
+        config = SFTConfig(checkpoint={"weights_from": "trio://sampler/example"})
+        manager = TrainingCheckpoint(config, "sft", [{"id": 0}], None, identity={})
+        for asynchronous in (False, True):
+            with self.subTest(asynchronous=asynchronous):
+                with self.assertRaisesRegex(
+                    RuntimeError,
+                    r"checkpoint\.weights_from.*create_training_client_from_state.*0\.2\.13\.dev0",
+                ):
+                    if asynchronous:
+                        asyncio.run(manager.create_client_async(SimpleNamespace()))
+                    else:
+                        manager.create_client(SimpleNamespace())
+
     @patch("triotune.api.cli_args.version", return_value="0.2.12")
     def test_run_metadata_on_sync_and_async_creation(self, _version):
         run = {"display_name": "new run", "description": "run details"}

@@ -9,8 +9,13 @@ or removing a summary cannot change training behavior.
 
 from __future__ import annotations
 
+import asyncio
+import functools
+import inspect
 import shlex
 import sys
+import threading
+import time
 from collections.abc import Iterable, Mapping, Sequence, Sized
 from pathlib import Path
 from typing import Any, TextIO
@@ -43,6 +48,116 @@ _NON_COMMAND_ENTRYPOINTS = {
     "pytest",
     "unittest",
 }
+
+FIRST_UPDATE_WAIT_SECONDS = 30.0
+
+
+class FirstUpdateStatus:
+    """Report a long first update without changing the training schedule."""
+
+    def __init__(self, reporter, current_step, initial_step):
+        self.reporter = reporter
+        self.current_step = current_step
+        self.initial_step = initial_step
+        self.message = ""
+        self.started_at = 0.0
+        self.task = None
+
+    def start(self, message: str) -> None:
+        if self.task is not None:
+            return
+        self.message = message
+        self.started_at = time.monotonic()
+        self.reporter._info("first_update", message)
+        self.task = asyncio.create_task(self._heartbeat())
+
+    def update(self, message: str) -> None:
+        if self.task is not None and self.current_step() == self.initial_step:
+            self.message = message
+            self.reporter._info("first_update", message)
+
+    async def _heartbeat(self) -> None:
+        while True:
+            await asyncio.sleep(FIRST_UPDATE_WAIT_SECONDS)
+            if self.current_step() != self.initial_step:
+                return
+            elapsed = int(time.monotonic() - self.started_at)
+            self.reporter._info("first_update", f"{self.message} (elapsed: {elapsed}s)")
+
+    def cancel(self) -> None:
+        if self.task is not None:
+            self.task.cancel()
+
+    async def close(self) -> None:
+        if self.task is not None:
+            self.cancel()
+            await asyncio.gather(self.task, return_exceptions=True)
+
+
+def first_update_step(message: str, *, include_training: bool = False, agent_loop: bool = False):
+    """Report the first direct update, including sync methods without an event loop."""
+
+    def decorate(method):
+        def should_report(owner):
+            checkpoint = owner._checkpoint
+            algorithm = owner._artifacts.run_algorithm or ""
+            return (
+                not getattr(owner, "_first_direct_update_reported", False)
+                and not getattr(owner, "_first_direct_update_active", False)
+                and (include_training or not checkpoint.in_train_loop)
+                and (agent_loop or not algorithm.startswith("agent-"))
+            )
+
+        if inspect.iscoroutinefunction(method):
+            @functools.wraps(method)
+            async def async_wrapper(instance, *args, **kwargs):
+                owner = instance.trainer if agent_loop else instance
+                if not should_report(owner):
+                    return await method(instance, *args, **kwargs)
+                status = FirstUpdateStatus(
+                    instance._run_reporter, lambda: owner.state.global_step, owner.state.global_step
+                )
+                status.start(message)
+                owner._first_direct_update_active = True
+                try:
+                    result = await method(instance, *args, **kwargs)
+                    owner._first_direct_update_reported = True
+                    return result
+                finally:
+                    owner._first_direct_update_active = False
+                    await status.close()
+
+            return async_wrapper
+
+        @functools.wraps(method)
+        def sync_wrapper(owner, *args, **kwargs):
+            if not should_report(owner):
+                return method(owner, *args, **kwargs)
+            stopped = threading.Event()
+            started = time.monotonic()
+            initial_step = owner.state.global_step
+            owner._run_reporter._info("first_update", message)
+
+            def heartbeat():
+                while not stopped.wait(FIRST_UPDATE_WAIT_SECONDS):
+                    if owner.state.global_step != initial_step:
+                        return
+                    elapsed = int(time.monotonic() - started)
+                    owner._run_reporter._info("first_update", f"{message} (elapsed: {elapsed}s)")
+
+            thread = threading.Thread(target=heartbeat, daemon=True)
+            thread.start()
+            try:
+                result = method(owner, *args, **kwargs)
+                owner._first_direct_update_reported = True
+                return result
+            finally:
+                stopped.set()
+                thread.join()
+
+        return sync_wrapper
+
+    return decorate
 
 
 def _is_sensitive_option(value: str) -> bool:

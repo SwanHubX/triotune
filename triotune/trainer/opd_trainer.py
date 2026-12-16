@@ -32,7 +32,7 @@ from ..utils.dataloader import (
     planned_update_total,
     validate_iterable_replay,
 )
-from ..utils.lifecycle import RunReporter
+from ..utils.lifecycle import FirstUpdateStatus, RunReporter, first_update_step
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
 from ..utils.terminal import (
@@ -463,65 +463,6 @@ class OPDTrainer:
         )
         if not defer_checkpoint_loop_binding and not agent_resume:
             self._checkpoint.bind_loop()
-        self._service_client = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
-        self._training_client = self._checkpoint.create_client(
-            self._service_client,
-            base_model=self.model,
-            rank=lora_rank,
-            seed=self.args.seed,
-        )
-        self._tokenizer = self._training_client.get_tokenizer()
-        student_vocab = self._tokenizer.get_vocab()
-        self._teacher_clients: dict[str, Any] = {}
-        for spec in self.teacher_specs:
-            client = self._service_client.create_sampling_client(
-                base_model=spec.model,
-                model_path=spec.model_path,
-            )
-            if student_vocab != client.get_tokenizer().get_vocab():
-                raise ValueError(
-                    "OPD requires identical student and teacher token-to-ID "
-                    f"vocabularies; teacher {spec.teacher_id!r} is incompatible."
-                )
-            self._teacher_clients[spec.teacher_id] = client
-        # Preserve the private single-teacher handle used by older tests and
-        # extensions; new execution always consumes the ID-to-client mapping.
-        self._teacher_client = next(iter(self._teacher_clients.values()))
-        self._student_sampler: Any = None
-        self._busy = False
-        self._requires_restart = False
-        self._sampling_seed_offset = 0
-        self._total_tokens = 0
-        self._sample_input_tokens = 0
-        self._sample_output_tokens = 0
-        self._metrics_api = MetricsAPI.from_config(
-            self.args,
-            default_name=f"{self.model.rsplit('/', 1)[-1]}-opd",
-            metadata={
-                "model": self.model,
-                "teacher_model": self.teacher_model,
-                "teacher_model_path": self.teacher_model_path,
-                "teachers": [
-                    {
-                        "teacher_id": spec.teacher_id,
-                        "model": spec.model,
-                        "model_path": spec.model_path,
-                    }
-                    for spec in self.teacher_specs
-                ],
-                "teacher_groups": self.teacher_groups,
-                "teacher_group_key": self.teacher_group_key,
-                "lora_rank": lora_rank,
-                "sampling_temperature": 1.0,
-                "sampling_top_p": 1.0,
-                "sampling_top_k": -1,
-                "dataset_provenance": dataset_provenance_metadata(
-                    self.train_dataset, self.eval_dataset
-                ),
-            },
-            logging_steps=self.args.logging_steps,
-            defer_start=True,
-        )
         self._artifacts = RunArtifacts(
             "opd",
             self.args,
@@ -533,18 +474,78 @@ class OPDTrainer:
                 "teachers": [spec.model for spec in self.teacher_specs],
             },
         )
-        self._run_reporter = RunReporter(
-            "opd",
-            self.args,
-            model=self.model,
-            lora_rank=lora_rank,
-            train_dataset=self.train_dataset,
-            eval_dataset=self.eval_dataset,
-            teacher_models=[spec.model for spec in self.teacher_specs],
-            artifacts=self._artifacts,
-        )
+        with self._artifacts.preparing():
+            self._service_client = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
+            self._training_client = self._checkpoint.create_client(
+                self._service_client,
+                base_model=self.model,
+                rank=lora_rank,
+                seed=self.args.seed,
+            )
+            self._tokenizer = self._training_client.get_tokenizer()
+            student_vocab = self._tokenizer.get_vocab()
+            self._teacher_clients: dict[str, Any] = {}
+            for spec in self.teacher_specs:
+                client = self._service_client.create_sampling_client(
+                    base_model=spec.model,
+                    model_path=spec.model_path,
+                )
+                if student_vocab != client.get_tokenizer().get_vocab():
+                    raise ValueError(
+                        "OPD requires identical student and teacher token-to-ID "
+                        f"vocabularies; teacher {spec.teacher_id!r} is incompatible."
+                    )
+                self._teacher_clients[spec.teacher_id] = client
+            # Preserve the private single-teacher handle used by older tests and
+            # extensions; new execution always consumes the ID-to-client mapping.
+            self._teacher_client = next(iter(self._teacher_clients.values()))
+            self._student_sampler: Any = None
+            self._busy = False
+            self._requires_restart = False
+            self._sampling_seed_offset = 0
+            self._total_tokens = 0
+            self._sample_input_tokens = 0
+            self._sample_output_tokens = 0
+            self._metrics_api = MetricsAPI.from_config(
+                self.args,
+                default_name=f"{self.model.rsplit('/', 1)[-1]}-opd",
+                metadata={
+                    "model": self.model,
+                    "teacher_model": self.teacher_model,
+                    "teacher_model_path": self.teacher_model_path,
+                    "teachers": [
+                        {
+                            "teacher_id": spec.teacher_id,
+                            "model": spec.model,
+                            "model_path": spec.model_path,
+                        }
+                        for spec in self.teacher_specs
+                    ],
+                    "teacher_groups": self.teacher_groups,
+                    "teacher_group_key": self.teacher_group_key,
+                    "lora_rank": lora_rank,
+                    "sampling_temperature": 1.0,
+                    "sampling_top_p": 1.0,
+                    "sampling_top_k": -1,
+                    "dataset_provenance": dataset_provenance_metadata(
+                        self.train_dataset, self.eval_dataset
+                    ),
+                },
+                logging_steps=self.args.logging_steps,
+                defer_start=True,
+            )
+            self._run_reporter = RunReporter(
+                "opd",
+                self.args,
+                model=self.model,
+                lora_rank=lora_rank,
+                train_dataset=self.train_dataset,
+                eval_dataset=self.eval_dataset,
+                teacher_models=[spec.model for spec in self.teacher_specs],
+                artifacts=self._artifacts,
+            )
 
-        self._checkpoint.restore(self)
+            self._checkpoint.restore(self)
 
     def _ensure_run_started(
         self,
@@ -889,6 +890,7 @@ class OPDTrainer:
     # Public one-step update
     # ------------------------------------------------------------------
 
+    @first_update_step("Preparing the first OPD training update")
     async def step_async(self, rows: Sequence[Mapping[str, Any]]) -> OPDResult:
         """Generate fresh student completions and perform one optimizer update."""
         self._ensure_run_started()
@@ -996,6 +998,7 @@ class OPDTrainer:
             completed_epochs=completed_epochs,
         )
 
+    @first_update_step("Preparing the first OPD training update")
     async def step_rollouts_async(
         self,
         rollouts: Sequence[OPDRollout],
@@ -1066,6 +1069,7 @@ class OPDTrainer:
     ) -> None:
         """Finalize the reporter owned by an external AgentRL training loop."""
 
+        self._artifacts.release_reservation()
         if flush:
             self._flush_log()
         self._finish_run(state, error, flush=False)
@@ -1169,27 +1173,28 @@ class OPDTrainer:
 
     async def train_async(self, *, stop_after_step: int | None = None) -> OPDState:
         """Train through the configured target with fresh rollouts per update."""
-        if self.train_dataset is None:
-            raise ValueError("train_dataset is required for train_async().")
-        if (
-            hasattr(self.train_dataset, "__len__")
-            and len(self.train_dataset) == 0
-            and (self.args.epochs is not None or self.args.max_steps is not None)
-        ):
-            raise ValueError("OPD training dataset is empty.")
-        stream_replay = validate_iterable_replay(
-            self.train_dataset,
-            epochs=self.args.epochs,
-            max_steps=self.args.max_steps,
-            state=self.state,
-            checkpoint_enabled=self._checkpoint.enabled,
-            stop_after_step=stop_after_step,
-            algorithm="OPD",
-        )
-        limit, paused = training_limit(
-            self.args, self.state.global_step, stop_after_step
-        )
-        self._ensure_run_started()
+        with self._artifacts.preparing():
+            if self.train_dataset is None:
+                raise ValueError("train_dataset is required for train_async().")
+            if (
+                hasattr(self.train_dataset, "__len__")
+                and len(self.train_dataset) == 0
+                and (self.args.epochs is not None or self.args.max_steps is not None)
+            ):
+                raise ValueError("OPD training dataset is empty.")
+            stream_replay = validate_iterable_replay(
+                self.train_dataset,
+                epochs=self.args.epochs,
+                max_steps=self.args.max_steps,
+                state=self.state,
+                checkpoint_enabled=self._checkpoint.enabled,
+                stop_after_step=stop_after_step,
+                algorithm="OPD",
+            )
+            limit, paused = training_limit(
+                self.args, self.state.global_step, stop_after_step
+            )
+            self._ensure_run_started()
         self._run_reporter.start(
             metrics_path=self._metrics_api.history_path,
             artifact_paths=self._artifacts.display_paths(include_result=False),
@@ -1199,6 +1204,9 @@ class OPDTrainer:
         self._enter()
         started = time.perf_counter()
         initial_step, initial_tokens = self.state.global_step, self._total_tokens
+        first_update = FirstUpdateStatus(
+            self._run_reporter, lambda: self.state.global_step, initial_step
+        )
         progress = tqdm(
             total=planned_update_total(self.args, self.train_dataset),
             initial=initial_step,
@@ -1234,6 +1242,7 @@ class OPDTrainer:
                 item = next(batches, None)
                 if item is None:
                     break
+                first_update.start("Preparing the first OPD rollout and training update")
                 completed_epochs = None
                 if hasattr(item, "completed_epochs"):
                     rows = item.rows
@@ -1330,6 +1339,7 @@ class OPDTrainer:
             if self.state.checkpoint_path is not None:
                 self._checkpoint.publish(self)
         except BaseException as error:
+            first_update.cancel()
             self._finish_run("crashed", str(error))
             self._artifacts.fail_safely(
                 error,
@@ -1349,6 +1359,7 @@ class OPDTrainer:
                 self._flush_log()
             self._finish_run("success", flush=not paused)
         finally:
+            await first_update.close()
             self._busy = False
             self._checkpoint.end()
             progress.close()

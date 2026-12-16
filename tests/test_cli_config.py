@@ -1,14 +1,112 @@
 """Configuration precedence and path semantics for the SFT CLI."""
 
+import contextlib
+import io
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from triotune.cli.config import build_sft_config, resolve_sft_settings
-from triotune.cli.main import build_parser
+import yaml
+
+from triotune.cli.config import build_sft_config, report_training_paths, resolve_sft_settings
+from triotune.cli.main import build_parser, main
 
 
 class CLIConfigTests(unittest.TestCase):
+    def test_sft_yaml_output_and_state_paths_follow_config_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_dir = root / "train_pipeline/triotune_lean/configs"
+            config_dir.mkdir(parents=True)
+            config_file = config_dir / "config.yaml"
+            config_file.write_text(
+                "output: {output_dir: ../../../outputs/triotune/demo}\n"
+                "checkpoint: {state_dir: ../../../outputs/triotune/demo/state}\n",
+                encoding="utf-8",
+            )
+            original = Path.cwd()
+            try:
+                for cwd in (root, config_dir):
+                    with self.subTest(cwd=cwd):
+                        os.chdir(cwd)
+                        namespace = build_parser().parse_args(["sft", "--config", str(config_file)])
+                        config = build_sft_config(namespace)
+                        self.assertEqual(config.output.output_dir, str(root / "outputs/triotune/demo"))
+                        self.assertEqual(config.checkpoint.state_dir, str(root / "outputs/triotune/demo/state"))
+                self.assertFalse((root / "outputs").exists())
+            finally:
+                os.chdir(original)
+
+    def test_print_config_resolves_cli_override_and_default_root_without_side_effects(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config_file = root / "config.yaml"
+            config_file.write_text("output: {root_dir: runs}\n", encoding="utf-8")
+            original = Path.cwd()
+            try:
+                os.chdir(root)
+                stdout = io.StringIO()
+                with patch("pytrio.ServiceClient") as service, contextlib.redirect_stdout(stdout):
+                    status = main(["sft", "--config", str(config_file), "--output-dir", "override", "--print-config"])
+                self.assertEqual(status, 0)
+                output = yaml.safe_load(stdout.getvalue())["output"]
+                self.assertEqual(output["output_dir"], str(root / "override"))
+                self.assertIsNone(output["root_dir"])
+                self.assertFalse((root / "override").exists())
+                service.assert_not_called()
+
+                stdout = io.StringIO()
+                with patch.dict(os.environ, {"TRIOTUNE_OUTPUT_DIR": "custom"}), contextlib.redirect_stdout(stdout):
+                    self.assertEqual(main(["sft", "--print-config"]), 0)
+                self.assertEqual(yaml.safe_load(stdout.getvalue())["output"]["root_dir"], str(root / "custom"))
+                self.assertIn("# Run directory: <root_dir>/<algorithm>/<run_id>", stdout.getvalue())
+                self.assertFalse((root / "custom").exists())
+            finally:
+                os.chdir(original)
+
+    def test_print_config_omits_automatic_rule_for_explicit_or_disabled_output(self):
+        for args in (["--output-dir", "run"], ["--config", "disabled.yaml"]):
+            with self.subTest(args=args), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                (root / "disabled.yaml").write_text("output: {enabled: false}\n", encoding="utf-8")
+                resolved = [str(root / "disabled.yaml") if value == "disabled.yaml" else value for value in args]
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout), patch("pytrio.ServiceClient") as service:
+                    self.assertEqual(main(["sft", *resolved, "--print-config"]), 0)
+                self.assertNotIn("# Run directory:", stdout.getvalue())
+                self.assertIsInstance(yaml.safe_load(stdout.getvalue()), dict)
+                service.assert_not_called()
+
+    def test_print_config_preserves_uri_and_resolves_home_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_file = Path(directory) / "config.yaml"
+            config_file.write_text("output: {root_dir: '~/runs'}\n", encoding="utf-8")
+            stdout = io.StringIO()
+            uri = "trio://run/weights/sft-trainer-step-00000002"
+            with patch.dict(os.environ, {"HOME": directory}), contextlib.redirect_stdout(stdout):
+                status = main(["sft", "--config", str(config_file), "--resume-from", uri, "--print-config"])
+            self.assertEqual(status, 0)
+            effective = yaml.safe_load(stdout.getvalue())
+            self.assertEqual(effective["output"]["root_dir"], str(Path(directory) / "runs"))
+            self.assertEqual(effective["checkpoint"]["resume_from"], uri)
+            self.assertFalse((Path(directory) / "runs").exists())
+
+    def test_training_path_report_identifies_local_manifest_and_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            config_file = Path(directory) / "config.yaml"
+            config_file.write_text("checkpoint: {resume_from: states/checkpoint.json}\n", encoding="utf-8")
+            namespace = build_parser().parse_args(["sft", "--config", str(config_file)])
+            config = build_sft_config(namespace)
+            stderr = io.StringIO()
+            with contextlib.redirect_stderr(stderr):
+                report_training_paths(namespace, config)
+            self.assertIn(f"cwd: {Path.cwd().resolve()}", stderr.getvalue())
+            self.assertIn(f"config_file: {config_file}", stderr.getvalue())
+            self.assertIn(f"state_manifests: {Path(directory) / 'states'}", stderr.getvalue())
+            self.assertIn(f"resume_from: {Path(directory) / 'states/checkpoint.json'}", stderr.getvalue())
+
     def test_sampler_export_options_enable_final_only_export(self) -> None:
         parser = build_parser()
         default = build_sft_config(parser.parse_args(["sft"])).checkpoint.sampler

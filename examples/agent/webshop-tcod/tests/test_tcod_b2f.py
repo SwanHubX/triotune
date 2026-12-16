@@ -109,8 +109,14 @@ class B2FConfigurationTests(unittest.TestCase):
         )
         from train.tcod_f2b import load_experiment as load_f2b
         baseline = load_f2b(DEFAULT_CONFIG.with_name("tcod-f2b-grpo-teacher.yaml"))
-        for name in ("model", "teacher", "training", "optimizer", "rollout", "objective", "evaluation", "execution"):
+        for name in ("model", "teacher", "optimizer", "rollout", "objective", "evaluation", "execution"):
             self.assertEqual(getattr(experiment.trainer, name), getattr(baseline.trainer, name))
+        self.assertEqual(
+            replace(experiment.trainer.training, epochs=None),
+            replace(baseline.trainer.training, epochs=None),
+        )
+        self.assertIsNone(experiment.trainer.training.epochs)
+        self.assertEqual(baseline.trainer.training.epochs, 1)
         self.assertEqual(replace(experiment.agent, log_path=None), replace(baseline.agent, log_path=None))
         self.assertNotEqual(experiment.output_dir, baseline.output_dir)
         self.assertEqual(experiment.curriculum.k_start, 1)
@@ -287,8 +293,9 @@ class B2FExecutionTests(unittest.IsolatedAsyncioTestCase):
             )
 
         trainer.create_sampling_snapshot = snapshot
-        update = await loop.collect_and_update([row])
+        update = await loop.collect_and_update([row], completed_epochs=1)
         try:
+            self.assertEqual(update.result.metrics["train/epoch"], 1.0)
             self.assertEqual(pool.executed, list(ShopPool.actions))
             self.assertEqual(len(update.rollouts), 2)
             self.assertEqual(update.result.num_datums, 2)

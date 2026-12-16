@@ -2,6 +2,7 @@
 
 import ast
 import asyncio
+import io
 import json
 import math
 import tempfile
@@ -555,9 +556,12 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
                 raw_config(output={"root_dir": str(root)}),
                 training_client=TrainingClient(),
             )
+            status_stream = io.StringIO()
+            trainer._run_reporter.stream = status_stream
             self.assertFalse(root.exists())
 
             await trainer.step([trajectory()])
+            self.assertIn("Preparing the first policy training update", status_stream.getvalue())
             paths = trainer._artifacts.paths
             self.assertEqual(json.loads(paths.run.read_text())["status"], "running")
             self.assertIn(" STEP ", paths.train_log.read_text(encoding="utf-8"))
@@ -622,6 +626,8 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
                 },
                 training_client=client,
             )
+            status_stream = io.StringIO()
+            trainer._run_reporter.stream = status_stream
 
             await trainer.train()
             path = trainer._metrics.history_path
@@ -629,6 +635,7 @@ class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
                 rows = [json.loads(line) for line in stream]
 
         progress.return_value.update.assert_called_once_with(1)
+        self.assertIn("Preparing the first rollout and training update", status_stream.getvalue())
         printed = ast.literal_eval(
             progress.return_value.fp.write.call_args_list[-1].args[0].strip()
         )

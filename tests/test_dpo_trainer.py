@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
+import io
 import json
 import math
 import tempfile
@@ -483,8 +484,11 @@ class DPOTrainerTests(unittest.TestCase):
 
     def test_train_saves_final_checkpoint_and_finishes_swanlab(self) -> None:
         trainer = self.trainer()
+        status_stream = io.StringIO()
+        trainer._run_reporter.stream = status_stream
         trainer.train_dataset = [{"messages": "P", "chosen": "A", "rejected": "B"}]
         state = trainer.train()
+        self.assertIn("Preparing the first DPO training update", status_stream.getvalue())
         self.assertEqual(state.checkpoint_path, "checkpoint://dpo-trainer-step-00000001")
         self.assertEqual(self.service.training.save_calls, 1)
         self.assertEqual(self.run.finished, "success")
@@ -511,7 +515,10 @@ class DPOTrainerTests(unittest.TestCase):
 
     def test_async_step_uses_async_clients(self) -> None:
         trainer = self.trainer(save_every=1)
+        status_stream = io.StringIO()
+        trainer._run_reporter.stream = status_stream
         result = asyncio.run(trainer.step_async([{"messages": "P", "chosen": "A", "rejected": "B"}]))
+        self.assertIn("Preparing the first DPO training update", status_stream.getvalue())
         self.assertEqual(result.checkpoint_path, "checkpoint://dpo-trainer-step-00000001")
         self.assertEqual(self.service.training.optim_calls, 1)
         self.assertEqual(result.metrics["data/tokens"], 4)
@@ -524,8 +531,11 @@ class DPOTrainerTests(unittest.TestCase):
 
     def test_async_train_saves_final_checkpoint(self) -> None:
         trainer = self.trainer(logging_steps=10)
+        status_stream = io.StringIO()
+        trainer._run_reporter.stream = status_stream
         trainer.train_dataset = [{"messages": "P", "chosen": "A", "rejected": "B"}]
         state = asyncio.run(trainer.train_async())
+        self.assertIn("Preparing the first DPO training update", status_stream.getvalue())
         self.assertEqual(state.checkpoint_path, "checkpoint://dpo-trainer-step-00000001")
         self.assertEqual(self.run.finished, "success")
         self.assertEqual(state.metrics["data/total_tokens"], 4)

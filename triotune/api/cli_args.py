@@ -36,6 +36,8 @@ from importlib.metadata import PackageNotFoundError, version
 from string import Formatter
 from typing import Any, ClassVar, Literal
 
+from packaging.version import InvalidVersion, Version
+
 _MISSING = object()
 
 
@@ -102,13 +104,17 @@ def _require_pytrio_0_2_12(feature: str) -> None:
         installed = version("pytrio")
     except PackageNotFoundError as error:
         raise ValueError(
-            f"{feature} requires PyTRIO >=0.2.12."
+            f"{feature} requires PyTRIO >=0.2.12, but PyTRIO distribution "
+            "metadata was not found."
         ) from error
-    match = re.fullmatch(
-        r"(\d+)\.(\d+)\.(\d+)(?:\.post\d+)?(?:\+[A-Za-z0-9.-]+)?",
-        installed,
-    )
-    if match is None or tuple(map(int, match.groups())) < (0, 2, 12):
+    try:
+        installed_version = Version(installed)
+    except InvalidVersion as error:
+        raise ValueError(
+            f"{feature} requires PyTRIO >=0.2.12, but the installed PyTRIO "
+            f"version {installed!r} is invalid."
+        ) from error
+    if installed_version < Version("0.2.12"):
         raise ValueError(
             f"{feature} requires PyTRIO >=0.2.12, "
             f"but {installed} is installed. Upgrade PyTRIO to use this feature."

@@ -15,6 +15,7 @@ import re
 import sys
 import tempfile
 from dataclasses import asdict
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
@@ -902,13 +903,31 @@ class TrainingCheckpoint:
 
     def create_client(self, service, **kwargs):
         method, options = self._client_request("actor", kwargs)
+        self._check_sampler_factory(service, method)
         if method == "create_lora_training_client":
             return service.create_lora_training_client(**options)
         return call(service, method, **options)
 
     async def create_client_async(self, service, *, component="actor", **kwargs):
         method, options = self._client_request(component, kwargs)
+        self._check_sampler_factory(service, method, asynchronous=True)
         return await call_async(service, method, **options)
+
+    def _check_sampler_factory(self, service, method, *, asynchronous=False):
+        if not self.weights_uri or method != "create_training_client_from_state":
+            return
+        available = callable(getattr(service, method, None))
+        if asynchronous:
+            available = available or callable(getattr(service, f"{method}_async", None))
+        if not available:
+            try:
+                installed = version("pytrio")
+            except PackageNotFoundError:
+                installed = "unknown"
+            raise RuntimeError(
+                f"checkpoint.weights_from requires PyTRIO's {method}() factory; "
+                f"installed PyTRIO version: {installed}."
+            )
 
     def restore(self, trainer):
         """Rehydrate local counters after algorithm/client construction completes."""

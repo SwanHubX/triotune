@@ -78,7 +78,7 @@ def render_evaluation(items):
         return items[0].rendered
     return yaml.safe_dump(
         {"benchmark": [item.name for item in items],
-         "output_dir": str(Path(items[0].config.output_dir).parent),
+         "output_dir": str(Path(items[0].config.output_dir).expanduser().resolve().parent),
          **({"continue_on_error": True} if items[0].continue_on_error else {}),
          "evaluations": {item.name: yaml.safe_load(item.rendered) for item in items}},
         sort_keys=False, allow_unicode=True,

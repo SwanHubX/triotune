@@ -32,7 +32,7 @@ from ..utils.dataloader import (
     planned_update_total,
     validate_iterable_replay,
 )
-from ..utils.lifecycle import RunReporter
+from ..utils.lifecycle import FirstUpdateStatus, RunReporter, first_update_step
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
 from ..utils.terminal import (
@@ -115,27 +115,6 @@ class SFTTrainer:
         )
         self._sampler_checkpoint = SamplerCheckpoint.from_config(self._checkpoint.config, "sft")
         self._checkpoint.bind_loop()
-        self._client = self._checkpoint.create_client(
-            trio.ServiceClient(**self._checkpoint.config.session_kwargs()),
-            base_model=self.model, rank=lora_rank, seed=self.args.seed,
-        )
-        self._tokenizer = self._client.get_tokenizer()
-        self._objective = BuiltinPyTrioObjective(LossSpec("cross_entropy"))
-        self.state = SFTState()
-        self._last_eval_step: int | None = None
-        self._train_tokens = 0
-        dataset_provenance = dataset_provenance_metadata(train_dataset, eval_dataset)
-        self._metrics_api = MetricsAPI.from_config(
-            self.args,
-            default_name=f"{self.model.rsplit('/', 1)[-1]}-sft",
-            metadata={
-                "model": self.model,
-                "lora_rank": lora_rank,
-                "dataset_provenance": dataset_provenance,
-            },
-            logging_steps=self.args.logging_steps,
-            defer_start=True,
-        )
         self._artifacts = RunArtifacts(
             "sft",
             self.args,
@@ -144,20 +123,42 @@ class SFTTrainer:
             train_dataset=self.train_dataset,
             eval_dataset=self.eval_dataset,
         )
-        self._run_reporter = RunReporter(
-            "sft",
-            self.args,
-            model=self.model,
-            lora_rank=lora_rank,
-            train_dataset=self.train_dataset,
-            eval_dataset=self.eval_dataset,
-            artifacts=self._artifacts,
-        )
+        with self._artifacts.preparing():
+            self._client = self._checkpoint.create_client(
+                trio.ServiceClient(**self._checkpoint.config.session_kwargs()),
+                base_model=self.model, rank=lora_rank, seed=self.args.seed,
+            )
+            self._tokenizer = self._client.get_tokenizer()
+            self._objective = BuiltinPyTrioObjective(LossSpec("cross_entropy"))
+            self.state = SFTState()
+            self._last_eval_step: int | None = None
+            self._train_tokens = 0
+            dataset_provenance = dataset_provenance_metadata(train_dataset, eval_dataset)
+            self._metrics_api = MetricsAPI.from_config(
+                self.args,
+                default_name=f"{self.model.rsplit('/', 1)[-1]}-sft",
+                metadata={
+                    "model": self.model,
+                    "lora_rank": lora_rank,
+                    "dataset_provenance": dataset_provenance,
+                },
+                logging_steps=self.args.logging_steps,
+                defer_start=True,
+            )
+            self._run_reporter = RunReporter(
+                "sft",
+                self.args,
+                model=self.model,
+                lora_rank=lora_rank,
+                train_dataset=self.train_dataset,
+                eval_dataset=self.eval_dataset,
+                artifacts=self._artifacts,
+            )
 
-        self._checkpoint.restore(self)
-        # Reserve submission indices independently of asynchronously collected
-        # results. Restarts begin at the last acknowledged optimizer count.
-        self._submitted_optimizer_steps = self.state.optimizer_steps
+            self._checkpoint.restore(self)
+            # Reserve submission indices independently of asynchronously collected
+            # results. Restarts begin at the last acknowledged optimizer count.
+            self._submitted_optimizer_steps = self.state.optimizer_steps
 
     def set_result_path(self, path: str) -> None:
         """Select an explicit result JSON destination before training starts."""
@@ -314,6 +315,7 @@ class SFTTrainer:
     # One optimizer update
     # ------------------------------------------------------------------
 
+    @first_update_step("Preparing the first training update")
     async def step(self, rows: Sequence[Mapping[str, Any]]) -> dict[str, float]:
         """Submit one batch and wait for it; train() pipelines multiple batches."""
         self._ensure_run_started()
@@ -490,6 +492,7 @@ class SFTTrainer:
     async def close(self) -> None:
         """Finalize metrics and artifacts for callers driving individual steps."""
 
+        self._artifacts.release_reservation()
         self._metrics_api.finish()
         self._artifacts.finish(
             self.state,
@@ -519,26 +522,27 @@ class SFTTrainer:
     async def train(self, *, stop_after_step: int | None = None) -> SFTState:
         """Train to the configured target while bounding outstanding batches."""
 
-        if self.train_dataset is None:
-            raise ValueError("train_dataset is required for train().")
-        if (
-            hasattr(self.train_dataset, "__len__")
-            and len(self.train_dataset) == 0
-            and (self.args.epochs is not None or self.args.max_steps is not None)
-        ):
-            raise ValueError("SFT training dataset is empty.")
-        sized_random_access = is_sized_random_access(self.train_dataset)
-        stream_replay = validate_iterable_replay(
-            self.train_dataset,
-            epochs=self.args.epochs,
-            max_steps=self.args.max_steps,
-            state=self.state,
-            checkpoint_enabled=self._checkpoint.enabled,
-            stop_after_step=stop_after_step,
-            algorithm="SFT",
-        )
-        limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
-        self._ensure_run_started()
+        with self._artifacts.preparing():
+            if self.train_dataset is None:
+                raise ValueError("train_dataset is required for train().")
+            if (
+                hasattr(self.train_dataset, "__len__")
+                and len(self.train_dataset) == 0
+                and (self.args.epochs is not None or self.args.max_steps is not None)
+            ):
+                raise ValueError("SFT training dataset is empty.")
+            sized_random_access = is_sized_random_access(self.train_dataset)
+            stream_replay = validate_iterable_replay(
+                self.train_dataset,
+                epochs=self.args.epochs,
+                max_steps=self.args.max_steps,
+                state=self.state,
+                checkpoint_enabled=self._checkpoint.enabled,
+                stop_after_step=stop_after_step,
+                algorithm="SFT",
+            )
+            limit, paused = training_limit(self.args, self.state.global_step, stop_after_step)
+            self._ensure_run_started()
         self._checkpoint.begin()
         self._checkpoint.in_train_loop = True
         replay_batches = sized_random_access and len(self.train_dataset) > 0
@@ -563,12 +567,16 @@ class SFTTrainer:
         submitted = self.state.global_step
         read_cursor = self.state.data_cursor
         initial_step, initial_tokens = self.state.global_step, self._train_tokens
+        first_update = FirstUpdateStatus(
+            self._run_reporter, lambda: self.state.global_step, initial_step
+        )
         clock = [time.perf_counter()] * 2
 
         def report(task: asyncio.Task[dict[str, float]]) -> None:
             """Advance terminal progress after a successful batch task."""
 
             if not task.cancelled() and task.exception() is None:
+                first_update.cancel()
                 metrics = task.result()
                 progress.update(1)
                 write_step_progress(
@@ -625,6 +633,8 @@ class SFTTrainer:
                     rows = item
                     previous_cursor = None
                 submitted += 1
+                if submitted == initial_step + 1:
+                    first_update.start("Preparing and submitting the first training batch")
                 previous = await self._submit_step(
                     rows,
                     submitted,
@@ -635,6 +645,8 @@ class SFTTrainer:
                 )
                 previous.add_done_callback(report)
                 pending.append(previous)
+                if submitted == initial_step + 1:
+                    first_update.update("Waiting for the first training update")
                 # Keep committed row accounting exact while the async result is
                 # pending. Epoch boundaries must not include speculative reads.
                 if self.args.epochs is not None or self._checkpoint.enabled:
@@ -704,6 +716,7 @@ class SFTTrainer:
                 self._checkpoint.publish(self)
             self._metrics_api.finish(flush=not paused)
         except BaseException as error:
+            first_update.cancel()
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
@@ -722,6 +735,7 @@ class SFTTrainer:
             )
             raise
         finally:
+            await first_update.close()
             self._checkpoint.end()
             progress.close()
         self._artifacts.finish(

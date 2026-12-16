@@ -8,6 +8,12 @@ Start with the run directory to see which settings took effect, where the run st
 
 Triotune creates a directory under `output/<algorithm>/<run-id>/`, relative to the working directory. An explicit `output.output_dir` selects the exact run directory and requires it to be empty. [CLI reference](../interfaces/cli.md)
 
+SFT, DPO, OPD, PPO-family and AgentRL training report their first update, including direct trainer step calls. If the update takes longer, the English status repeats approximately every 30 seconds until it completes. Status messages go to stderr. Standalone evaluation and inference do not emit training update status.
+
+In YAML, `output.output_dir` and `output.root_dir` are relative to the configuration file. The CLI `--output-dir` is relative to the working directory. Earlier SFT versions resolved YAML output paths from the working directory, so check existing configurations when upgrading. `--print-config` displays resolved absolute paths; an automatically allocated run ID is generated when training starts.
+
+An explicit run directory is checked and reserved before creating a remote training client. If it already contains files, select a new empty `--output-dir` or configure `output.root_dir` to allocate a directory automatically. To resume training, also supply the checkpoint with `--resume-from`. If a process is forcibly terminated before writing its run record, `.triotune-run.lock` may remain. After confirming no process is using the directory, remove that reservation file and inspect any remaining contents. Python API users should call the trainer's `close()` if they create a trainer but do not train.
+
 | File | What to look for |
 | --- | --- |
 | run.json | Run status, model, package versions, and progress. Look here first after a pause or failure. |

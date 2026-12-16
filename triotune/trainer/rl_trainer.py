@@ -37,7 +37,7 @@ from ..utils.dataloader import (
     validate_iterable_replay,
 )
 from ..utils.exception_compat import add_exception_note
-from ..utils.lifecycle import RunReporter
+from ..utils.lifecycle import FirstUpdateStatus, RunReporter, first_update_step
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
 from ..utils.terminal import (
@@ -277,79 +277,80 @@ class PPOTrainer:
 
         # Create the actor client and tokenizer lazily so construction remains
         # side-effect free for configuration and dependency-injection tests.
-        if self._client is None:
-            if self._service is None:
-                self._service = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
-            self._client = await self._checkpoint.create_client_async(
-                self._service,
-                base_model=self.model,
-                rank=self.lora_rank,
-                seed=self.args.seed,
-            )
-        if self._tokenizer is None:
-            # The SDK exposes no asynchronous tokenizer getter, so keep this
-            # blocking call off the event loop.
-            self._tokenizer = await asyncio.to_thread(self._client.get_tokenizer)
-
-        # The built-in critic is a separate LoRA run with its own optimizer and
-        # random seed; an injected critic remains fully owned by the caller.
-        if self._owns_critic:
-            token_ids = self.args.critic_token_ids
-            if token_ids is None:
-                markers = [
-                    self._tokenizer.encode(text, add_special_tokens=False)
-                    for text in ("1", "0")
-                ]
-                if any(len(ids) != 1 for ids in markers) or markers[0] == markers[1]:
-                    raise ValueError(
-                        "Set critic_token_ids to two distinct existing single-token markers."
-                    )
-                token_ids = (int(markers[0][0]), int(markers[1][0]))
-            if self._critic_client is None:
+        with self._artifacts.preparing():
+            if self._client is None:
                 if self._service is None:
                     self._service = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
-                self._critic_client = await self._checkpoint.create_client_async(
+                self._client = await self._checkpoint.create_client_async(
                     self._service,
-                    component="critic",
                     base_model=self.model,
-                    rank=self.args.critic_lora_rank or self.lora_rank,
-                    seed=None if self.args.seed is None else self.args.seed + 1,
+                    rank=self.lora_rank,
+                    seed=self.args.seed,
                 )
-            if self._critic_client is self._client:
-                raise ValueError(
-                    "Actor and critic must use independent training clients."
-                )
-            self.critic = PyTRIOCritic(
-                self._critic_client,
-                self._checkpoint.config,
-                token_ids,
-                total_steps=self._checkpoint.optimizer_horizons["critic"],
-            )
+            if self._tokenizer is None:
+                # The SDK exposes no asynchronous tokenizer getter, so keep this
+                # blocking call off the event loop.
+                self._tokenizer = await asyncio.to_thread(self._client.get_tokenizer)
 
-        # Actor and critic remain independent training clients, but one PPO
-        # experiment owns one metric run with component-specific namespaces.
-        name = self.args.run_name or f"{self.model.rsplit('/', 1)[-1]}-ppo-family"
-        self._metrics = MetricsAPI.from_config(
-            self.args,
-            default_name=name,
-            metadata={
-                "model": self.model,
-                "lora_rank": self.lora_rank,
-                "components": ["actor", "critic"] if self._owns_critic else ["actor"],
-                "dataset_provenance": dataset_provenance_metadata(
-                    self.train_dataset, self.eval_dataset
-                ),
-            },
-            logging_steps=self.args.logging_steps,
-            defer_start=True,
-        )
-        self._actor = PPOActor(
-            self._client,
-            self.args,
-            self.algorithm_plan,
-            total_steps=self._checkpoint.optimizer_horizons["actor"],
-        )
-        self._checkpoint.restore(self)
+            # The built-in critic is a separate LoRA run with its own optimizer and
+            # random seed; an injected critic remains fully owned by the caller.
+            if self._owns_critic:
+                token_ids = self.args.critic_token_ids
+                if token_ids is None:
+                    markers = [
+                        self._tokenizer.encode(text, add_special_tokens=False)
+                        for text in ("1", "0")
+                    ]
+                    if any(len(ids) != 1 for ids in markers) or markers[0] == markers[1]:
+                        raise ValueError(
+                            "Set critic_token_ids to two distinct existing single-token markers."
+                        )
+                    token_ids = (int(markers[0][0]), int(markers[1][0]))
+                if self._critic_client is None:
+                    if self._service is None:
+                        self._service = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
+                    self._critic_client = await self._checkpoint.create_client_async(
+                        self._service,
+                        component="critic",
+                        base_model=self.model,
+                        rank=self.args.critic_lora_rank or self.lora_rank,
+                        seed=None if self.args.seed is None else self.args.seed + 1,
+                    )
+                if self._critic_client is self._client:
+                    raise ValueError(
+                        "Actor and critic must use independent training clients."
+                    )
+                self.critic = PyTRIOCritic(
+                    self._critic_client,
+                    self._checkpoint.config,
+                    token_ids,
+                    total_steps=self._checkpoint.optimizer_horizons["critic"],
+                )
+
+            # Actor and critic remain independent training clients, but one PPO
+            # experiment owns one metric run with component-specific namespaces.
+            name = self.args.run_name or f"{self.model.rsplit('/', 1)[-1]}-ppo-family"
+            self._metrics = MetricsAPI.from_config(
+                self.args,
+                default_name=name,
+                metadata={
+                    "model": self.model,
+                    "lora_rank": self.lora_rank,
+                    "components": ["actor", "critic"] if self._owns_critic else ["actor"],
+                    "dataset_provenance": dataset_provenance_metadata(
+                        self.train_dataset, self.eval_dataset
+                    ),
+                },
+                logging_steps=self.args.logging_steps,
+                defer_start=True,
+            )
+            self._actor = PPOActor(
+                self._client,
+                self.args,
+                self.algorithm_plan,
+                total_steps=self._checkpoint.optimizer_horizons["actor"],
+            )
+            self._checkpoint.restore(self)
 
     async def _ensure_run_started(
         self,
@@ -442,6 +443,7 @@ class PPOTrainer:
     # Rollout-batch preparation and actor/critic optimization
     # ------------------------------------------------------------------
 
+    @first_update_step("Preparing the first policy training update")
     async def step(
         self,
         trajectories: list[Trajectory],
@@ -803,6 +805,7 @@ class PPOTrainer:
     ) -> None:
         """Finish the experiment reporter; injected critics retain ownership."""
 
+        self._artifacts.release_reservation()
         if self._metrics is not None:
             # Reporter shutdown remains on the main thread because some
             # backends restore process-level signal handlers when they finish.
@@ -1409,6 +1412,7 @@ class PPOTrainer:
         self._checkpoint.bind_loop()
         started = time.perf_counter()
         progress = None
+        first_update = None
         try:
             async_rollouts, prefetch_capacity, max_staleness = (
                 self._rollout_schedule
@@ -1467,6 +1471,14 @@ class PPOTrainer:
             )
             if self._checkpoint.evaluation_due(self, self._last_eval_step):
                 await self.evaluate()
+            planned_total = planned_update_total(self.args, self.train_dataset)
+            if (limit is None or initial_step < limit) and (
+                planned_total is None or initial_step < planned_total
+            ):
+                first_update = FirstUpdateStatus(
+                    self._run_reporter, lambda: self.state.global_step, initial_step
+                )
+                first_update.start("Preparing the first rollout and training update")
             if async_rollouts:
                 replayable = (
                     hasattr(self.train_dataset, "__len__")
@@ -1687,6 +1699,8 @@ class PPOTrainer:
             self._checkpoint.publish(self)
             await self.close(flush=not paused, finalize_artifacts=False)
         except BaseException as error:
+            if first_update is not None:
+                first_update.cancel()
             try:
                 await self.close(
                     state="crashed",
@@ -1716,6 +1730,8 @@ class PPOTrainer:
             )
             raise
         finally:
+            if first_update is not None:
+                await first_update.close()
             self._checkpoint.end()
             if progress is not None:
                 progress.close()
