@@ -12,6 +12,7 @@ from uuid import uuid4
 
 import pytrio
 
+from ...api.tokenizer_api import load_tokenizer
 from ...agentrl.runtime.sampling import PyTRIOAgentSampler, SamplingSnapshot
 from ...api.client_api import call_async
 from ..exception_compat import add_exception_note
@@ -195,5 +196,5 @@ async def open_policy(model, sampling, *, service_factory=None, service_session=
             except Exception as startup_error:
                 add_exception_note(error, f"Sampler startup also failed: {startup_error}")
             raise
-        tokenizer = sampler.get_tokenizer()
+        tokenizer = load_tokenizer(sampler, model.trust_remote_code)
         yield PolicySession(sampler, tokenizer, sampling)

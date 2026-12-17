@@ -14,7 +14,7 @@ from ...dataset.registry import load_dataset_registry
 from ...dataset.sources import _resolve_config
 from ...cli.agent import OPTIONS as AGENT_OPTIONS
 from ...cli.config import (
-    PYTRIO_OPTION_ROUTES, _config_path, _resolve_file_paths, _set_nested,
+    PYTRIO_OPTION_ROUTES, _boolean, _config_path, _resolve_file_paths, _set_nested,
     apply_overrides, load_settings, pytrio_option_help, render_config,
 )
 from ...cli.rl import factory_spec
@@ -30,6 +30,7 @@ _OPTIONS = {
     "task_type": (str, ("task_type",), "text or agent (default: text)"),
     "model_source": (str, ("model", "source"), "base or checkpoint (inferred if omitted)"),
     "base_model": (str, ("model", "base_model"), "PyTRIO base model ID, also required with a checkpoint"),
+    "trust_remote_code": (_boolean, ("model", "trust_remote_code"), "Allow or reject custom tokenizer code (default: SDK behavior)"),
     "checkpoint": (str, ("model", "checkpoint"), "trio:// sampler checkpoint URI"),
     "dataset": (str, ("dataset", "source"), "Local dataset, Hub ID, or registered alias"),
     "dataset_split": (str, ("dataset", "split"), "Dataset split; required for generic evaluation"),
@@ -58,9 +59,12 @@ class ModelSource:
     base_model: str
     checkpoint: str | None = None
     source: str | None = None
+    trust_remote_code: bool | None = None
 
     def __post_init__(self):
         _non_empty_string("model.base_model", self.base_model)
+        if self.trust_remote_code is not None and type(self.trust_remote_code) is not bool:
+            raise ValueError("model.trust_remote_code must be boolean or None.")
         expected = "base" if self.checkpoint is None else "checkpoint"
         if self.source is not None and self.source != expected:
             raise ValueError(f"model.source must be {expected!r} for the supplied model options.")

@@ -72,6 +72,7 @@ def _sample_value(action, *, algorithm=None):
         "eval_before_train",
         "eval_after_train",
         "record_histograms",
+        "trust_remote_code",
     }:
         return "true"
     if destination == "max_length":

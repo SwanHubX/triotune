@@ -21,6 +21,7 @@ from .rl import factory_spec
 _MAX_TASKS = 10
 _OPTIONS = {
     **SESSION_OPTIONS,
+    "trust_remote_code": (bool, ("model", "trust_remote_code"), "Allow or reject custom tokenizer code"),
     "live": (bool, ("live",), "Sample live Agent tasks (default: tokenizer check only)"),
     "limit": (int, ("limit",), f"Maximum tasks to probe, from 1 to {_MAX_TASKS}"),
     "tokenizer": (str, ("tokenizer",), "Override the Hugging Face tokenizer ID or local directory"),
@@ -109,7 +110,10 @@ def _resolve(namespace):
 def _tokenizer_check(config):
     from transformers import AutoTokenizer
 
-    tokenizer = AutoTokenizer.from_pretrained(config.tokenizer or config.model.base_model)
+    kwargs = {} if config.model.trust_remote_code is None else {
+        "trust_remote_code": config.model.trust_remote_code,
+    }
+    tokenizer = AutoTokenizer.from_pretrained(config.tokenizer or config.model.base_model, **kwargs)
     return _check_template(tokenizer, config.agent)
 
 

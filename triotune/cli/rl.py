@@ -42,6 +42,7 @@ TRAIN_OPTIONS = {
     **{key: (str, route) for key, route in PYTRIO_OPTION_ROUTES.items()},
     "base_model": (str, ("model", "name")),
     "lora_rank": (int, ("model", "lora_rank")),
+    "trust_remote_code": (bool, ("model", "trust_remote_code")),
     "batch_size": (int, ("training", "batch_size")),
     "max_steps": (int, ("training", "max_steps")),
     "epochs": (_positive_int, ("training", "epochs")),

@@ -225,6 +225,9 @@ class ModelConfig:
         lora_rank (`int`, default `32`):
             Rank of the trainable LoRA adapter. Larger ranks increase adapter
             capacity and remote training cost. The value must be positive.
+        trust_remote_code (`bool` or `None`, default `None`):
+            Allow or reject custom tokenizer code for all models in the experiment,
+            including references and teachers. ``None`` retains SDK behavior.
 
     Model placement, numerical precision, sharding and device topology are not
     represented here because the PyTRIO service owns those decisions.
@@ -232,11 +235,14 @@ class ModelConfig:
 
     name: str | None = None
     lora_rank: int = 32
+    trust_remote_code: bool | None = None
 
     def __post_init__(self) -> None:
         if self.name is not None:
             _non_empty_string("model.name", self.name)
         _integer("model.lora_rank", self.lora_rank, minimum=1)
+        if self.trust_remote_code is not None and type(self.trust_remote_code) is not bool:
+            raise ValueError("model.trust_remote_code must be boolean or None.")
 
 
 @dataclass(slots=True, init=False)

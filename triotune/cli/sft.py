@@ -69,6 +69,11 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser.add_argument("--base-model", default=argparse.SUPPRESS)
     parser.add_argument("--lora-rank", type=int, default=argparse.SUPPRESS)
     parser.add_argument(
+        "--trust-remote-code", type=_boolean, metavar="{true,false}",
+        default=argparse.SUPPRESS,
+        help="Allow or reject execution of custom tokenizer code (default: SDK behavior).",
+    )
+    parser.add_argument(
         "--train-dataset",
         action="append",
         default=argparse.SUPPRESS,

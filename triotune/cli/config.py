@@ -68,6 +68,7 @@ SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     **PYTRIO_OPTION_ROUTES,
     "base_model": ("model", "name"),
     "lora_rank": ("model", "lora_rank"),
+    "trust_remote_code": ("model", "trust_remote_code"),
     "dataset": ("train_dataset", "path"),
     "train_dataset": ("data", "train_dataset"),
     "dataset_split": ("train_dataset", "split"),
