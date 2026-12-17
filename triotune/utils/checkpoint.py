@@ -19,6 +19,8 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any
 
+from pytrio import PyTrioError
+
 from ..api.cli_args import BaseTrainerConfig, CheckpointConfig, ResourceMetadata
 from ..api.client_api import call, call_async
 from .dataloader import (
@@ -959,14 +961,34 @@ class TrainingCheckpoint:
     def create_client(self, service, **kwargs):
         method, options = self._client_request("actor", kwargs)
         self._check_sampler_factory(service, method)
-        if method == "create_lora_training_client":
-            return service.create_lora_training_client(**options)
-        return call(service, method, **options)
+        try:
+            if method == "create_lora_training_client":
+                return service.create_lora_training_client(**options)
+            return call(service, method, **options)
+        except PyTrioError as error:
+            self._attach_client_error_context(error, "actor", kwargs)
+            raise
 
     async def create_client_async(self, service, *, component="actor", **kwargs):
         method, options = self._client_request(component, kwargs)
         self._check_sampler_factory(service, method, asynchronous=True)
-        return await call_async(service, method, **options)
+        try:
+            return await call_async(service, method, **options)
+        except PyTrioError as error:
+            self._attach_client_error_context(error, component, kwargs)
+            raise
+
+    @staticmethod
+    def _attach_client_error_context(error, component, kwargs):
+        """Keep SDK diagnostics and add the requested model/rank on rejection."""
+        error.details = {
+            **error.details,
+            "triotune_training_request": {
+                "component": component,
+                "model": kwargs.get("base_model"),
+                "rank": kwargs.get("rank"),
+            },
+        }
 
     def _check_sampler_factory(self, service, method, *, asynchronous=False):
         if not self.weights_uri or method != "create_training_client_from_state":
