@@ -49,7 +49,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        pytrio-version: ['0.2.9', '0.2.10', '0.2.11', '0.2.12', 'latest']
+        pytrio-version: ['0.2.9', '0.2.10', '0.2.11', '0.2.12', '0.2.13', 'latest']
     env:
       UV_DEFAULT_INDEX: https://pypi.org/simple
 
@@ -113,10 +113,21 @@ jobs:
       - name: Install and inspect wheel outside the repository
         run: |
           python -m venv "$RUNNER_TEMP/triotune-wheel-test"
-          "$RUNNER_TEMP/triotune-wheel-test/bin/python" -m pip install dist/triotune-*.whl
+          "$RUNNER_TEMP/triotune-wheel-test/bin/python" -m pip install \
+            dist/triotune-*.whl 'pytrio==0.2.13'
           "$RUNNER_TEMP/triotune-wheel-test/bin/python" -m pip check
           cd "$RUNNER_TEMP"
-          "$RUNNER_TEMP/triotune-wheel-test/bin/python" -c \
-            "from importlib.metadata import metadata, version; import triotune, triotune.cli, pytrio; requirements = metadata('triotune').get_all('Requires-Dist'); assert 'pytrio>=0.2.9' in requirements; print(triotune.__name__, version('pytrio'))"
+          "$RUNNER_TEMP/triotune-wheel-test/bin/python" - <<'PY'
+          from importlib.metadata import metadata, version
+
+          import pytrio
+          import triotune
+          import triotune.cli
+
+          requirements = metadata("triotune").get_all("Requires-Dist")
+          assert "pytrio>=0.2.9" in requirements
+          assert version("pytrio") == "0.2.13"
+          print(triotune.__name__, version("pytrio"))
+          PY
           "$RUNNER_TEMP/triotune-wheel-test/bin/triotune" --help
           "$RUNNER_TEMP/triotune-wheel-test/bin/triotune" sft --help

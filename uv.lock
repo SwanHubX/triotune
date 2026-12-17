@@ -3326,7 +3326,7 @@ wheels = [
 
 [[package]]
 name = "pytrio"
-version = "0.2.12"
+version = "0.2.13"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -3342,9 +3342,9 @@ dependencies = [
     { name = "tomli", version = "2.4.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
     { name = "transformers" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/35/22/2fd7b827db42748ea1a2af8ce33902e140ca87320d13815160ac31063eac/pytrio-0.2.12.tar.gz", hash = "sha256:8a4b751d3095636b88bb740487bb97995a4e0d0100545b421b9cc3d1c97de490", size = 146338, upload-time = "2026-12-09T11:18:44.306Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4e/e8/795ba511c41e3fb4709e22025ad121db9349017de0c350266235724b6b87/pytrio-0.2.13.tar.gz", hash = "sha256:2082a8a49f51035922dd75335751ece9d84b1a6416f661185b4d875dcc34cee3", size = 147261, upload-time = "2026-12-17T09:19:57.782Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/27/ca/201ffcbffeb04cc58182923e5fb4902aab072bfc02974830442940db8ab6/pytrio-0.2.12-py3-none-any.whl", hash = "sha256:2bcfb380697bf7520c23b17a282302dc03d832a067d876c57dc20b2fe53bac88", size = 214399, upload-time = "2026-12-09T11:18:42.98Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/a8/3354ab075a580e5f242bcb186702300d753925358312962042e087b20835/pytrio-0.2.13-py3-none-any.whl", hash = "sha256:bd998112462283c045b2afc08460e59e55ce782c94b4d89fa1a42eb1f61d70ee", size = 215297, upload-time = "2026-12-17T09:19:56.364Z" },
 ]
 
 [[package]]

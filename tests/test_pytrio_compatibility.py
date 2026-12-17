@@ -121,6 +121,108 @@ class PyTrioCompatibilityTests(unittest.TestCase):
         ):
             self.assertIsNotNone(getattr(pytrio, name, None), name)
 
+    def test_pytrio_0213_capability_query_and_image_logprob_contract(self) -> None:
+        if Version(version("pytrio")) < Version("0.2.13"):
+            self.skipTest("This public API contract is specific to PyTRIO 0.2.13.")
+
+        self.assertTrue(callable(pytrio.ServiceClient.get_server_capabilities))
+        self.assertTrue(callable(pytrio.ServiceClient.get_server_capabilities_async))
+        for name in ("ImageChunk", "ModelInput"):
+            self.assertIsNotNone(getattr(pytrio, name, None), name)
+
+        encoded_text = pytrio.types.EncodedTextChunk(tokens=[11, 12])
+        image = pytrio.ImageChunk(data=b"image-bytes", format="png", expected_tokens=2)
+        model_input = pytrio.ModelInput(chunks=[encoded_text, image])
+
+        self.assertTrue(model_input.has_images)
+        self.assertEqual(len(model_input), 4)
+        with self.assertRaisesRegex(ValueError, "image chunks"):
+            model_input.to_ints()
+
+        response = pytrio.types.SampleResponse(
+            sequences=[pytrio.types.SampleSequence(
+                stop_reason="stop",
+                tokens=[13],
+                logprobs=[-0.1],
+            )],
+            prompt_logprobs=[None, -0.2, None],
+            topk_prompt_logprobs=[None, [(12, -0.2)], None],
+        )
+        self.assertIsNone(response.prompt_logprobs[0])
+        self.assertEqual(response.prompt_logprobs[1], -0.2)
+        self.assertIsNone(response.prompt_logprobs[-1])
+        self.assertIsNone(response.topk_prompt_logprobs[0])
+        self.assertIsNone(response.topk_prompt_logprobs[-1])
+
+    def test_pytrio_0213_training_batch_planner_splits_with_global_totals(self) -> None:
+        if Version(version("pytrio")) < Version("0.2.13"):
+            self.skipTest("Automatic training batch planning is specific to PyTRIO 0.2.13.")
+
+        from pytrio.client.training_batch import plan_training_batch
+        from pytrio.errors.base import ValidationError
+        from pytrio.model.limits import TrainingLimits
+
+        def datum(tokens):
+            return pytrio.Datum(
+                model_input=pytrio.ModelInput.from_ints(tokens),
+                loss_fn_inputs={
+                    "target_tokens": pytrio.types.TensorData(
+                        data=tokens,
+                        dtype="int64",
+                        shape=[len(tokens)],
+                    )
+                },
+            )
+
+        samples = [datum([1, 2]), datum([3]), datum([4])]
+        by_batch_size = plan_training_batch(
+            samples,
+            loss_fn="cross_entropy",
+            auto_shift=False,
+            limits=TrainingLimits(
+                max_batch_size=2,
+                max_tokens_per_request=10,
+                max_seq_len=2,
+            ),
+            tokenizer_vocab_size=20,
+        )
+        self.assertEqual([len(chunk.samples) for chunk in by_batch_size.chunks], [2, 1])
+        self.assertEqual(by_batch_size.totals.total_samples, 3)
+        self.assertEqual(by_batch_size.totals.total_active_tokens, 4)
+        flattened_tokens = [
+            sample.model_input.to_ints()
+            for chunk in by_batch_size.chunks
+            for sample in chunk.samples
+        ]
+        self.assertEqual(flattened_tokens, [[1, 2], [3], [4]])
+
+        by_token_limit = plan_training_batch(
+            [datum([1, 2]), datum([3, 4]), datum([5])],
+            loss_fn="cross_entropy",
+            auto_shift=False,
+            limits=TrainingLimits(
+                max_batch_size=10,
+                max_tokens_per_request=3,
+                max_seq_len=2,
+            ),
+            tokenizer_vocab_size=20,
+        )
+        self.assertEqual([chunk.input_tokens for chunk in by_token_limit.chunks], [2, 3])
+        self.assertEqual(by_token_limit.totals.total_samples, 3)
+
+        with self.assertRaisesRegex(ValidationError, "max_seq_len"):
+            plan_training_batch(
+                [datum([1, 2, 3])],
+                loss_fn="cross_entropy",
+                auto_shift=False,
+                limits=TrainingLimits(
+                    max_batch_size=10,
+                    max_tokens_per_request=10,
+                    max_seq_len=2,
+                ),
+                tokenizer_vocab_size=20,
+            )
+
     def test_service_client_training_factories(self) -> None:
         for name in (
             "create_lora_training_client",
@@ -131,6 +233,10 @@ class PyTrioCompatibilityTests(unittest.TestCase):
             "create_training_client_from_state_with_optimizer_async",
         ):
             self.assertTrue(callable(getattr(pytrio.ServiceClient, name, None)), name)
+
+    def test_sampling_client_operations(self) -> None:
+        for name in ("sample", "sample_async", "compute_logprobs", "compute_logprobs_async"):
+            self.assertTrue(callable(getattr(pytrio.SamplingClient, name, None)), name)
 
     def test_training_client_operations(self) -> None:
         for name in (
