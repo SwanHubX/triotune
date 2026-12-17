@@ -22,6 +22,8 @@ Set output.add_version: false to use an exact directory; it must be empty. Each 
 
 SFT, DPO, OPD, PPO-family and AgentRL training report their first update, including direct trainer step calls. If the update takes longer, the English status repeats approximately every 30 seconds until it completes. Status messages go to stderr. Standalone evaluation and inference do not emit training update status.
 
+Each completed training step also prints `step_tokens`, the model-input tokens processed for that update, alongside `train_tokens_total`, the cumulative count. PPO-family counts include actor and critic training work; Agent PPO-family and Agent OPD use the same per-update metric profiles. CLI progress and direct Python trainer `step()` calls report these values to stderr.
+
 In YAML, output.output_dir is relative to the configuration file. The CLI --output-dir is relative to the working directory. Earlier SFT versions resolved YAML output paths from the working directory, so check existing configurations when upgrading. --print-config displays resolved absolute paths.
 
 Run directories are checked and reserved before creating a remote training client. If an exact directory already contains files, select an empty directory or enable output.add_version. To resume training, also supply the checkpoint with --resume-from. A forced termination may leave .triotune-run.lock; remove it only after confirming no process is using the directory. Python API users should call close() if they create a trainer but do not train.

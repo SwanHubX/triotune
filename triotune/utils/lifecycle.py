@@ -30,6 +30,7 @@ from .terminal import (
     PPO_TRAIN_FIELDS,
     SFT_TRAIN_FIELDS,
     format_progress_metrics,
+    progress_metric_line,
 )
 
 _SENSITIVE_OPTIONS = {
@@ -307,6 +308,7 @@ class RunReporter:
         step: int,
         total: int | None,
         metrics: Mapping[str, object],
+        terminal: bool = False,
     ) -> None:
         """Write one completed step, suppressing duplicate progress callbacks.
 
@@ -331,6 +333,11 @@ class RunReporter:
         else:
             fields = PPO_TRAIN_FIELDS
         selected = format_progress_metrics(metrics, fields)
+        if terminal and selected:
+            total_text = "?" if total is None else str(total)
+            self._write(
+                f"step {step}/{total_text} {progress_metric_line(selected)}"
+            )
         logger = getattr(self.artifacts, "log_step", None)
         if callable(logger):
             try:

@@ -914,6 +914,7 @@ class OPDTrainer:
                     step=self.state.global_step,
                     total=self.args.max_steps,
                     metrics=result.metrics,
+                    terminal=not self._checkpoint.in_train_loop,
                 )
             return result
         finally:

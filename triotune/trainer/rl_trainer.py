@@ -810,6 +810,7 @@ class PPOTrainer:
                 step=self.state.global_step,
                 total=self.args.max_steps,
                 metrics=self.state.metrics,
+                terminal=not self._checkpoint.in_train_loop,
             )
         return self.state.metrics
 

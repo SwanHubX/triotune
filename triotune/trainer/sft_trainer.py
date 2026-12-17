@@ -333,6 +333,7 @@ class SFTTrainer:
             step=self.state.global_step,
             total=planned_update_total(self.args, self.train_dataset),
             metrics=metrics,
+            terminal=not self._checkpoint.in_train_loop,
         )
         return metrics
 

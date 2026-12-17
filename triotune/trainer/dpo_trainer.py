@@ -609,6 +609,7 @@ class DPOTrainer:
             step=self.state.global_step,
             total=planned_update_total(self.args, self.train_dataset),
             metrics=result.metrics,
+            terminal=not self._checkpoint.in_train_loop,
         )
         return result
 

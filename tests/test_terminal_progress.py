@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import Mock
 
 from triotune.utils.terminal import (
+    AGENT_OPD_TRAIN_FIELDS,
     AGENT_PPO_TRAIN_FIELDS,
     DPO_TRAIN_FIELDS,
     OPD_TRAIN_FIELDS,
@@ -19,6 +20,22 @@ from triotune.utils.terminal import (
 
 
 class TerminalProgressTests(unittest.TestCase):
+    def test_each_training_profile_displays_per_step_token_count(self):
+        profiles = (
+            SFT_TRAIN_FIELDS,
+            DPO_TRAIN_FIELDS,
+            PPO_TRAIN_FIELDS,
+            OPD_TRAIN_FIELDS,
+            AGENT_PPO_TRAIN_FIELDS,
+            AGENT_OPD_TRAIN_FIELDS,
+        )
+        for fields in profiles:
+            with self.subTest(fields=fields):
+                self.assertEqual(
+                    format_progress_metrics({"usage/train_tokens": 1234}, fields),
+                    {"step_tokens": "1234"},
+                )
+
     def test_sft_train_uses_stable_order_and_metric_specific_precision(self):
         formatted = format_progress_metrics(
             {

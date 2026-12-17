@@ -29,6 +29,7 @@ SFT_TRAIN_FIELDS: tuple[ProgressField, ...] = (
     ("token_acc", "train/token_accuracy", ".4f"),
     ("lr", "train/learning_rate", ".2e"),
     ("grad_norm", ("train/grad_norm", "optim/grad_norm", "grad_norm"), ".4f"),
+    ("step_tokens", ("usage/train_tokens", "train/tokens"), ".0f"),
     ("train_tokens_total", "usage/train_tokens_total", ".0f"),
 )
 SFT_EVAL_FIELDS: tuple[ProgressField, ...] = (
@@ -43,6 +44,7 @@ DPO_TRAIN_FIELDS: tuple[ProgressField, ...] = (
     ("margin", "reward/margin", ".4f"),
     ("lr", ("train/learning_rate", "optim/lr"), ".2e"),
     ("grad_norm", ("train/grad_norm", "optim/grad_norm", "grad_norm"), ".4f"),
+    ("step_tokens", ("usage/train_tokens", "data/tokens"), ".0f"),
     ("train_tokens_total", "usage/train_tokens_total", ".0f"),
 )
 DPO_EVAL_FIELDS: tuple[ProgressField, ...] = (
@@ -62,6 +64,7 @@ PPO_TRAIN_FIELDS: tuple[ProgressField, ...] = (
     ),
     ("lr", "train/learning_rate", ".2e"),
     ("grad_norm", ("train/grad_norm", "optim/grad_norm"), ".4f"),
+    ("step_tokens", ("usage/train_tokens", "train/action_tokens"), ".0f"),
     ("train_tokens_total", "usage/train_tokens_total", ".0f"),
 )
 PPO_EVAL_FIELDS: tuple[ProgressField, ...] = (
@@ -75,6 +78,7 @@ OPD_TRAIN_FIELDS: tuple[ProgressField, ...] = (
     ("reverse_kl", "distill/reverse_kl_sampled", ".4f"),
     ("lr", ("train/learning_rate", "optim/lr"), ".2e"),
     ("grad_norm", ("train/grad_norm", "optim/grad_norm"), ".4f"),
+    ("step_tokens", ("usage/train_tokens", "data/input_tokens"), ".0f"),
     ("train_tokens_total", "usage/train_tokens_total", ".0f"),
 )
 OPD_EVAL_FIELDS: tuple[ProgressField, ...] = (
@@ -91,6 +95,7 @@ AGENT_PPO_TRAIN_FIELDS: tuple[ProgressField, ...] = (
         ("policy/reference_kl_sampled", "policy/update_approx_kl"),
         ".4f",
     ),
+    ("step_tokens", ("usage/train_tokens", "train/action_tokens"), ".0f"),
     ("train_tokens_total", "usage/train_tokens_total", ".0f"),
 )
 AGENT_EVAL_FIELDS: tuple[ProgressField, ...] = (
@@ -101,6 +106,7 @@ AGENT_OPD_TRAIN_FIELDS: tuple[ProgressField, ...] = (
     ("epoch", "train/epoch", ".3f"),
     ("loss", "train/loss", ".4f"),
     ("reverse_kl", "distill/reverse_kl_sampled", ".4f"),
+    ("step_tokens", ("usage/train_tokens", "agent/opd_action_tokens"), ".0f"),
     ("train_tokens_total", "usage/train_tokens_total", ".0f"),
 )
 
