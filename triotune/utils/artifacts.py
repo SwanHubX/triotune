@@ -389,6 +389,8 @@ class RunArtifacts:
         """Resolve the default output root used when output_dir is omitted."""
 
         configured = os.getenv("TRIOTUNE_OUTPUT_DIR", "output")
+        if not configured.strip():
+            raise ValueError("The artifact output root must be a non-empty path.")
         root = Path(configured).expanduser()
         return (root if root.is_absolute() else cwd / root).resolve()
 
