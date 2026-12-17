@@ -259,6 +259,62 @@ class SchedulerTrainingTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(manifest["schedulers"]["actor"]["total_steps"], 12)
             self.assertEqual(manifest["schedulers"]["critic"]["total_steps"], 18)
 
+    async def test_tail_manifest_restores_actual_counts_and_continuous_learning_rates(self):
+        helper = resume_support.ResumeTests()
+        data = [helper.rows("ppo")[0]] * 5
+
+        def config(path, resume=None):
+            args = self.scheduled_config(helper, "ppo", path, "linear", resume=resume)
+            args.batch_size = 2
+            args.num_generations = 2
+            args.epochs = 2
+            args.ppo_n_minibatches = 2
+            args.critic_n_minibatches = 4
+            args.critic_update_epochs = 3
+            args.critic.optimizer.scheduler = SchedulerConfig(type="cosine", min_lr=0.0001)
+            return args
+
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            full_service, split_service = Service(), Service()
+            with patch("pytrio.ServiceClient", return_value=full_service):
+                full = PPOTrainer(args=config(root / "full"), train_dataset=data,
+                                  reward_fn=lambda **kw: kw["row"]["reward"])
+                await full.train()
+            with patch("pytrio.ServiceClient", return_value=split_service):
+                head = PPOTrainer(args=config(root / "split"), train_dataset=data,
+                                  reward_fn=lambda **kw: kw["row"]["reward"])
+                await head.train(stop_after_step=3)
+                manifest = load_training_checkpoint(head.state.checkpoint_manifest_path)
+                self.assertEqual(manifest["state"]["optimizer_steps"], 10)
+                self.assertEqual(manifest["state"]["critic_optimizer_steps"], 30)
+                self.assertEqual(manifest["schedulers"]["actor"]["optimizer_steps"], 10)
+                self.assertEqual(manifest["schedulers"]["critic"]["optimizer_steps"], 30)
+                resumed = PPOTrainer(
+                    args=config(root / "split", head.state.checkpoint_manifest_path),
+                    train_dataset=data, reward_fn=lambda **kw: kw["row"]["reward"],
+                )
+                await resumed.train()
+            self.assertEqual(resumed.state.optimizer_steps, 20)
+            self.assertEqual(resumed.state.critic_optimizer_steps, 60)
+            for index in (0, 1):
+                complete = full_service.clients[index]
+                before, after = split_service.clients[index], split_service.clients[index + 2]
+                self.assertEqual(complete.lrs, before.lrs + after.lrs)
+                helper.assert_client_equal(complete, after)
+                # Configured counts describe an upper bound when tails shrink.
+                self.assertGreater(complete.lrs[-1], 0.0001)
+
+    def test_ppo_train_uri_requires_reliable_optimizer_counts(self):
+        config = PPOConfig(
+            batch_size=4, max_steps=2, ppo_n_minibatches=4,
+            checkpoint={"resume_from": "trio://run/weights/ppo-trainer-step-00000001"},
+        )
+        with patch("pytrio.ServiceClient") as remote:
+            with self.assertRaisesRegex(ValueError, "complete local resume manifest"):
+                PPOTrainer("test-model", config, train_dataset=[{"messages": "hi"}] * 8)
+            remote.assert_not_called()
+
     async def test_sft_pipeline_assigns_distinct_lrs_before_results_complete(self):
         observations, holder = [], {}
 

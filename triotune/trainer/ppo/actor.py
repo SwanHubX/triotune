@@ -4,6 +4,7 @@ Advantage preparation lives in :mod:`trainer.ppo.advantages`; this module
 keeps prompt-group minibatching and remote actor updates.
 """
 
+import math
 from collections.abc import Mapping
 from dataclasses import replace
 
@@ -82,12 +83,18 @@ def minibatches(batch: PreparedBatch, count: int):
     A minibatch is an optimizer update; advantages/proximal policy stay frozen
     across every minibatch and update epoch of the collected rollout batch.
     """
+    if type(count) is not int or count < 1:
+        raise ValueError("ppo_n_minibatches must be a positive integer.")
     groups = {}
     for i, t in enumerate(batch.trajectories):
         if any(batch.masks[i]):
             groups.setdefault(t.comparison_group_id, []).append(i)
-    if count > len(groups):
-        raise ValueError("ppo_n_minibatches must not exceed active prompt groups.")
+    if not groups:
+        raise ValueError(
+            "Actor update has no active prompt groups: "
+            "all masks are zero or the batch is empty."
+        )
+    count = min(count, len(groups))
     units = list(groups.values())
     for chunk in np.array_split(np.arange(len(units)), count):
         indices = [i for unit in chunk for i in units[unit]]
@@ -118,7 +125,9 @@ class PPOActor:
         self.client, self.config = client, config
         self.plan = plan or getattr(config, "algorithm_plan", None)
         self.optimizer_steps = 0
-        self._lr_total_steps = total_steps if total_steps is not None else optimizer_horizons(config)["actor"]
+        self._lr_total_steps = total_steps
+        if total_steps is None and config.optimizer.scheduler.type != "constant":
+            self._lr_total_steps = optimizer_horizons(config)["actor"]
         self.train_tokens = 0
         self.datum_provenance: tuple[dict, ...] = ()
         self.datum_prefix_groups: tuple[dict, ...] = ()
@@ -167,11 +176,42 @@ class PPOActor:
             batch.proximal_logprobs = proximal
         return batch
 
+    def validate_update(self, batch: PreparedBatch) -> list[PreparedBatch]:
+        """Check frozen inputs before either component submits gradients."""
+
+        size = len(batch.trajectories)
+        if any(
+            len(rows) != size
+            for rows in (
+                batch.advantages, batch.returns, batch.masks, batch.proximal_logprobs,
+            )
+        ) or (batch.loss_weights and len(batch.loss_weights) != size):
+            raise ValueError("Actor update inputs must align with trajectories.")
+        for i, trajectory in enumerate(batch.trajectories):
+            trajectory.__post_init__()
+            n = len(trajectory.completion_tokens)
+            for rows in (batch.advantages, batch.returns, batch.proximal_logprobs):
+                if len(rows[i]) != n or any(not math.isfinite(x) for x in rows[i]):
+                    raise ValueError(
+                        "Actor frozen targets must be finite and token aligned."
+                    )
+            if len(batch.masks[i]) != n or any(
+                type(x) is not bool for x in batch.masks[i]
+            ):
+                raise ValueError("Actor masks must be token aligned and boolean.")
+            if self.config.reference_kl_coef and trajectory.reference_logprobs is None:
+                raise ValueError(
+                    "Independent reference KL requires fixed reference logprobs."
+                )
+        if any(not math.isfinite(x) or x < 0 for x in batch.loss_weights):
+            raise ValueError("Actor loss_weights must be finite and nonnegative.")
+        return list(minibatches(batch, self.config.ppo_n_minibatches))
+
     async def update(self, batch: PreparedBatch) -> dict[str, float]:
         """Run configured minibatches and epochs using PyTRIO loss callbacks."""
 
         config = self.config
-        chunks = list(minibatches(batch, config.ppo_n_minibatches))
+        chunks = self.validate_update(batch)
         metrics = []
         diagnostics = []
         native_backend = (
@@ -382,4 +422,17 @@ class PPOActor:
         # One rollout can contain several scheduled updates. Publish the last
         # applied LR rather than averaging distinct optimizer requests.
         aggregated["optim/lr"] = metrics[-1]["optim/lr"]
+        aggregated.update(
+            {
+                "actor/minibatches_configured": float(config.ppo_n_minibatches),
+                "actor/active_prompt_groups": float(len({
+                    t.comparison_group_id
+                    for chunk in chunks for t in chunk.trajectories
+                })),
+                "actor/minibatches": float(len(chunks)),
+                "actor/optimizer_steps_this_batch": float(
+                    len(chunks) * config.update_epochs
+                ),
+            }
+        )
         return aggregated

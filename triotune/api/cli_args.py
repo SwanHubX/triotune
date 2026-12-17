@@ -1589,8 +1589,8 @@ class PPOActorConfig:
         sapo_tau_neg (`float`, default `1.05`):
             SAPO temperature for non-positive-advantage tokens.
         ppo_n_minibatches (`int`, default `1`):
-            Actor optimizer partitions per frozen rollout batch. Prompt groups
-            remain intact.
+            Maximum actor optimizer partitions per frozen rollout batch, capped
+            by active comparison groups. Groups remain intact.
         update_epochs (`int`, default `1`):
             Passes over the same frozen actor targets.
         loss_backend (`"custom"` or `"native"`, default `"custom"`):
@@ -1791,7 +1791,8 @@ class PPOCriticConfig:
         eps_clip (`float`, default `0.2`):
             Symmetric clipping width for PPO-style value regression.
         n_minibatches (`int`, default `1`):
-            Critic optimizer partitions per frozen rollout batch.
+            Maximum critic optimizer partitions per frozen rollout batch,
+            independently capped by active trajectories.
         update_epochs (`int`, default `1`):
             Passes over the same frozen return targets.
 
@@ -2003,6 +2004,18 @@ class PPOConfig(BaseTrainerConfig):
         self.rollout.__post_init__()
         self.actor.__post_init__()
         self.critic.__post_init__()
+        for name, count, capacity in (
+            ("actor.ppo_n_minibatches", self.ppo_n_minibatches, self.batch_size),
+            ("critic.n_minibatches", self.critic_n_minibatches,
+             self.batch_size * self.num_generations if self.use_critic else None),
+        ):
+            if capacity is not None and count > capacity:
+                warnings.warn(
+                    f"{name}={count} exceeds the usual batch capacity {capacity}; "
+                    "runtime minibatches will be capped by active samples.",
+                    UserWarning,
+                    stacklevel=2,
+                )
         if self.reference is not None:
             self.reference.__post_init__()
         if self.actor.overlong_tokens > self.rollout.max_tokens:

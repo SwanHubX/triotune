@@ -702,6 +702,13 @@ class TrainingCheckpoint:
                     "A PyTRIO Train URI cannot restore the data cursor for dynamic sampling. "
                     "Use a local resume manifest instead."
                 )
+            if algorithm == "ppo" and config.ppo_n_minibatches > 1:
+                raise ValueError(
+                    "A PyTRIO Train URI has no reliable PPO optimizer_steps counter: "
+                    "active prompt groups can reduce the actual minibatch count. "
+                    "Use a complete local resume manifest to restore actual optimizer "
+                    "counts and keep the learning rate continuous."
+                )
             one_pass_steps = (
                 None
                 if train_dataset is None
@@ -957,10 +964,9 @@ class TrainingCheckpoint:
             step = self.remote_resume_step
             optimizer_steps = step
             if self.algorithm == "ppo":
-                optimizer_steps *= (
-                    trainer.args.actor.update_epochs
-                    * trainer.args.actor.ppo_n_minibatches
-                )
+                # Bare URIs are accepted only with one actor minibatch; every
+                # completed nonempty update then has exactly update_epochs steps.
+                optimizer_steps *= trainer.args.actor.update_epochs
             trainer.state.global_step = step
             trainer.state.optimizer_steps = optimizer_steps
             trainer.state.data_cursor = min(

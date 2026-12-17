@@ -64,7 +64,10 @@ def optimizer_horizons(config: Any, dataset: Any = None) -> dict[str, int | None
     A configured training epoch count takes precedence and multiplies the
     sized dataset's batches. Otherwise max_steps supplies the update budget,
     or a sized dataset supplies one pass. PPO multiplies that budget by the
-    component's optimizer epochs and minibatches.
+    component's optimizer epochs and configured minibatches. This is a planned
+    upper bound: tail batches and filtering can reduce actual minibatches, so
+    decay may not reach its endpoint before training ends. Explicit horizons
+    still count real optimizer updates.
     Constant/warmup policies do not depend on a horizon and store None.
     """
     optimizers = {"actor": config.optimizer}

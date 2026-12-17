@@ -50,7 +50,7 @@ from ..utils.terminal import (
 from ..utils.token_usage import SampleTokens
 from .ppo.actor import PPOActor
 from .ppo.advantages import PPOAlgorithmPlan
-from .ppo.critic import Critic, PyTRIOCritic
+from .ppo.critic import Critic, PyTRIOCritic, validate_critic_inputs
 from .ppo.rollout import (
     filter_informative_groups,
     gather_cancel_on_error,
@@ -498,6 +498,14 @@ class PPOTrainer:
             for t, row in zip(trajectories, values, strict=True):
                 t.values = list(row)
         batch = await self._actor.prepare(trajectories)
+        # Validate both components synchronously before concurrent backward or
+        # optim_step calls; cancellation cannot undo an acknowledged update.
+        self._actor.validate_update(batch)
+        if self.critic is not None:
+            validate_critic_inputs(batch.trajectories, batch.returns, batch.masks)
+            validator = getattr(self.critic, "validate_update", None)
+            if validator is not None:
+                validator(batch.trajectories, batch.returns, batch.masks)
         prepared_at = time.perf_counter()
         try:
             if self.critic is None:
@@ -720,6 +728,10 @@ class PPOTrainer:
                     "critic/grad_norm",
                     "critic/learning_rate",
                     "critic/optimizer_steps",
+                    "critic/minibatches_configured",
+                    "critic/active_trajectories",
+                    "critic/minibatches",
+                    "critic/optimizer_steps_this_batch",
                 }
             )
         }
