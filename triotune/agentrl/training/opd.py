@@ -627,7 +627,8 @@ class AgentOPDTrainingLoop:
                 )
             ):
                 raise ValueError(
-                    "Agent OPD reached the end of a non-indexed dataset before max_steps. "
+                    "Agent OPD reached the end of a non-indexed dataset before max_steps: "
+                    f"target {trainer.args.max_steps}, completed {trainer.state.global_step}. "
                     "Use a replayable sized task dataset to cycle training rows."
                 )
 

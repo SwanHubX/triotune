@@ -100,9 +100,11 @@ evaluation:
 | optimizer.scheduler.type | constant、linear 或 cosine。 |
 | optimizer.scheduler.warmup_steps、total_steps、min_lr | 预热步数和总步数均按优化器更新计。total_steps 为 null 时从训练计划推算。linear 和 cosine 至少需要一次预热后的更新，显式设置 min_lr 时须为正值。 |
 | evaluation.steps、before_train、after_train | 按训练更新步数设置评估间隔，0 表示关闭周期评估。两个布尔开关分别控制训练前、训练后的验证。 |
+| evaluation.batch_size、max_batches | 正整数或 null。设为 null 时分别表示沿用训练批大小及不限批次数。 |
 
 未知长度 iterable 的多轮训练可运行，但当前完整 checkpoint 需要可计数、可随机访问的数据集来验证数据身份和恢复行游标。此类数据源不能配置本地完整状态恢复；线性/余弦学习率还需显式设置总更新 horizon。Agent PPO 的未知长度 iterable 使用同步或 single-slot rollout；多 slot overlap 需要已知的数据边界。
-| evaluation.batch_size、max_batches | 正整数或 null。设为 null 时分别表示沿用训练批大小及不限批次数。 |
+
+`max_steps` 统计累计完成的训练步数；PPO 一步内可执行多次 actor / critic 优化器更新。过滤、补采和空批消耗的原始行都计入轮次游标，尾批保留在所属轮次内。Agent PPO 多槽异步在 EOF 时只要尚有剩余步数且数据可重放，就继续下一轮，即使目标不超过单轮理论批数。PPO / Agent PPO 若整轮没有有效更新会报错结束，避免无限重放；一次性输入提前耗尽时，错误包含目标步数和完成步数。
 
 ### 数据集来源
 
@@ -348,11 +350,10 @@ critic:
   value_scale: 1.0
   value_bias: 0.0
   eps_clip: 0.2
-  n_minibatches: 1
   update_epochs: 1
 ~~~
 
-critic.optimizer 支持全部优化器及调度器字段。省略 critic.optimizer 可沿用 actor 的优化器设置。token_ids 可设为 null 或由两个不同的非负 token ID 组成的列表。[优化器和调度器字段](#模型训练优化器与评估)
+critic.optimizer 支持全部优化器及调度器字段。省略 critic.optimizer 可沿用 actor 的优化器设置。actor.ppo_n_minibatches 控制双方共用的比较组分区数；critic.n_minibatches 是兼容字段，默认 null，显式值须与 actor.ppo_n_minibatches 相同。token_ids 可设为 null 或由两个不同的非负 token ID 组成的列表。[优化器和调度器字段](#模型训练优化器与评估)
 
 ## DPO
 

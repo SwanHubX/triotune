@@ -9,6 +9,7 @@ the actor update.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import itertools
 import math
 import sys
@@ -28,10 +29,11 @@ from ..dataset import dataset_provenance_metadata
 from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, training_limit
 from ..utils.dataloader import (
+    EpochProgress,
     ReplayableEpochRows,
+    is_sized_random_access,
     iter_batches,
     iter_replayable_batches,
-    is_sized_random_access,
     num_batches,
     planned_update_total,
     validate_iterable_replay,
@@ -49,18 +51,32 @@ from ..utils.terminal import (
 from ..utils.token_usage import SampleTokens
 from .ppo.actor import PPOActor
 from .ppo.advantages import PPOAlgorithmPlan
-from .ppo.critic import Critic, PyTRIOCritic
+from .ppo.critic import Critic, PyTRIOCritic, validate_critic_inputs
+from .ppo.minibatch import MinibatchPlan, plan_minibatches
 from .ppo.rollout import (
     filter_informative_groups,
     gather_cancel_on_error,
     generate_rollouts,
     score_reference,
 )
-from .ppo.trajectory import PPOState, Trajectory, validate_policy_versions
+from .ppo.trajectory import PPOState, PreparedBatch, Trajectory, validate_policy_versions
 from .rollout_pipeline import RolloutTiming, run_rollout_pipeline
 
 if TYPE_CHECKING:
     from ..agentrl.runtime.sampling import SamplingSnapshot
+
+
+def _accepts_partitions(method: Callable) -> bool:
+    """Recognize explicit or forwarded support for the shared-plan keyword."""
+    parameters = inspect.signature(method).parameters
+    parameter = parameters.get("partitions")
+    return (
+        parameter is not None
+        and parameter.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        )
+    ) or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values())
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +147,7 @@ class PPOTrainer:
         missing clients are created during :meth:`initialize`.
         """
         self.args = args or PPOConfig()
+        self.args.validate_minibatches()
         configured_model = self.args.model
         if model is None and configured_model is not None:
             model = configured_model.name
@@ -272,6 +289,7 @@ class PPOTrainer:
     async def initialize(self) -> None:
         """Create clients, tokenizers, reporters, and the actor exactly once."""
 
+        self.args.validate_minibatches()
         if self._actor is not None:
             return
 
@@ -447,6 +465,36 @@ class PPOTrainer:
     # Rollout-batch preparation and actor/critic optimization
     # ------------------------------------------------------------------
 
+    def _prepare_critic_update(self, batch: PreparedBatch, partitions: MinibatchPlan):
+        """Preflight the critic and adapt its update arguments before backward.
+
+        Legacy injected critics can consume a single partition without a new
+        keyword. Multiple partitions require explicit plan support; silently
+        handing over the full batch would lose the shared update boundaries.
+        """
+        inputs = (batch.trajectories, batch.returns, batch.masks)
+        validate_critic_inputs(*inputs)
+        options = {"partitions": partitions}
+        if not _accepts_partitions(self.critic.update):
+            if len(partitions.partitions) != 1:
+                raise ValueError(
+                    "Custom critic.update must accept partitions to consume "
+                    "the shared comparison-group minibatch plan."
+                )
+            # Remove masked rows even when the legacy implementation cannot
+            # inspect the plan. Keep its original three-argument call contract.
+            part = partitions.partitions[0]
+            inputs = tuple(part.select(rows) for rows in inputs)
+            options = {}
+
+        validator = getattr(self.critic, "validate_update", None)
+        if validator is not None:
+            # Older optional validators may keep the three-argument signature
+            # even after their update method learns to accept a shared plan.
+            validation_options = options if _accepts_partitions(validator) else {}
+            validator(*inputs, **validation_options)
+        return inputs, options
+
     @first_update_step("Preparing the first policy training update")
     async def step(
         self,
@@ -463,6 +511,7 @@ class PPOTrainer:
         parallel.  A trainer instance must not receive concurrent ``step``
         calls.
         """
+        self.args.validate_minibatches()
         await self._ensure_run_started()
         if not str(self._artifacts.run_algorithm).startswith("agent-"):
             self._run_reporter.start(
@@ -497,19 +546,25 @@ class PPOTrainer:
             for t, row in zip(trajectories, values, strict=True):
                 t.values = list(row)
         batch = await self._actor.prepare(trajectories)
+        # Validate both components synchronously before concurrent backward or
+        # optim_step calls; cancellation cannot undo an acknowledged update.
+        partitions = plan_minibatches(
+            batch.trajectories, batch.masks, self.args.ppo_n_minibatches,
+        )
+        self._actor.validate_update(batch, partitions=partitions)
+        if self.critic is not None:
+            critic_inputs, critic_options = self._prepare_critic_update(batch, partitions)
         prepared_at = time.perf_counter()
         try:
             if self.critic is None:
-                metrics = await self._actor.update(batch)
+                metrics = await self._actor.update(batch, partitions=partitions)
             else:
                 # Both optimizers consume frozen targets and use separate
                 # clients, so their remote updates can safely run concurrently.
                 metrics, critic_stats = await gather_cancel_on_error(
                     [
-                        self._actor.update(batch),
-                        self.critic.update(
-                            batch.trajectories, batch.returns, batch.masks
-                        ),
+                        self._actor.update(batch, partitions=partitions),
+                        self.critic.update(*critic_inputs, **critic_options),
                     ]
                 )
                 metrics.update(critic_stats)
@@ -719,6 +774,11 @@ class PPOTrainer:
                     "critic/grad_norm",
                     "critic/learning_rate",
                     "critic/optimizer_steps",
+                    "critic/minibatches_configured",
+                    "critic/active_trajectories",
+                    "critic/active_prompt_groups",
+                    "critic/minibatches",
+                    "critic/optimizer_steps_this_batch",
                 }
             )
         }
@@ -1359,6 +1419,7 @@ class PPOTrainer:
     def _validate_train_rollouts(self, stop_after_step: int | None) -> None:
         """Check that ordinary training can consume one-step-old rollouts."""
 
+        self.args.validate_minibatches()
         if self._async_update_failed:
             raise RuntimeError(
                 "An asynchronous PPO update failed; create a new trainer from "
@@ -1467,6 +1528,14 @@ class PPOTrainer:
                     step=saved["global_step"],
                 )
             initial_step = self.state.global_step
+            epoch_progress = EpochProgress(
+                "PPO",
+                initial_step,
+                # A resumed suffix alone cannot establish an empty epoch.
+                (self.state.data_cursor + len(self.train_dataset) - 1) // len(self.train_dataset)
+                if is_sized_random_access(self.train_dataset) and len(self.train_dataset)
+                else 0,
+            )
             progress = tqdm(
                 total=planned_update_total(self.args, self.train_dataset),
                 initial=initial_step,
@@ -1548,6 +1617,10 @@ class PPOTrainer:
                         await self._train_prefetched(rows, progress, limit)
                         if not replayable:
                             break
+                        epoch_progress.observe(
+                            self.state.data_cursor // len(self.train_dataset),
+                            self.state.global_step,
+                        )
                         if self.state.data_cursor == before:
                             break
             else:
@@ -1557,6 +1630,11 @@ class PPOTrainer:
                     and len(self.train_dataset) > 0
                 )
                 read_cursor = self.state.data_cursor
+                one_pass_rows = (
+                    self._checkpoint.rows(self)
+                    if not replayable and not stream_replay
+                    else None
+                )
                 consecutive_empty_rollouts = 0
                 stream_batches = (
                     iter_replayable_batches(
@@ -1605,8 +1683,8 @@ class PPOTrainer:
                             for index in range(position, len(self.train_dataset))
                         )
                     else:
-                        rows = self._checkpoint.rows(self)
-                    trajectories = await self._collect(rows)
+                        rows = one_pass_rows
+                    trajectories = await self._collect(iter(rows))
                     rollout_time = time.perf_counter() - start
                     if not trajectories:
                         if (replayable or stream_replay) and self._last_collected_rows:
@@ -1616,6 +1694,10 @@ class PPOTrainer:
                                 else read_cursor + self._last_collected_rows
                             )
                             self.state.data_cursor = read_cursor
+                            epoch_progress.observe(
+                                completed_epochs if stream_replay else read_cursor // len(self.train_dataset),
+                                self.state.global_step,
+                            )
                             consecutive_empty_rollouts += 1
                             if consecutive_empty_rollouts >= self.args.max_empty_batches:
                                 raise RuntimeError(
@@ -1640,6 +1722,11 @@ class PPOTrainer:
                         self.state.data_cursor = previous_cursor
                         raise
                     read_cursor = row_end_cursor
+                    if replayable or stream_replay:
+                        epoch_progress.observe(
+                            completed_epochs if stream_replay else read_cursor // len(self.train_dataset),
+                            self.state.global_step,
+                        )
                     await self._finish_train_step(
                         progress,
                         usage=SampleTokens(
@@ -1649,8 +1736,6 @@ class PPOTrainer:
                         rollout_time=rollout_time,
                         started=start,
                     )
-            if not self.state.global_step:
-                raise ValueError("No trainable rollout batch was collected.")
             if (
                 not paused
                 and self.args.epochs is None
@@ -1662,9 +1747,12 @@ class PPOTrainer:
                 )
             ):
                 raise ValueError(
-                    "PPO reached the end of a non-indexed dataset before max_steps. "
+                    "PPO reached the end of a non-indexed dataset before max_steps: "
+                    f"target {self.args.max_steps}, completed {self.state.global_step}. "
                     "Use a replayable sized dataset to cycle training rows."
                 )
+            if not self.state.global_step:
+                raise ValueError("No trainable rollout batch was collected.")
             if stream_replay and self.args.epochs is not None and self.state.metrics.get("train/epoch", 0) >= self.args.epochs:
                 paused = False
             elif not stream_replay and self.args.epochs is not None and self.state.data_cursor >= self.args.epochs * len(self.train_dataset):

@@ -3,18 +3,59 @@
 from __future__ import annotations
 
 import unittest
+import warnings
 from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import yaml
 
 from triotune.api import NormConfig, PPOConfig
 from triotune.utils.config import load_yaml_config
+from triotune.cli.main import build_parser
+from triotune.cli.rl import resolve_settings
 
 
 class PPOConfigFileTests(unittest.TestCase):
     """Exercise algorithm selection without creating remote PyTRIO clients."""
+
+    def test_shared_minibatch_config_through_yaml_and_cli_overrides(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "ppo.yaml"
+            path.write_text(
+                "algorithm: ppo\nmodel: {name: base}\ntraining: {batch_size: 4}\n"
+                "actor: {ppo_n_minibatches: 2}\ncritic: {n_minibatches: null}\n"
+            )
+            parser = build_parser(algorithm="ppo")
+            for options, expected, warning in (
+                ([], None, False),
+                (["--set", "critic.n_minibatches=2"], 2, True),
+                (["--set", "critic_n_minibatches=2"], 2, True),
+            ):
+                with self.subTest(options=options), patch("pytrio.ServiceClient") as remote:
+                    ns = parser.parse_args(["rl", "train", "--config", str(path), *options])
+                    # Local warning capture avoids probing lazy optional modules
+                    # loaded by unrelated tests during full-suite discovery.
+                    with warnings.catch_warnings(record=True) as caught:
+                        warnings.simplefilter("always", DeprecationWarning)
+                        config = resolve_settings(ns)[0]
+                    deprecated = any(
+                        issubclass(item.category, DeprecationWarning)
+                        and "critic.n_minibatches is deprecated" in str(item.message)
+                        for item in caught
+                    )
+                    self.assertEqual(deprecated, warning)
+                    self.assertEqual(config.critic.n_minibatches, expected)
+                    self.assertEqual(config.ppo_n_minibatches, 2)
+                    remote.assert_not_called()
+            for key in ("critic.n_minibatches", "critic_n_minibatches"):
+                ns = parser.parse_args(["rl", "train", "--config", str(path), "--set", key + "=3"])
+                with self.assertRaisesRegex(ValueError, "must equal"):
+                    resolve_settings(ns)
+            path.write_text(path.read_text().replace("n_minibatches: null", "n_minibatches: 3"))
+            with self.assertRaisesRegex(ValueError, "must equal"):
+                PPOConfig.from_modules(load_yaml_config(path))
 
     _ALGORITHM_EXPECTATIONS = {
         "ppo": {"use_critic": True, "reward_norm": None},

@@ -19,6 +19,7 @@ from ...utils.datums import materialize_datum
 from ...utils.scheduler import optimizer_horizons
 from ...utils.token_usage import compute_train_tokens
 from .datum import IGNORE_INDEX, TrainingDatums
+from .minibatch import MinibatchPlan, plan_minibatches
 from .trajectory import Trajectory
 
 # ---------------------------------------------------------------------------
@@ -110,16 +111,14 @@ def value_loss(values, old_values, returns, mask, *, clip: float = 0.2, weights=
     return (losses * active_weights).sum() / active_weights.sum()
 
 
-def make_value_loss_fn(trajectories, returns, masks, config, token_ids):
-    """Bind frozen returns and old values for every critic update epoch."""
-
+def validate_critic_inputs(trajectories, returns, masks):
+    """Validate every frozen row before either optimizer can start."""
     if (
         len(trajectories) != len(returns)
         or len(returns) != len(masks)
         or not trajectories
     ):
         raise ValueError("Critic trajectories, returns and masks must align.")
-    old, targets, valid, action_weights = [], [], [], []
     for trajectory, ret, mask in zip(trajectories, returns, masks, strict=True):
         trajectory.__post_init__()
         if (
@@ -132,12 +131,20 @@ def make_value_loss_fn(trajectories, returns, masks, config, token_ids):
             not isinstance(x, bool) for x in mask
         ):
             raise ValueError("Critic returns must be finite and masks boolean.")
-        old.extend(trajectory.values[:-1])
-        targets.extend(ret)
-        valid.extend(mask)
-        action_weights.extend(trajectory.effective_action_weights)
-    if not any(valid):
-        raise ValueError("Critic update has no active action states.")
+    active = [i for i, mask in enumerate(masks) if any(mask)]
+    if not active:
+        raise ValueError("Critic update has no active trajectories: all masks are zero.")
+    return active
+
+
+def make_value_loss_fn(trajectories, returns, masks, config, token_ids):
+    """Bind frozen returns and old values for every critic update epoch."""
+
+    validate_critic_inputs(trajectories, returns, masks)
+    old = [v for t in trajectories for v in t.values[:-1]]
+    targets = [v for row in returns for v in row]
+    valid = [v for row in masks for v in row]
+    action_weights = [v for t in trajectories for v in t.effective_action_weights]
     expected_targets = [
         datum.loss_fn_inputs["target_tokens"].data
         for datum in critic_datums(trajectories, token_ids)
@@ -201,6 +208,8 @@ def make_value_loss_fn(trajectories, returns, masks, config, token_ids):
 
 
 class Critic(Protocol):
+    """Value provider consuming trainer-owned partitions without splitting rows."""
+
     async def compute_values(self, trajectories: list[Trajectory]) -> list[list[float]]:
         """Return T+1 values per completion, including bootstrap."""
         ...
@@ -210,6 +219,8 @@ class Critic(Protocol):
         trajectories: list[Trajectory],
         returns: list[list[float]],
         masks: list[list[bool]],
+        *,
+        partitions: MinibatchPlan,
     ) -> dict[str, float]:
         """Fit frozen returns; an injected implementation owns its lifecycle."""
         ...
@@ -241,7 +252,11 @@ class PyTRIOCritic:
         self.metrics = metrics
         self.global_step = 0
         self.optimizer_steps = 0
-        self._lr_total_steps = total_steps if total_steps is not None else optimizer_horizons(config).get("critic")
+        self._lr_total_steps = total_steps
+        # None is a valid horizon for a constant schedule, including when the
+        # actor independently uses dataset-dependent decay.
+        if total_steps is None and self._optimizer_config.scheduler.type != "constant":
+            self._lr_total_steps = optimizer_horizons(config).get("critic")
         self.train_tokens = 0
         self.checkpoint_path = None
         self.datum_provenance: tuple[dict, ...] = ()
@@ -251,8 +266,6 @@ class PyTRIOCritic:
 
         if not trajectories:
             raise ValueError("Critic scoring requires trajectories.")
-        if self.config.critic_n_minibatches > len(trajectories):
-            raise ValueError("critic_n_minibatches must not exceed trajectory count.")
         for t in trajectories:
             t.__post_init__()
         data = critic_datums(trajectories, self.token_ids)
@@ -276,25 +289,50 @@ class PyTRIOCritic:
             for row in values_from_logprobs(logprobs, trajectories, self.config)
         ]
 
-    async def update(self, trajectories, returns, masks):
+    def validate_update(
+        self,
+        trajectories,
+        returns,
+        masks,
+        *,
+        partitions: MinibatchPlan | None = None,
+    ) -> MinibatchPlan:
+        """Validate frozen values and the trainer's plan without remote work.
+
+        A standalone critic builds the same group-based plan as the actor. A
+        trainer-owned critic only validates and reuses the supplied boundaries.
+        """
+
+        self.config.validate_minibatches()
+        validate_critic_inputs(trajectories, returns, masks)
+        return plan_minibatches(
+            trajectories,
+            masks,
+            self.config.ppo_n_minibatches,
+            plan=partitions,
+        )
+
+    async def update(
+        self,
+        trajectories,
+        returns,
+        masks,
+        *,
+        partitions: MinibatchPlan | None = None,
+    ) -> dict[str, float]:
         """Fit frozen returns with clipped value regression on the remote client."""
 
         start = time.perf_counter()
-        if (
-            not trajectories
-            or len(returns) != len(trajectories)
-            or len(masks) != len(trajectories)
-        ):
-            raise ValueError("Critic update inputs must align.")
-        active = [i for i, mask in enumerate(masks) if any(mask)]
-        if self.config.critic_n_minibatches > len(active):
-            raise ValueError(
-                "critic_n_minibatches must not exceed active trajectories."
-            )
+        partitions = self.validate_update(
+            trajectories, returns, masks, partitions=partitions,
+        )
+        # Keep the scheduler cursor tied to acknowledged optimizer calls, even
+        # if a later request fails before the rollout update completes.
+        initial_optimizer_steps = self.optimizer_steps
         chunks = []
-        for indices in np.array_split(active, self.config.critic_n_minibatches):
+        for part in partitions.partitions:
             ts, ret, mask = [
-                [rows[i] for i in indices] for rows in (trajectories, returns, masks)
+                part.select(rows) for rows in (trajectories, returns, masks)
             ]
             chunks.append(
                 (
@@ -302,6 +340,8 @@ class PyTRIOCritic:
                     make_value_loss_fn(ts, ret, mask, self.config, self.token_ids),
                 )
             )
+        # Bind old values and returns once, before any optimizer changes the
+        # critic. Every epoch reuses these callbacks and their frozen targets.
         rows = []
         for _ in range(self.config.critic_update_epochs):
             for data, loss_fn in chunks:
@@ -380,6 +420,15 @@ class PyTRIOCritic:
         metrics.update(
             {
                 "critic/optimizer_steps": float(self.optimizer_steps),
+                "critic/minibatches_configured": float(
+                    partitions.configured_count
+                ),
+                "critic/active_prompt_groups": float(partitions.active_groups),
+                "critic/active_trajectories": float(partitions.active_trajectories),
+                "critic/minibatches": float(len(chunks)),
+                "critic/optimizer_steps_this_batch": float(
+                    self.optimizer_steps - initial_optimizer_steps
+                ),
                 "critic/learning_rate": adam.learning_rate,
                 "critic/action_tokens": float(sum(sum(mask) for mask in masks)),
                 "time/critic_update": time.perf_counter() - start,

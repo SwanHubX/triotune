@@ -444,7 +444,10 @@ def render_config(config, **sections: Any) -> str:
                 payload[name] = str(Path(value).expanduser().resolve())
     rendered = yaml.safe_dump(payload, sort_keys=False, allow_unicode=True).rstrip()
     if automatic_run:
-        root = Path(os.getenv("TRIOTUNE_OUTPUT_DIR", "output")).expanduser()
+        configured_root = os.getenv("TRIOTUNE_OUTPUT_DIR", "output")
+        if not configured_root.strip():
+            raise ValueError("The artifact output root must be a non-empty path.")
+        root = Path(configured_root).expanduser()
         if not root.is_absolute():
             root = Path.cwd() / root
         rendered += f"\n# Run directory: {root.resolve()}/<algorithm>/<run_id>"

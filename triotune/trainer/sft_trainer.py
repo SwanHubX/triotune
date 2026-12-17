@@ -677,7 +677,8 @@ class SFTTrainer:
                 and self.state.global_step < self.args.max_steps
             ):
                 raise ValueError(
-                    "SFT reached the end of a non-indexed dataset before max_steps. "
+                    "SFT reached the end of a non-indexed dataset before max_steps: "
+                    f"target {self.args.max_steps}, completed {self.state.global_step}. "
                     "Use a replayable sized dataset to cycle training rows."
                 )
             if stream_replay and self.args.epochs is not None and self.state.metrics.get("train/epoch", 0) >= self.args.epochs:

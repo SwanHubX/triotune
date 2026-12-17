@@ -30,6 +30,43 @@ from triotune.utils.metrics import MetricsAPI
 
 
 class ResumeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_shared_partitions_reject_old_critic_strategy_and_accept_old_actor_only(self):
+        for critic_enabled in (True, False):
+            with self.subTest(critic_enabled=critic_enabled), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                service = Service()
+
+                def config(resume=None):
+                    value = self.config("ppo", root, resume=resume)
+                    value.use_critic = critic_enabled
+                    return value
+
+                with patch("pytrio.ServiceClient", return_value=service):
+                    head = PPOTrainer(args=config(), train_dataset=self.rows("ppo"),
+                                      reward_fn=lambda **kw: kw["row"]["reward"])
+                    await head.train(stop_after_step=1)
+                payload = load_training_checkpoint(head.state.checkpoint_manifest_path)
+                payload["identity"].pop("ppo_partition_strategy")
+                # Simulate the old independent critic config, even when counts match.
+                payload["identity"]["config"]["critic"]["n_minibatches"] = 1
+                payload["identity_sha256"] = hashlib.sha256(json.dumps(
+                    payload["identity"], sort_keys=True, ensure_ascii=False, allow_nan=False,
+                ).encode()).hexdigest()
+                path = root / "old-partitions.json"
+                path.write_text(json.dumps(payload))
+                if critic_enabled:
+                    with patch("pytrio.ServiceClient") as remote:
+                        with self.assertRaisesRegex(ValueError, "partition strategy.*incompatible"):
+                            PPOTrainer(args=config(str(path)), train_dataset=self.rows("ppo"))
+                        remote.assert_not_called()
+                else:
+                    with patch("pytrio.ServiceClient", return_value=service):
+                        resumed = PPOTrainer(args=config(str(path)), train_dataset=self.rows("ppo"),
+                                             reward_fn=lambda **kw: kw["row"]["reward"])
+                        await resumed.train()
+                    self.assertEqual(resumed.state.global_step, 3)
+                    self.assertEqual(resumed.state.optimizer_steps, 6)
+
     def test_default_agent_loop_keeps_pre_gigpo_checkpoint_identity(self):
         with tempfile.TemporaryDirectory() as root:
             trainer = PPOTrainer(
@@ -704,7 +741,7 @@ class ResumeTests(unittest.IsolatedAsyncioTestCase):
                     prefetch_completed.set()
                 return batch
 
-            async def fail_update_after_prefetch(actor, batch):
+            async def fail_update_after_prefetch(actor, batch, **kwargs):
                 await prefetch_completed.wait()
                 raise ConnectionError("optimizer result is unknown")
 

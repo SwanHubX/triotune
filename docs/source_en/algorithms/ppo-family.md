@@ -47,7 +47,7 @@ The trainer processes this information in the following order:
 
 Keep two counts distinct: training.max_steps counts rollout updates,
 
-$$actor.update_epochs × actor.ppo_n_minibatches$$
+$$actor.update_epochs × \min(actor.ppo\_n\_minibatches, \text{active comparison groups})$$
 
 while the expression above determines how many actor optimizer steps may occur per rollout. Without training.epochs, sized, indexable datasets cycle until max_steps. With training.epochs, training ends after complete prompt data passes and epochs takes precedence over max_steps. actor.update_epochs does not add data epochs.
 
@@ -190,10 +190,9 @@ critic:
   value_bias: 0.0
   eps_clip: 0.2
   update_epochs: 1
-  n_minibatches: 1
 ```
 
-The critic has its own optimizer, minibatch count, and update epoch count. In value regression, eps_clip limits the change in the current value relative to the frozen old value; it is independent of the actor's ratio clipping width.
+The actor and critic share minibatches of active comparison groups, with actor.ppo_n_minibatches setting the maximum partition count. Active responses within a group stay together. The critic has its own optimizer and update epoch count. In value regression, eps_clip limits the change in the current value relative to the frozen old value; it is independent of the actor's ratio clipping width.
 
 ### GRPO: Using Responses to the Same Prompt as Each Other's Baseline
 
@@ -518,7 +517,7 @@ The following parameters are especially likely to affect experiment cost or sema
 | rollout.num_generations | 4 | Responses generated per prompt |
 | rollout.max_tokens | 512 | Maximum response tokens, excluding the prompt |
 | actor.update_epochs | 1 | Number of passes over the same frozen actor targets |
-| actor.ppo_n_minibatches | 1 | Number of actor update partitions; prompt groups remain intact |
+| actor.ppo_n_minibatches | 1 | Maximum shared actor/critic partitions, capped by active comparison groups; active group rows stay together |
 | actor.loss_backend | custom | Use the complete local objective; native supports only an ordinary token PPO subset |
 
 The current PPO logprob contract requires rollout.temperature: 1.0 and top_p: 1.0. The training side receives only target-token logprobs and cannot reconstruct the full normalized distribution after temperature changes or nucleus truncation, so configuration validation rejects other values.

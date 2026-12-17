@@ -4,6 +4,7 @@ Advantage preparation lives in :mod:`trainer.ppo.advantages`; this module
 keeps prompt-group minibatching and remote actor updates.
 """
 
+import math
 from collections.abc import Mapping
 from dataclasses import replace
 
@@ -16,6 +17,7 @@ from ...utils.token_usage import compute_train_tokens
 from .advantages import PPOAlgorithmPlan, prepare_advantages
 from .datum import batch_datums, build_datum, completion_logprobs
 from .loss import make_loss_fn
+from .minibatch import MinibatchPlan, partition_batches, plan_minibatches
 from .trajectory import PreparedBatch, Trajectory, validate_policy_versions
 
 
@@ -82,31 +84,8 @@ def minibatches(batch: PreparedBatch, count: int):
     A minibatch is an optimizer update; advantages/proximal policy stay frozen
     across every minibatch and update epoch of the collected rollout batch.
     """
-    groups = {}
-    for i, t in enumerate(batch.trajectories):
-        if any(batch.masks[i]):
-            groups.setdefault(t.comparison_group_id, []).append(i)
-    if count > len(groups):
-        raise ValueError("ppo_n_minibatches must not exceed active prompt groups.")
-    units = list(groups.values())
-    for chunk in np.array_split(np.arange(len(units)), count):
-        indices = [i for unit in chunk for i in units[unit]]
-        chunk_batch = PreparedBatch(
-            *[
-                [getattr(batch, name)[i] for i in indices]
-                for name in (
-                    "trajectories",
-                    "advantages",
-                    "returns",
-                    "masks",
-                    "proximal_logprobs",
-                )
-            ]
-        )
-        if batch.loss_weights:
-            chunk_batch.loss_weights = [batch.loss_weights[i] for i in indices]
-        chunk_batch.prompt_mean_scale = count * len(chunk) / len(groups)
-        yield chunk_batch
+    plan = plan_minibatches(batch.trajectories, batch.masks, count)
+    yield from partition_batches(batch, plan)
 
 
 class PPOActor:
@@ -118,7 +97,11 @@ class PPOActor:
         self.client, self.config = client, config
         self.plan = plan or getattr(config, "algorithm_plan", None)
         self.optimizer_steps = 0
-        self._lr_total_steps = total_steps if total_steps is not None else optimizer_horizons(config)["actor"]
+        self._lr_total_steps = total_steps
+        # A constant schedule needs no horizon. Do not resolve its peer's decay
+        # schedule here: only the trainer has the dataset needed to infer it.
+        if total_steps is None and config.optimizer.scheduler.type != "constant":
+            self._lr_total_steps = optimizer_horizons(config)["actor"]
         self.train_tokens = 0
         self.datum_provenance: tuple[dict, ...] = ()
         self.datum_prefix_groups: tuple[dict, ...] = ()
@@ -167,11 +150,66 @@ class PPOActor:
             batch.proximal_logprobs = proximal
         return batch
 
-    async def update(self, batch: PreparedBatch) -> dict[str, float]:
+    def validate_update(
+        self,
+        batch: PreparedBatch,
+        *,
+        partitions: MinibatchPlan | None = None,
+    ) -> list[PreparedBatch]:
+        """Preflight frozen targets and materialize the shared partition views.
+
+        The trainer calls this before starting either optimizer. Direct actor
+        updates repeat the same checks so they cannot bypass input validation.
+        """
+
+        self.config.validate_minibatches()
+        size = len(batch.trajectories)
+        if any(
+            len(rows) != size
+            for rows in (
+                batch.advantages,
+                batch.returns,
+                batch.masks,
+                batch.proximal_logprobs,
+            )
+        ) or (batch.loss_weights and len(batch.loss_weights) != size):
+            raise ValueError("Actor update inputs must align with trajectories.")
+        for i, trajectory in enumerate(batch.trajectories):
+            trajectory.__post_init__()
+            n = len(trajectory.completion_tokens)
+            for rows in (batch.advantages, batch.returns, batch.proximal_logprobs):
+                if len(rows[i]) != n or any(not math.isfinite(x) for x in rows[i]):
+                    raise ValueError(
+                        "Actor frozen targets must be finite and token aligned."
+                    )
+            if self.config.reference_kl_coef and trajectory.reference_logprobs is None:
+                raise ValueError(
+                    "Independent reference KL requires fixed reference logprobs."
+                )
+        if any(not math.isfinite(x) or x < 0 for x in batch.loss_weights):
+            raise ValueError("Actor loss_weights must be finite and nonnegative.")
+        # The shared planner validates masks and membership for both components.
+        partitions = plan_minibatches(
+            batch.trajectories,
+            batch.masks,
+            self.config.ppo_n_minibatches,
+            plan=partitions,
+        )
+        return list(partition_batches(batch, partitions))
+
+    async def update(
+        self,
+        batch: PreparedBatch,
+        *,
+        partitions: MinibatchPlan | None = None,
+    ) -> dict[str, float]:
         """Run configured minibatches and epochs using PyTRIO loss callbacks."""
 
         config = self.config
-        chunks = list(minibatches(batch, config.ppo_n_minibatches))
+        chunks = self.validate_update(batch, partitions=partitions)
+        # Derive batch metrics from acknowledged optimizer calls. The planned
+        # partition count must never advance the durable scheduler cursor.
+        initial_optimizer_steps = self.optimizer_steps
         metrics = []
         diagnostics = []
         native_backend = (
@@ -382,4 +420,20 @@ class PPOActor:
         # One rollout can contain several scheduled updates. Publish the last
         # applied LR rather than averaging distinct optimizer requests.
         aggregated["optim/lr"] = metrics[-1]["optim/lr"]
+        aggregated.update(
+            {
+                "actor/minibatches_configured": float(config.ppo_n_minibatches),
+                "actor/active_prompt_groups": float(len({
+                    t.comparison_group_id
+                    for chunk in chunks for t in chunk.trajectories
+                })),
+                "actor/minibatches": float(len(chunks)),
+                "actor/active_trajectories": float(
+                    sum(len(chunk.trajectories) for chunk in chunks)
+                ),
+                "actor/optimizer_steps_this_batch": float(
+                    self.optimizer_steps - initial_optimizer_steps
+                ),
+            }
+        )
         return aggregated

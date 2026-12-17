@@ -31,7 +31,8 @@ class AgentAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(progress_patch.stop)
 
     def make(
-        self, *, resume=None, save_every=0, eval_steps=0, capacity=1, dynamic=False
+        self, *, resume=None, save_every=0, eval_steps=0, capacity=1, dynamic=False,
+        on_system_failure="raise",
     ):
         config = self.helper.config(
             "agent", self.root, resume=resume, save_every=save_every
@@ -57,6 +58,7 @@ class AgentAsyncTests(unittest.IsolatedAsyncioTestCase):
                 async_rollouts=True,
                 rollout_prefetch_capacity=capacity,
                 max_policy_staleness=capacity,
+                on_system_failure=on_system_failure,
             ),
         )
         return trainer, loop
@@ -188,6 +190,82 @@ class AgentAsyncTests(unittest.IsolatedAsyncioTestCase):
             [row["policy_versions"] for row in loop.update_history],
             [["0"], ["0"], ["0"]],
         )
+
+    async def test_multislot_replays_after_filtering_at_one_epoch_step_target(self):
+        _, loop = self.make(capacity=2, on_system_failure="drop_group")
+        # Three theoretical batches, but dropping task-0 leaves two updates.
+        original = loop.workflow.runner.run
+        seen = []
+
+        async def drop_first_task(row, *args, **kwargs):
+            seen.append(row["task_id"])
+            episode = await original(row, *args, **kwargs)
+            if row["task_id"] == "task-0":
+                episode.status, episode.score = "sampling_failure", None
+            return episode
+
+        loop.workflow.runner.run = drop_first_task
+        state = await loop.train()
+
+        self.assertEqual(state.global_step, 3)
+        self.assertEqual(state.data_cursor, 5)
+        self.assertEqual(seen[:5], ["task-0", "task-1", "task-2", "task-0", "task-1"])
+
+    async def test_multislot_26_step_target_replays_103_rows_after_filtering(self):
+        trainer, loop = self.make(capacity=2, on_system_failure="drop_group")
+        trainer.args.batch_size, trainer.args.max_steps = 4, 26
+        template = self.helper.rows("agent")[0]
+        trainer.train_dataset = [dict(template, task_id=f"task-{i}") for i in range(103)]
+        original = loop.workflow.runner.run
+        batches = []
+        collect = loop.workflow.collect
+
+        async def record(rows, *args, **kwargs):
+            batches.append([row["task_id"] for row in rows])
+            return await collect(rows, *args, **kwargs)
+
+        async def drop(row, *args, **kwargs):
+            episode = await original(row, *args, **kwargs)
+            if row["task_id"] in {"task-0", "task-1", "task-2", "task-3"}:
+                episode.status, episode.score = "sampling_failure", None
+            return episode
+
+        loop.workflow.collect = record
+        loop.workflow.runner.run = drop
+        state = await loop.train()
+        self.assertEqual((state.global_step, state.data_cursor), (26, 111))
+        self.assertIn(["task-100", "task-101", "task-102"], batches)
+        self.assertEqual(batches[27], ["task-4", "task-5", "task-6", "task-7"])
+
+    async def test_async_replay_stops_after_a_whole_epoch_without_updates(self):
+        for capacity in (1, 2):
+            with self.subTest(capacity=capacity):
+                trainer, loop = self.make(capacity=capacity, on_system_failure="drop_group")
+                trainer.args.max_empty_batches = 100
+                original = loop.workflow.runner.run
+
+                async def drop(row, *args, _original=original, **kwargs):
+                    episode = await _original(row, *args, **kwargs)
+                    episode.status, episode.score = "sampling_failure", None
+                    return episode
+
+                loop.workflow.runner.run = drop
+                with self.assertRaisesRegex(ValueError, "no trainable update in epoch 1"):
+                    await loop.train()
+                self.assertEqual(trainer.state.data_cursor, 3)
+                self.assertEqual(trainer.state.global_step, 0)
+
+    async def test_multislot_unknown_length_replay_reports_supported_modes(self):
+        class Rows:
+            def __iter__(self):
+                return iter(self.rows)
+
+        trainer, loop = self.make(capacity=2)
+        source = Rows()
+        source.rows = trainer.train_dataset
+        trainer.train_dataset = source
+        with self.assertRaisesRegex(ValueError, "unknown-length iterables supports synchronous or single-slot"):
+            await loop.train()
 
     async def test_dynamic_refill_commits_discarded_rows_and_seed_ranges(self):
         trainer, loop = self.make(dynamic=True)
