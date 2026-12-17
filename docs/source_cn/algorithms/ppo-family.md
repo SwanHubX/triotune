@@ -195,10 +195,9 @@ critic:
   value_bias: 0.0
   eps_clip: 0.2
   update_epochs: 1
-  n_minibatches: 1
 ```
 
-critic 有自己的 optimizer、minibatch 数和 update epoch 数。eps_clip 在 value regression
+actor 和 critic 共用按有效比较组划分的 minibatch，由 actor.ppo_n_minibatches 控制最大份数，同组有效回答保持在一起。critic 有自己的 optimizer 和 update epoch 数。eps_clip 在 value regression
 中限制当前 value 相对冻结旧 value 的变化，与 actor 的 ratio 裁剪宽度无关。
 
 ### GRPO：把同题回答变成彼此的参照
@@ -558,7 +557,7 @@ policy/reference_kl 和 policy/reference_kl_loss。
 | rollout.num_generations | 4 | 每道题生成多少条回答 |
 | rollout.max_tokens | 512 | 单条回答 token 上限，不含 prompt |
 | actor.update_epochs | 1 | 同一批冻结 actor 目标复用几次 |
-| actor.ppo_n_minibatches | 1 | actor 最大划分数，按有效比较组数缩减，组内有效轨迹不拆分 |
+| actor.ppo_n_minibatches | 1 | actor/critic 共用的最大划分数，按有效比较组数缩减，组内有效轨迹不拆分 |
 | actor.loss_backend | custom | 使用完整本地目标；native 只支持普通 token PPO 子集 |
 
 当前 PPO logprob 契约要求 rollout.temperature: 1.0 和 top_p: 1.0。训练端只拿到目标

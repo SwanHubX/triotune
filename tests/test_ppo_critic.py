@@ -364,16 +364,16 @@ class PPOCriticTests(unittest.IsolatedAsyncioTestCase):
         actor_started, critic_started = asyncio.Event(), asyncio.Event()
         actor_update, critic_update = trainer._actor.update, trainer.critic.update
 
-        async def a(batch):
+        async def a(batch, **kwargs):
             self.assertIsNotNone(batch.trajectories[0].values)
             actor_started.set()
             await asyncio.wait_for(critic_started.wait(), timeout=1)
-            return await actor_update(batch)
+            return await actor_update(batch, **kwargs)
 
-        async def b(ts, returns, masks):
+        async def b(ts, returns, masks, **kwargs):
             critic_started.set()
             await asyncio.wait_for(actor_started.wait(), timeout=1)
-            return await critic_update(ts, returns, masks)
+            return await critic_update(ts, returns, masks, **kwargs)
 
         trainer._actor.update, trainer.critic.update = a, b
         await trainer.step([trajectory()])

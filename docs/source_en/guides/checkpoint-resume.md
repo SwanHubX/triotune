@@ -56,7 +56,7 @@ nested checkpoint.sampler block independently exports inference weights:
 
 Set checkpoint.resume_from to a **Train checkpoint URI** to restore model and optimizer state from PyTRIO. The trainer estimates the data cursor as step * batch_size using the step encoded in the URI. Use the same dataset order and batch size when resuming.
 
-For PPO, a Train URI restores only the actor and starts a fresh critic client. Resuming from a URI also leaves local RNG state and reporting history behind. To restore dynamic sampling or Agent training loop state, set checkpoint.resume_from to the **local manifest** path.
+For PPO, a Train URI restores only the actor and starts a fresh critic client. Resuming from a URI also leaves local RNG state and reporting history behind. To restore dynamic sampling or Agent training loop state, set checkpoint.resume_from to the **local manifest** path. Complete PPO resume requires a compatible minibatch partition strategy in the manifest and restores each component's actual optimizer counter.
 
 Set checkpoint.weights_from to a **sampler URI** to start a new training run from exported weights. This requires PyTRIO 0.2.12 or newer. Sampler checkpoints contain inference weights only. PPO-family trainers export the actor, and OPD exports the student. The new run starts with a fresh step count, data cursor, RNG state, and optimizer state. PPO creates a fresh critic client when the critic is enabled.
 

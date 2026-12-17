@@ -511,6 +511,22 @@ class TrainingCheckpoint:
                 self.bootstrap_uri = config.checkpoint.resume_from
             else:
                 self.loaded = load_training_checkpoint(config.checkpoint.resume_from)
+                if algorithm == "ppo" and self.loaded["algorithm"] == "ppo":
+                    saved_strategy = self.loaded["identity"].get("ppo_partition_strategy")
+                    # An unversioned actor-only run already used group partitions.
+                    # An old critic used trajectory partitions: equal minibatch
+                    # counts alone cannot establish equivalent continuation.
+                    legacy_actor_only = (
+                        saved_strategy is None
+                        and "critic" not in self.loaded["components"]
+                    )
+                    if saved_strategy != config.MINIBATCH_STRATEGY and not legacy_actor_only:
+                        raise ValueError(
+                            "Checkpoint PPO partition strategy is incompatible with "
+                            "shared comparison-group partitions. Continue with the "
+                            "original implementation, or start a new run from model "
+                            "weights using checkpoint.weights_from."
+                        )
         if not self.enabled:
             return
         if train_dataset is None:
@@ -530,6 +546,9 @@ class TrainingCheckpoint:
             # either the epoch stop target or its resume identity.
             values["training"]["max_steps"] = None
         if algorithm == "ppo":
+            # Resume identity describes effective behavior, not alias spelling.
+            # Equality was validated before this deprecated field is omitted.
+            values["critic"].pop("n_minibatches", None)
             manifest_loop = self.loaded["loop"] if self.loaded else None
             agent_manifest = bool(
                 manifest_loop and manifest_loop.get("kind") == "agent"
@@ -568,10 +587,19 @@ class TrainingCheckpoint:
             "train_data": dataset_identity(train_dataset),
             "eval_data": dataset_identity(eval_dataset),
         }
+        if algorithm == "ppo":
+            self.identity["ppo_partition_strategy"] = config.MINIBATCH_STRATEGY
         _json_bytes(self.identity)
         if self.loaded:
             previous_identity = copy.deepcopy(self.loaded["identity"])
             previous_config = previous_identity["config"]
+            if algorithm == "ppo" and self.loaded["algorithm"] == "ppo":
+                # Only the verified legacy actor-only case can lack a strategy;
+                # the early compatibility check rejected ambiguous critic state.
+                previous_identity.setdefault(
+                    "ppo_partition_strategy", config.MINIBATCH_STRATEGY,
+                )
+                previous_config.get("critic", {}).pop("n_minibatches", None)
             if algorithm == "ppo" and self.loaded["loop"]["kind"] == "agent":
                 previous_rollout = previous_config.get("rollout")
                 current_rollout = self.identity["config"].get("rollout")

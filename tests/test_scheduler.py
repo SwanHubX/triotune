@@ -269,7 +269,6 @@ class SchedulerTrainingTests(unittest.IsolatedAsyncioTestCase):
             args.num_generations = 2
             args.epochs = 2
             args.ppo_n_minibatches = 2
-            args.critic_n_minibatches = 4
             args.critic_update_epochs = 3
             args.critic.optimizer.scheduler = SchedulerConfig(type="cosine", min_lr=0.0001)
             return args
@@ -287,16 +286,17 @@ class SchedulerTrainingTests(unittest.IsolatedAsyncioTestCase):
                 await head.train(stop_after_step=3)
                 manifest = load_training_checkpoint(head.state.checkpoint_manifest_path)
                 self.assertEqual(manifest["state"]["optimizer_steps"], 10)
-                self.assertEqual(manifest["state"]["critic_optimizer_steps"], 30)
+                self.assertEqual(manifest["state"]["critic_optimizer_steps"], 15)
                 self.assertEqual(manifest["schedulers"]["actor"]["optimizer_steps"], 10)
-                self.assertEqual(manifest["schedulers"]["critic"]["optimizer_steps"], 30)
+                self.assertEqual(manifest["schedulers"]["critic"]["optimizer_steps"], 15)
+                self.assertEqual(manifest["identity"]["ppo_partition_strategy"], "shared-comparison-groups-v1")
                 resumed = PPOTrainer(
                     args=config(root / "split", head.state.checkpoint_manifest_path),
                     train_dataset=data, reward_fn=lambda **kw: kw["row"]["reward"],
                 )
                 await resumed.train()
             self.assertEqual(resumed.state.optimizer_steps, 20)
-            self.assertEqual(resumed.state.critic_optimizer_steps, 60)
+            self.assertEqual(resumed.state.critic_optimizer_steps, 30)
             for index in (0, 1):
                 complete = full_service.clients[index]
                 before, after = split_service.clients[index], split_service.clients[index + 2]

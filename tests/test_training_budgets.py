@@ -146,7 +146,6 @@ class TrainingBudgetTests(unittest.IsolatedAsyncioTestCase):
                 trainer.args.batch_size = 4
                 trainer.args.num_generations = 2
                 trainer.args.ppo_n_minibatches = 4
-                trainer.args.critic_n_minibatches = 8
                 trainer.args.critic_update_epochs = 3
                 service = self.service("ppo")
                 with patch("pytrio.ServiceClient", return_value=service):
@@ -154,9 +153,9 @@ class TrainingBudgetTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(batches, [4] * 25 + [3])
                 self.assertEqual((state.global_step, state.data_cursor), (26, 103))
                 self.assertEqual(state.optimizer_steps, (25 * 4 + 3) * 2)
-                self.assertEqual(state.critic_optimizer_steps, (25 * 8 + 6) * 3)
+                self.assertEqual(state.critic_optimizer_steps, (25 * 4 + 3) * 3)
                 self.assertEqual(state.metrics["actor/minibatches"], 3)
-                self.assertEqual(state.metrics["critic/minibatches"], 6)
+                self.assertEqual(state.metrics["critic/minibatches"], 3)
 
     async def test_all_algorithms_keep_tails_and_honor_epoch_or_step_budgets(self):
         for kind in ("sft", "dpo", "opd", "ppo", "agent", "agent_opd"):

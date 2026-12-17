@@ -55,7 +55,6 @@ critic:
     learning_rate: 0.00004
   eps_clip: 0.2
   update_epochs: 1
-  n_minibatches: 1
 
 # Binary reward makes eval/success_rate the GSM8K exact-match accuracy.
 evaluation:

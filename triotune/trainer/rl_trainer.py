@@ -9,6 +9,7 @@ the actor update.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import itertools
 import math
 import sys
@@ -51,17 +52,31 @@ from ..utils.token_usage import SampleTokens
 from .ppo.actor import PPOActor
 from .ppo.advantages import PPOAlgorithmPlan
 from .ppo.critic import Critic, PyTRIOCritic, validate_critic_inputs
+from .ppo.minibatch import MinibatchPlan, plan_minibatches
 from .ppo.rollout import (
     filter_informative_groups,
     gather_cancel_on_error,
     generate_rollouts,
     score_reference,
 )
-from .ppo.trajectory import PPOState, Trajectory, validate_policy_versions
+from .ppo.trajectory import PPOState, PreparedBatch, Trajectory, validate_policy_versions
 from .rollout_pipeline import RolloutTiming, run_rollout_pipeline
 
 if TYPE_CHECKING:
     from ..agentrl.runtime.sampling import SamplingSnapshot
+
+
+def _accepts_partitions(method: Callable) -> bool:
+    """Recognize explicit or forwarded support for the shared-plan keyword."""
+    parameters = inspect.signature(method).parameters
+    parameter = parameters.get("partitions")
+    return (
+        parameter is not None
+        and parameter.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        )
+    ) or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values())
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +147,7 @@ class PPOTrainer:
         missing clients are created during :meth:`initialize`.
         """
         self.args = args or PPOConfig()
+        self.args.validate_minibatches()
         configured_model = self.args.model
         if model is None and configured_model is not None:
             model = configured_model.name
@@ -273,6 +289,7 @@ class PPOTrainer:
     async def initialize(self) -> None:
         """Create clients, tokenizers, reporters, and the actor exactly once."""
 
+        self.args.validate_minibatches()
         if self._actor is not None:
             return
 
@@ -448,6 +465,36 @@ class PPOTrainer:
     # Rollout-batch preparation and actor/critic optimization
     # ------------------------------------------------------------------
 
+    def _prepare_critic_update(self, batch: PreparedBatch, partitions: MinibatchPlan):
+        """Preflight the critic and adapt its update arguments before backward.
+
+        Legacy injected critics can consume a single partition without a new
+        keyword. Multiple partitions require explicit plan support; silently
+        handing over the full batch would lose the shared update boundaries.
+        """
+        inputs = (batch.trajectories, batch.returns, batch.masks)
+        validate_critic_inputs(*inputs)
+        options = {"partitions": partitions}
+        if not _accepts_partitions(self.critic.update):
+            if len(partitions.partitions) != 1:
+                raise ValueError(
+                    "Custom critic.update must accept partitions to consume "
+                    "the shared comparison-group minibatch plan."
+                )
+            # Remove masked rows even when the legacy implementation cannot
+            # inspect the plan. Keep its original three-argument call contract.
+            part = partitions.partitions[0]
+            inputs = tuple(part.select(rows) for rows in inputs)
+            options = {}
+
+        validator = getattr(self.critic, "validate_update", None)
+        if validator is not None:
+            # Older optional validators may keep the three-argument signature
+            # even after their update method learns to accept a shared plan.
+            validation_options = options if _accepts_partitions(validator) else {}
+            validator(*inputs, **validation_options)
+        return inputs, options
+
     @first_update_step("Preparing the first policy training update")
     async def step(
         self,
@@ -464,6 +511,7 @@ class PPOTrainer:
         parallel.  A trainer instance must not receive concurrent ``step``
         calls.
         """
+        self.args.validate_minibatches()
         await self._ensure_run_started()
         if not str(self._artifacts.run_algorithm).startswith("agent-"):
             self._run_reporter.start(
@@ -500,25 +548,23 @@ class PPOTrainer:
         batch = await self._actor.prepare(trajectories)
         # Validate both components synchronously before concurrent backward or
         # optim_step calls; cancellation cannot undo an acknowledged update.
-        self._actor.validate_update(batch)
+        partitions = plan_minibatches(
+            batch.trajectories, batch.masks, self.args.ppo_n_minibatches,
+        )
+        self._actor.validate_update(batch, partitions=partitions)
         if self.critic is not None:
-            validate_critic_inputs(batch.trajectories, batch.returns, batch.masks)
-            validator = getattr(self.critic, "validate_update", None)
-            if validator is not None:
-                validator(batch.trajectories, batch.returns, batch.masks)
+            critic_inputs, critic_options = self._prepare_critic_update(batch, partitions)
         prepared_at = time.perf_counter()
         try:
             if self.critic is None:
-                metrics = await self._actor.update(batch)
+                metrics = await self._actor.update(batch, partitions=partitions)
             else:
                 # Both optimizers consume frozen targets and use separate
                 # clients, so their remote updates can safely run concurrently.
                 metrics, critic_stats = await gather_cancel_on_error(
                     [
-                        self._actor.update(batch),
-                        self.critic.update(
-                            batch.trajectories, batch.returns, batch.masks
-                        ),
+                        self._actor.update(batch, partitions=partitions),
+                        self.critic.update(*critic_inputs, **critic_options),
                     ]
                 )
                 metrics.update(critic_stats)
@@ -730,6 +776,7 @@ class PPOTrainer:
                     "critic/optimizer_steps",
                     "critic/minibatches_configured",
                     "critic/active_trajectories",
+                    "critic/active_prompt_groups",
                     "critic/minibatches",
                     "critic/optimizer_steps_this_batch",
                 }
@@ -1372,6 +1419,7 @@ class PPOTrainer:
     def _validate_train_rollouts(self, stop_after_step: int | None) -> None:
         """Check that ordinary training can consume one-step-old rollouts."""
 
+        self.args.validate_minibatches()
         if self._async_update_failed:
             raise RuntimeError(
                 "An asynchronous PPO update failed; create a new trainer from "

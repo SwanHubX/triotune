@@ -17,6 +17,7 @@ from ...utils.token_usage import compute_train_tokens
 from .advantages import PPOAlgorithmPlan, prepare_advantages
 from .datum import batch_datums, build_datum, completion_logprobs
 from .loss import make_loss_fn
+from .minibatch import MinibatchPlan, partition_batches, plan_minibatches
 from .trajectory import PreparedBatch, Trajectory, validate_policy_versions
 
 
@@ -83,37 +84,8 @@ def minibatches(batch: PreparedBatch, count: int):
     A minibatch is an optimizer update; advantages/proximal policy stay frozen
     across every minibatch and update epoch of the collected rollout batch.
     """
-    if type(count) is not int or count < 1:
-        raise ValueError("ppo_n_minibatches must be a positive integer.")
-    groups = {}
-    for i, t in enumerate(batch.trajectories):
-        if any(batch.masks[i]):
-            groups.setdefault(t.comparison_group_id, []).append(i)
-    if not groups:
-        raise ValueError(
-            "Actor update has no active prompt groups: "
-            "all masks are zero or the batch is empty."
-        )
-    count = min(count, len(groups))
-    units = list(groups.values())
-    for chunk in np.array_split(np.arange(len(units)), count):
-        indices = [i for unit in chunk for i in units[unit]]
-        chunk_batch = PreparedBatch(
-            *[
-                [getattr(batch, name)[i] for i in indices]
-                for name in (
-                    "trajectories",
-                    "advantages",
-                    "returns",
-                    "masks",
-                    "proximal_logprobs",
-                )
-            ]
-        )
-        if batch.loss_weights:
-            chunk_batch.loss_weights = [batch.loss_weights[i] for i in indices]
-        chunk_batch.prompt_mean_scale = count * len(chunk) / len(groups)
-        yield chunk_batch
+    plan = plan_minibatches(batch.trajectories, batch.masks, count)
+    yield from partition_batches(batch, plan)
 
 
 class PPOActor:
@@ -126,6 +98,8 @@ class PPOActor:
         self.plan = plan or getattr(config, "algorithm_plan", None)
         self.optimizer_steps = 0
         self._lr_total_steps = total_steps
+        # A constant schedule needs no horizon. Do not resolve its peer's decay
+        # schedule here: only the trainer has the dataset needed to infer it.
         if total_steps is None and config.optimizer.scheduler.type != "constant":
             self._lr_total_steps = optimizer_horizons(config)["actor"]
         self.train_tokens = 0
@@ -176,14 +150,27 @@ class PPOActor:
             batch.proximal_logprobs = proximal
         return batch
 
-    def validate_update(self, batch: PreparedBatch) -> list[PreparedBatch]:
-        """Check frozen inputs before either component submits gradients."""
+    def validate_update(
+        self,
+        batch: PreparedBatch,
+        *,
+        partitions: MinibatchPlan | None = None,
+    ) -> list[PreparedBatch]:
+        """Preflight frozen targets and materialize the shared partition views.
 
+        The trainer calls this before starting either optimizer. Direct actor
+        updates repeat the same checks so they cannot bypass input validation.
+        """
+
+        self.config.validate_minibatches()
         size = len(batch.trajectories)
         if any(
             len(rows) != size
             for rows in (
-                batch.advantages, batch.returns, batch.masks, batch.proximal_logprobs,
+                batch.advantages,
+                batch.returns,
+                batch.masks,
+                batch.proximal_logprobs,
             )
         ) or (batch.loss_weights and len(batch.loss_weights) != size):
             raise ValueError("Actor update inputs must align with trajectories.")
@@ -195,23 +182,34 @@ class PPOActor:
                     raise ValueError(
                         "Actor frozen targets must be finite and token aligned."
                     )
-            if len(batch.masks[i]) != n or any(
-                type(x) is not bool for x in batch.masks[i]
-            ):
-                raise ValueError("Actor masks must be token aligned and boolean.")
             if self.config.reference_kl_coef and trajectory.reference_logprobs is None:
                 raise ValueError(
                     "Independent reference KL requires fixed reference logprobs."
                 )
         if any(not math.isfinite(x) or x < 0 for x in batch.loss_weights):
             raise ValueError("Actor loss_weights must be finite and nonnegative.")
-        return list(minibatches(batch, self.config.ppo_n_minibatches))
+        # The shared planner validates masks and membership for both components.
+        partitions = plan_minibatches(
+            batch.trajectories,
+            batch.masks,
+            self.config.ppo_n_minibatches,
+            plan=partitions,
+        )
+        return list(partition_batches(batch, partitions))
 
-    async def update(self, batch: PreparedBatch) -> dict[str, float]:
+    async def update(
+        self,
+        batch: PreparedBatch,
+        *,
+        partitions: MinibatchPlan | None = None,
+    ) -> dict[str, float]:
         """Run configured minibatches and epochs using PyTRIO loss callbacks."""
 
         config = self.config
-        chunks = self.validate_update(batch)
+        chunks = self.validate_update(batch, partitions=partitions)
+        # Derive batch metrics from acknowledged optimizer calls. The planned
+        # partition count must never advance the durable scheduler cursor.
+        initial_optimizer_steps = self.optimizer_steps
         metrics = []
         diagnostics = []
         native_backend = (
@@ -430,8 +428,11 @@ class PPOActor:
                     for chunk in chunks for t in chunk.trajectories
                 })),
                 "actor/minibatches": float(len(chunks)),
+                "actor/active_trajectories": float(
+                    sum(len(chunk.trajectories) for chunk in chunks)
+                ),
                 "actor/optimizer_steps_this_batch": float(
-                    len(chunks) * config.update_epochs
+                    self.optimizer_steps - initial_optimizer_steps
                 ),
             }
         )

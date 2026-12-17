@@ -1589,8 +1589,8 @@ class PPOActorConfig:
         sapo_tau_neg (`float`, default `1.05`):
             SAPO temperature for non-positive-advantage tokens.
         ppo_n_minibatches (`int`, default `1`):
-            Maximum actor optimizer partitions per frozen rollout batch, capped
-            by active comparison groups. Groups remain intact.
+            Maximum shared actor/critic optimizer partitions per frozen rollout
+            batch, capped by active comparison groups. Groups remain intact.
         update_epochs (`int`, default `1`):
             Passes over the same frozen actor targets.
         loss_backend (`"custom"` or `"native"`, default `"custom"`):
@@ -1790,9 +1790,9 @@ class PPOCriticConfig:
             Additive calibration term for every predicted value.
         eps_clip (`float`, default `0.2`):
             Symmetric clipping width for PPO-style value regression.
-        n_minibatches (`int`, default `1`):
-            Maximum critic optimizer partitions per frozen rollout batch,
-            independently capped by active trajectories.
+        n_minibatches (`int` or `None`, default `None`):
+            Deprecated compatibility field. None follows actor.ppo_n_minibatches;
+            an explicit value must equal it. Both components share partitions.
         update_epochs (`int`, default `1`):
             Passes over the same frozen return targets.
 
@@ -1809,7 +1809,7 @@ class PPOCriticConfig:
     value_scale: float = 1.0
     value_bias: float = 0.0
     eps_clip: float = 0.2
-    n_minibatches: int = 1
+    n_minibatches: int | None = None
     update_epochs: int = 1
 
     def __post_init__(self) -> None:
@@ -1835,7 +1835,8 @@ class PPOCriticConfig:
         if not math.isfinite(self.value_bias):
             raise ValueError("critic.value_bias must be finite.")
         _nonnegative("critic.eps_clip", self.eps_clip)
-        _integer("critic.n_minibatches", self.n_minibatches, minimum=1)
+        if self.n_minibatches is not None:
+            _integer("critic.n_minibatches", self.n_minibatches, minimum=1)
         _integer("critic.update_epochs", self.update_epochs, minimum=1)
 
 
@@ -1982,6 +1983,10 @@ class PPOConfig(BaseTrainerConfig):
         self._apply_legacy(legacy)
         self.__post_init__()
 
+    # Checkpoints persist this algorithm contract separately from their JSON
+    # schema version: matching numeric counts do not imply matching partitions.
+    MINIBATCH_STRATEGY: ClassVar[str] = "shared-comparison-groups-v1"
+
     @classmethod
     def _flat_routes(cls) -> dict[str, tuple[str, ...]]:
         return {**cls._COMMON_ROUTES, **cls._PPO_ROUTES}
@@ -2004,18 +2009,15 @@ class PPOConfig(BaseTrainerConfig):
         self.rollout.__post_init__()
         self.actor.__post_init__()
         self.critic.__post_init__()
-        for name, count, capacity in (
-            ("actor.ppo_n_minibatches", self.ppo_n_minibatches, self.batch_size),
-            ("critic.n_minibatches", self.critic_n_minibatches,
-             self.batch_size * self.num_generations if self.use_critic else None),
-        ):
-            if capacity is not None and count > capacity:
-                warnings.warn(
-                    f"{name}={count} exceeds the usual batch capacity {capacity}; "
-                    "runtime minibatches will be capped by active samples.",
-                    UserWarning,
-                    stacklevel=2,
-                )
+        self.validate_minibatches()
+        if self.ppo_n_minibatches > self.batch_size:
+            warnings.warn(
+                f"actor.ppo_n_minibatches={self.ppo_n_minibatches} exceeds the "
+                f"usual batch capacity {self.batch_size}; runtime minibatches "
+                "will be capped by active comparison groups.",
+                UserWarning,
+                stacklevel=2,
+            )
         if self.reference is not None:
             self.reference.__post_init__()
         if self.actor.overlong_tokens > self.rollout.max_tokens:
@@ -2026,6 +2028,30 @@ class PPOConfig(BaseTrainerConfig):
             raise NotImplementedError(
                 "Use temperature=1 and top_p=1: target-only training logprobs "
                 "cannot reconstruct temperature/nucleus normalization."
+            )
+
+    def validate_minibatches(self) -> None:
+        """Validate the shared count at configuration and execution boundaries.
+
+        None follows the actor's current count. Preserve explicit legacy values
+        so a later configuration mutation cannot silently change critic update
+        frequency; equality is required whenever the configuration is checked.
+        """
+        _integer("actor.ppo_n_minibatches", self.ppo_n_minibatches, minimum=1)
+        legacy = self.critic.n_minibatches
+        if legacy is not None:
+            _integer("critic.n_minibatches", legacy, minimum=1)
+            if legacy != self.ppo_n_minibatches:
+                raise ValueError(
+                    "critic.n_minibatches must equal actor.ppo_n_minibatches: "
+                    "actor and critic share comparison-group partitions. "
+                    "Remove critic.n_minibatches or set it to null."
+                )
+            warnings.warn(
+                "critic.n_minibatches is deprecated; remove it or set it to null "
+                "to follow actor.ppo_n_minibatches.",
+                DeprecationWarning,
+                stacklevel=2,
             )
 
     @property

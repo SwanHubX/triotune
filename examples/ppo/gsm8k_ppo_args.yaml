@@ -133,7 +133,7 @@ actor:
   loss_aggregation: token_mean
   # Used only when loss_aggregation is `constant`.
   loss_aggregation_divisor: null
-  # One actor pass and one prompt-group-preserving minibatch per rollout batch.
+  # One actor pass; both components share prompt-group-preserving minibatches.
   update_epochs: 1
   ppo_n_minibatches: 1
   # `custom` supports the complete actor contract; `native` supports only the
@@ -179,10 +179,9 @@ critic:
   # value = scale * (logp("1") - logp("0")) + bias.
   value_scale: 1.0
   value_bias: 0.0
-  # PPO-style value clipping and one update over one critic minibatch.
+  # PPO-style value clipping and one pass over the shared minibatches.
   eps_clip: 0.2
   update_epochs: 1
-  n_minibatches: 1
 
 reporting:
   # Null disables SwanLab network reporting while retaining terminal progress.

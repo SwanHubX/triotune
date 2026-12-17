@@ -64,8 +64,8 @@ def optimizer_horizons(config: Any, dataset: Any = None) -> dict[str, int | None
     A configured training epoch count takes precedence and multiplies the
     sized dataset's batches. Otherwise max_steps supplies the update budget,
     or a sized dataset supplies one pass. PPO multiplies that budget by the
-    component's optimizer epochs and configured minibatches. This is a planned
-    upper bound: tail batches and filtering can reduce actual minibatches, so
+    shared partition count and each component's optimizer epochs. This is a
+    planned upper bound: tails and filtering can reduce actual minibatches, so
     decay may not reach its endpoint before training ends. Explicit horizons
     still count real optimizer updates.
     Constant/warmup policies do not depend on a horizon and store None.
@@ -73,11 +73,14 @@ def optimizer_horizons(config: Any, dataset: Any = None) -> dict[str, int | None
     optimizers = {"actor": config.optimizer}
     multipliers = {"actor": 1}
     if hasattr(config, "actor"):
+        config.validate_minibatches()
+        # Both optimizers consume the same partitions, but may repeat them a
+        # different number of times. Runtime counters advance only on success.
         multipliers["actor"] = config.update_epochs * config.ppo_n_minibatches
         if config.use_critic:
             optimizers["critic"] = config.critic.optimizer
             multipliers["critic"] = (
-                config.critic_update_epochs * config.critic_n_minibatches
+                config.critic_update_epochs * config.ppo_n_minibatches
             )
     result = {}
     for name, optimizer in optimizers.items():

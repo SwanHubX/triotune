@@ -55,7 +55,7 @@ checkpoint.sampler 独立导出推理权重：
 
 将 **Train checkpoint URI** 填入 checkpoint.resume_from，可从 PyTRIO 恢复模型和优化器状态。训练器根据 URI 中的步数和 batch size 推算数据游标，因此续训时应保持数据顺序和 batch size 一致。
 
-PPO 使用 Train URI 时只恢复 actor，critic 会创建新客户端。本地随机数状态和指标上报历史也不会随 URI 恢复。要恢复动态采样或 Agent 训练循环的状态，请将 **本地 manifest** 路径填入 checkpoint.resume_from。
+PPO 使用 Train URI 时只恢复 actor，critic 会创建新客户端。本地随机数状态和指标上报历史也不会随 URI 恢复。要恢复动态采样或 Agent 训练循环的状态，请将 **本地 manifest** 路径填入 checkpoint.resume_from。PPO 完整续训要求 manifest 的 minibatch 分区策略与当前实现兼容，并恢复各组件的实际优化器计数。
 
 将 **sampler URI** 填入 checkpoint.weights_from，可用导出的权重启动新训练，需要 PyTRIO 0.2.12 或更高版本。sampler checkpoint 只含推理权重，PPO 系列导出 actor，OPD 导出 student。新运行的步数、数据游标、随机数状态和优化器状态均重新初始化。PPO 启用 critic 时，会为 critic 创建新客户端。
 

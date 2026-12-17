@@ -354,11 +354,10 @@ critic:
   value_scale: 1.0
   value_bias: 0.0
   eps_clip: 0.2
-  n_minibatches: 1
   update_epochs: 1
 ~~~
 
-critic.optimizer accepts all [optimizer and scheduler keys](#model-training-optimizer-and-evaluation). Omit critic.optimizer to inherit the actor optimizer settings. Set token_ids to null or a list of two distinct nonnegative token IDs.
+critic.optimizer accepts all [optimizer and scheduler keys](#model-training-optimizer-and-evaluation). Omit critic.optimizer to inherit the actor optimizer settings. actor.ppo_n_minibatches controls the comparison-group partitions shared by both components. The compatibility field critic.n_minibatches defaults to null; an explicit value must equal actor.ppo_n_minibatches. Set token_ids to null or a list of two distinct nonnegative token IDs.
 
 ## DPO
 

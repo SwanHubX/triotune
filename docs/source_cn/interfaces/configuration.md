@@ -350,11 +350,10 @@ critic:
   value_scale: 1.0
   value_bias: 0.0
   eps_clip: 0.2
-  n_minibatches: 1
   update_epochs: 1
 ~~~
 
-critic.optimizer 支持全部优化器及调度器字段。省略 critic.optimizer 可沿用 actor 的优化器设置。token_ids 可设为 null 或由两个不同的非负 token ID 组成的列表。[优化器和调度器字段](#模型训练优化器与评估)
+critic.optimizer 支持全部优化器及调度器字段。省略 critic.optimizer 可沿用 actor 的优化器设置。actor.ppo_n_minibatches 控制双方共用的比较组分区数；critic.n_minibatches 是兼容字段，默认 null，显式值须与 actor.ppo_n_minibatches 相同。token_ids 可设为 null 或由两个不同的非负 token ID 组成的列表。[优化器和调度器字段](#模型训练优化器与评估)
 
 ## DPO
 

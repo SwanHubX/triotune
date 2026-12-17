@@ -19,6 +19,7 @@ from ...utils.datums import materialize_datum
 from ...utils.scheduler import optimizer_horizons
 from ...utils.token_usage import compute_train_tokens
 from .datum import IGNORE_INDEX, TrainingDatums
+from .minibatch import MinibatchPlan, plan_minibatches
 from .trajectory import Trajectory
 
 # ---------------------------------------------------------------------------
@@ -207,7 +208,7 @@ def make_value_loss_fn(trajectories, returns, masks, config, token_ids):
 
 
 class Critic(Protocol):
-    """Value provider; optional synchronous validate_update preflights custom inputs."""
+    """Value provider consuming trainer-owned partitions without splitting rows."""
 
     async def compute_values(self, trajectories: list[Trajectory]) -> list[list[float]]:
         """Return T+1 values per completion, including bootstrap."""
@@ -218,6 +219,8 @@ class Critic(Protocol):
         trajectories: list[Trajectory],
         returns: list[list[float]],
         masks: list[list[bool]],
+        *,
+        partitions: MinibatchPlan,
     ) -> dict[str, float]:
         """Fit frozen returns; an injected implementation owns its lifecycle."""
         ...
@@ -250,6 +253,8 @@ class PyTRIOCritic:
         self.global_step = 0
         self.optimizer_steps = 0
         self._lr_total_steps = total_steps
+        # None is a valid horizon for a constant schedule, including when the
+        # actor independently uses dataset-dependent decay.
         if total_steps is None and self._optimizer_config.scheduler.type != "constant":
             self._lr_total_steps = optimizer_horizons(config).get("critic")
         self.train_tokens = 0
@@ -284,24 +289,50 @@ class PyTRIOCritic:
             for row in values_from_logprobs(logprobs, trajectories, self.config)
         ]
 
-    def validate_update(self, trajectories, returns, masks):
-        """Prepare nonempty partitions without submitting remote work."""
+    def validate_update(
+        self,
+        trajectories,
+        returns,
+        masks,
+        *,
+        partitions: MinibatchPlan | None = None,
+    ) -> MinibatchPlan:
+        """Validate frozen values and the trainer's plan without remote work.
 
-        count = self.config.critic_n_minibatches
-        if type(count) is not int or count < 1:
-            raise ValueError("critic_n_minibatches must be a positive integer.")
-        active = validate_critic_inputs(trajectories, returns, masks)
-        return list(np.array_split(active, min(count, len(active))))
+        A standalone critic builds the same group-based plan as the actor. A
+        trainer-owned critic only validates and reuses the supplied boundaries.
+        """
 
-    async def update(self, trajectories, returns, masks):
+        self.config.validate_minibatches()
+        validate_critic_inputs(trajectories, returns, masks)
+        return plan_minibatches(
+            trajectories,
+            masks,
+            self.config.ppo_n_minibatches,
+            plan=partitions,
+        )
+
+    async def update(
+        self,
+        trajectories,
+        returns,
+        masks,
+        *,
+        partitions: MinibatchPlan | None = None,
+    ) -> dict[str, float]:
         """Fit frozen returns with clipped value regression on the remote client."""
 
         start = time.perf_counter()
-        partitions = self.validate_update(trajectories, returns, masks)
+        partitions = self.validate_update(
+            trajectories, returns, masks, partitions=partitions,
+        )
+        # Keep the scheduler cursor tied to acknowledged optimizer calls, even
+        # if a later request fails before the rollout update completes.
+        initial_optimizer_steps = self.optimizer_steps
         chunks = []
-        for indices in partitions:
+        for part in partitions.partitions:
             ts, ret, mask = [
-                [rows[i] for i in indices] for rows in (trajectories, returns, masks)
+                part.select(rows) for rows in (trajectories, returns, masks)
             ]
             chunks.append(
                 (
@@ -309,6 +340,8 @@ class PyTRIOCritic:
                     make_value_loss_fn(ts, ret, mask, self.config, self.token_ids),
                 )
             )
+        # Bind old values and returns once, before any optimizer changes the
+        # critic. Every epoch reuses these callbacks and their frozen targets.
         rows = []
         for _ in range(self.config.critic_update_epochs):
             for data, loss_fn in chunks:
@@ -388,12 +421,13 @@ class PyTRIOCritic:
             {
                 "critic/optimizer_steps": float(self.optimizer_steps),
                 "critic/minibatches_configured": float(
-                    self.config.critic_n_minibatches
+                    partitions.configured_count
                 ),
-                "critic/active_trajectories": float(sum(any(mask) for mask in masks)),
+                "critic/active_prompt_groups": float(partitions.active_groups),
+                "critic/active_trajectories": float(partitions.active_trajectories),
                 "critic/minibatches": float(len(chunks)),
                 "critic/optimizer_steps_this_batch": float(
-                    len(chunks) * self.config.critic_update_epochs
+                    self.optimizer_steps - initial_optimizer_steps
                 ),
                 "critic/learning_rate": adam.learning_rate,
                 "critic/action_tokens": float(sum(sum(mask) for mask in masks)),
