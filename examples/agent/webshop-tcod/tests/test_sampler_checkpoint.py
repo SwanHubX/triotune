@@ -137,7 +137,7 @@ class ConfigurationTests(unittest.TestCase):
                        {"ttl_seconds": -1}, {"ttl_seconds": True}):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 CheckpointConfig(sampler=fields)
-        self.assertFalse(CheckpointConfig().sampler.enabled)
+        self.assertTrue(CheckpointConfig().sampler.enabled)
         self.assertIsNone(CheckpointConfig().sampler.ttl_seconds)
         self.assertEqual(CheckpointConfig(sampler={"enabled": True}).sampler.save_every, 0)
 

@@ -94,6 +94,7 @@ evaluation:
 | 设置 | 取值 |
 | --- | --- |
 | model.name、model.lora_rank | PyTRIO 基础模型 ID 和正整数 LoRA rank。 |
+| model.trust_remote_code | `true` 允许执行 tokenizer 自定义代码，`false` 明确拒绝；默认 `null` 沿用 SDK 行为。适用于 SFT、DPO、OPD、全部 PPO 预设及 Agent 训练，并覆盖 reference、teacher 和内置 critic。 |
 | training.batch_size | 每批的样本数。SFT 按序列计，DPO 按偏好对计，文本 RL 按提示词计，Agent 训练按任务计。 |
 | training.epochs | 完整遍历训练数据的轮数，正整数或 null，默认 null。可用于可重建的 iterable，即使它没有长度或下标；每轮在 EOF 结束并保留独立尾批。设置后优先于 max_steps。 |
 | training.max_steps、training.seed | 更新步数目标为正整数或 null。未设置 epochs 时，可重建的 iterable 会在 EOF 后从头继续，直到总更新数。一次性 iterator 可在首轮内达到目标，若先遇到 EOF 则报错。两者都为 null 时遍历一次。未知长度 iterable 配合线性或余弦 scheduler 时，需显式设置 `scheduler.total_steps`。随机种子为非负整数或 null。 |

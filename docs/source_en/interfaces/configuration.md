@@ -94,6 +94,7 @@ evaluation:
 | Settings | Values |
 | --- | --- |
 | model.name, model.lora_rank | PyTRIO base model ID and positive LoRA rank. |
+| model.trust_remote_code | `true` allows custom tokenizer code; `false` explicitly rejects it. Default `null` keeps SDK behavior. Applies to SFT, DPO, OPD, every PPO preset and Agent training, including references, teachers and the built-in critic. |
 | training.batch_size | Sequences for SFT, pairs for DPO, prompts for text RL, and tasks for Agent training. |
 | training.epochs | Complete passes over training data, as a positive integer or null, defaulting to null. Re-iterable sources are supported even when they have no length or index access. Each pass ends at EOF and keeps its own short tail batch. When set, epochs takes precedence over max_steps. |
 | training.max_steps, training.seed | Positive total update target or null. Without epochs, re-iterable sources restart at EOF until the total update target. A one-shot iterator can meet the target within its first pass, then training reports an error if it reaches EOF early. With both targets null, training consumes one pass from any iterable. Unknown-length sources with linear or cosine schedules require explicit `scheduler.total_steps`. A seed is a nonnegative integer or null. |

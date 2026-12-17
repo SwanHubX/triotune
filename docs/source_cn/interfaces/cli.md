@@ -93,6 +93,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --- | --- |
 | --config | YAML 或 JSON 配置文件。 |
 | --base-model、--lora-rank | PyTRIO 基础模型 ID 和 LoRA rank。 |
+| --trust-remote-code | true/false，控制 tokenizer 自定义代码执行；适用于所有训练算法，以及 infer、eval 和 agent probe。省略时沿用 SDK 行为。 |
 | --train-dataset、--valid-dataset、--test-dataset | 训练、验证、测试来源；可重复以加载多个来源。训练来源必需。数据语法和 registry 见[数据集来源](../guides/datasets.md)。 |
 | --train-dataset-split、--valid-dataset-split | 覆盖相应角色所有 CLI 数据源的 split；不会自动创建验证集。 |
 | --train-shuffle、--valid-shuffle | 接受 true 或 false。 |

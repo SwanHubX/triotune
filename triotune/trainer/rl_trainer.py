@@ -25,6 +25,7 @@ from tqdm import tqdm
 
 from ..api.cli_args import PPOConfig
 from ..api.client_api import call_async
+from ..api.tokenizer_api import cache_tokenizer_size, load_tokenizer
 from ..dataset import dataset_provenance_metadata
 from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, training_limit
@@ -305,10 +306,15 @@ class PPOTrainer:
                     rank=self.lora_rank,
                     seed=self.args.seed,
                 )
+            trust_remote_code = getattr(self.args.model, "trust_remote_code", None)
             if self._tokenizer is None:
                 # The SDK exposes no asynchronous tokenizer getter, so keep this
                 # blocking call off the event loop.
-                self._tokenizer = await asyncio.to_thread(self._client.get_tokenizer)
+                self._tokenizer = await asyncio.to_thread(
+                    load_tokenizer, self._client, trust_remote_code
+                )
+            if trust_remote_code is not None:
+                cache_tokenizer_size(self._client, self._tokenizer)
 
             # The built-in critic is a separate LoRA run with its own optimizer and
             # random seed; an injected critic remains fully owned by the caller.
@@ -338,6 +344,8 @@ class PPOTrainer:
                     raise ValueError(
                         "Actor and critic must use independent training clients."
                     )
+                if trust_remote_code is not None:
+                    cache_tokenizer_size(self._critic_client, self._tokenizer)
                 self.critic = PyTRIOCritic(
                     self._critic_client,
                     self._checkpoint.config,
@@ -810,6 +818,7 @@ class PPOTrainer:
                 step=self.state.global_step,
                 total=self.args.max_steps,
                 metrics=self.state.metrics,
+                terminal=not self._checkpoint.in_train_loop,
             )
         return self.state.metrics
 

@@ -20,6 +20,7 @@ from tqdm import tqdm
 
 from ..api.cli_args import OPDConfig
 from ..api.client_api import call_async, optimizer_params
+from ..api.tokenizer_api import load_tokenizer
 from ..dataset import dataset_provenance_metadata, prepare_prompt
 from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, training_limit
@@ -482,7 +483,8 @@ class OPDTrainer:
                 rank=lora_rank,
                 seed=self.args.seed,
             )
-            self._tokenizer = self._training_client.get_tokenizer()
+            trust_remote_code = getattr(self.args.model, "trust_remote_code", None)
+            self._tokenizer = load_tokenizer(self._training_client, trust_remote_code)
             student_vocab = self._tokenizer.get_vocab()
             self._teacher_clients: dict[str, Any] = {}
             for spec in self.teacher_specs:
@@ -490,7 +492,9 @@ class OPDTrainer:
                     base_model=spec.model,
                     model_path=spec.model_path,
                 )
-                if student_vocab != client.get_tokenizer().get_vocab():
+                if student_vocab != load_tokenizer(
+                    client, trust_remote_code
+                ).get_vocab():
                     raise ValueError(
                         "OPD requires identical student and teacher token-to-ID "
                         f"vocabularies; teacher {spec.teacher_id!r} is incompatible."
@@ -914,6 +918,7 @@ class OPDTrainer:
                     step=self.state.global_step,
                     total=self.args.max_steps,
                     metrics=result.metrics,
+                    terminal=not self._checkpoint.in_train_loop,
                 )
             return result
         finally:

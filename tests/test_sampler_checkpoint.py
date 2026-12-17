@@ -166,6 +166,18 @@ async def train(trainer):
 
 
 class ConfigurationTests(unittest.TestCase):
+    def test_sampler_exports_default_on_for_all_python_algorithms(self):
+        configs = [
+            SFTConfig(),
+            DPOConfig(),
+            OPDConfig(teacher={"name": "teacher"}),
+            *(PPOConfig.for_algorithm(name) for name in PRESETS),
+        ]
+        for args in configs:
+            with self.subTest(config=type(args).__name__):
+                self.assertTrue(args.checkpoint.sampler.enabled)
+                self.assertEqual(args.checkpoint.sampler.save_every, 0)
+
     def test_resource_instances_are_isolated_per_experiment_and_role(self):
         label = ResourceMetadata(display_name="original")
         shared = PyTRIOConfig(service_session=label, training_run=label)
@@ -234,7 +246,7 @@ class ConfigurationTests(unittest.TestCase):
         ):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
                 CheckpointConfig(sampler=fields)
-        self.assertFalse(CheckpointConfig().sampler.enabled)
+        self.assertTrue(CheckpointConfig().sampler.enabled)
         self.assertIsNone(CheckpointConfig().sampler.ttl_seconds)
         self.assertEqual(
             CheckpointConfig(sampler={"enabled": True}).sampler.save_every, 0

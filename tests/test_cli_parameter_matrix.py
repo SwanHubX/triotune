@@ -72,6 +72,7 @@ def _sample_value(action, *, algorithm=None):
         "eval_before_train",
         "eval_after_train",
         "record_histograms",
+        "trust_remote_code",
     }:
         return "true"
     if destination == "max_length":
@@ -171,6 +172,38 @@ def _trainer_args(path, algorithm, option, value):
 
 
 class CLIParameterMatrixTests(unittest.TestCase):
+    def test_sampler_default_is_enabled_for_every_cli_algorithm(self):
+        commands = [(('sft',), None)]
+        commands.extend(
+            (('rl', 'train'), name)
+            for name in (*PPOConfig.ALGORITHMS, 'dpo', 'opd')
+        )
+        commands.extend(
+            (('agent', 'train'), name)
+            for name in (*PPOConfig.ALGORITHMS, 'opd')
+        )
+        for path, algorithm in commands:
+            flags = [*path, '--base-model', 'model']
+            if algorithm is not None:
+                flags += ['--algorithm', algorithm]
+            if algorithm == 'opd':
+                flags += ['--teacher-model', 'teacher']
+            if path[0] == 'agent':
+                flags += ['--workflow', WORKFLOW]
+            parser = build_parser(algorithm or 'grpo')
+            namespace = parser.parse_args(flags)
+            if path == ('sft',):
+                config = build_sft_config(namespace)
+            else:
+                config = resolve_settings(
+                    namespace,
+                    agent=path[0] == 'agent',
+                    options=AGENT_OPTIONS if path[0] == 'agent' else None,
+                )[0]
+            with self.subTest(path=path, algorithm=algorithm):
+                self.assertTrue(config.checkpoint.sampler.enabled)
+                self.assertEqual(config.checkpoint.sampler.save_every, 0)
+
     def test_file_labels_are_optional_and_dedicated_flags_win_over_flat_aliases(self):
         parser = build_parser()
         with tempfile.TemporaryDirectory() as directory:
@@ -308,7 +341,7 @@ class CLIParameterMatrixTests(unittest.TestCase):
                                 config = resolve(*args, *options)
                                 preview = yaml.safe_load(render_config(config))
                                 self.assertEqual(preview["pytrio"][resource][key], text)
-                                self.assertFalse(config.checkpoint.sampler.enabled)
+                                self.assertTrue(config.checkpoint.sampler.enabled)
                                 if resource == "service_session":
                                     self.assertEqual(config.session_kwargs()[key], text)
 

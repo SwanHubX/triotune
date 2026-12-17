@@ -14,6 +14,7 @@ from tqdm import tqdm
 from ..api.cli_args import SFTConfig
 from ..api.client_api import optimizer_params, submit_async, wait_async
 from ..api.loss_api import BuiltinPyTrioObjective, LossSpec, SupervisedLossInput
+from ..api.tokenizer_api import load_tokenizer
 from ..dataset import SupervisedExample, dataset_provenance_metadata, prepare_sft
 from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import (
@@ -128,7 +129,8 @@ class SFTTrainer:
                 trio.ServiceClient(**self._checkpoint.config.session_kwargs()),
                 base_model=self.model, rank=lora_rank, seed=self.args.seed,
             )
-            self._tokenizer = self._client.get_tokenizer()
+            trust_remote_code = getattr(self.args.model, "trust_remote_code", None)
+            self._tokenizer = load_tokenizer(self._client, trust_remote_code)
             self._objective = BuiltinPyTrioObjective(LossSpec("cross_entropy"))
             self.state = SFTState()
             self._last_eval_step: int | None = None
@@ -333,6 +335,7 @@ class SFTTrainer:
             step=self.state.global_step,
             total=planned_update_total(self.args, self.train_dataset),
             metrics=metrics,
+            terminal=not self._checkpoint.in_train_loop,
         )
         return metrics
 

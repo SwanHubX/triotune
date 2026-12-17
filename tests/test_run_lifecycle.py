@@ -59,16 +59,27 @@ class RunLifecycleTests(unittest.TestCase):
             reporter.log_step(
                 step=1,
                 total=2,
-                metrics={"train/loss": 0.5, "prompt": "private"},
+                metrics={
+                    "train/loss": 0.5,
+                    "usage/train_tokens": 42,
+                    "prompt": "private",
+                },
+                terminal=True,
             )
             artifacts.finish(SFTState(global_step=1, optimizer_steps=1))
             reporter.complete(SFTState(global_step=1, optimizer_steps=1))
 
             log = paths.train_log.read_text(encoding="utf-8")
             self.assertIn("INFO run started algorithm=sft", log)
-            self.assertIn("STEP loss=0.5000 step=1 total=2", log)
+            self.assertIn(
+                "STEP loss=0.5000 step=1 step_tokens=42 total=2", log
+            )
             self.assertIn("INFO status=success", log)
             self.assertNotIn("private", log)
+            self.assertIn(
+                "step 1/2 {'loss': 0.5000, 'step_tokens': 42}",
+                reporter.stream.getvalue(),
+            )
 
     def test_launch_command_redacts_split_and_joined_secrets(self) -> None:
         argv = [

@@ -18,6 +18,7 @@ from tqdm import tqdm
 
 from ..api.cli_args import DPOConfig
 from ..api.client_api import call, call_async, optimizer_params
+from ..api.tokenizer_api import load_tokenizer
 from ..dataset import (
     PreferenceExample,
     PromptExample,
@@ -127,10 +128,12 @@ class DPOTrainer:
             self._reference_client = self._service_client.create_sampling_client(
                 base_model=self.ref_model
             )
-            self._tokenizer = self._training_client.get_tokenizer()
-            reference_tokenizer = getattr(
-                self._reference_client, "get_tokenizer", lambda: None
-            )()
+            trust_remote_code = getattr(self.args.model, "trust_remote_code", None)
+            self._tokenizer = load_tokenizer(self._training_client, trust_remote_code)
+            reference_tokenizer = (
+                load_tokenizer(self._reference_client, trust_remote_code)
+                if hasattr(self._reference_client, "get_tokenizer") else None
+            )
             policy_vocab = getattr(self._tokenizer, "get_vocab", None)
             reference_vocab = getattr(reference_tokenizer, "get_vocab", None)
             if (
@@ -609,6 +612,7 @@ class DPOTrainer:
             step=self.state.global_step,
             total=planned_update_total(self.args, self.train_dataset),
             metrics=result.metrics,
+            terminal=not self._checkpoint.in_train_loop,
         )
         return result
 

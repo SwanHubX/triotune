@@ -93,6 +93,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --- | --- |
 | --config | YAML or JSON configuration file. |
 | --base-model, --lora-rank | PyTRIO base model ID and LoRA rank. |
+| --trust-remote-code | true/false controls custom tokenizer code for all training algorithms, infer, eval and agent probe. Omit to keep SDK behavior. |
 | --train-dataset, --valid-dataset, --test-dataset | Training, validation, and test sources. Repeat to load multiple sources. A training source is required. See the [dataset guide](../guides/datasets.md) for source syntax and registries. |
 | --train-dataset-split, --valid-dataset-split | Override the split for every CLI source in the corresponding role. This does not create validation data. |
 | --train-shuffle, --valid-shuffle | Accept true or false. |

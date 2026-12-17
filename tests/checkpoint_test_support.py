@@ -175,6 +175,12 @@ class Client:
     async def save_state_async(self, **kwargs):
         return self.save_state(**kwargs)
 
+    def save_weights_for_sampler(self, *, name, ttl_seconds=None):
+        return SimpleNamespace(path=f"trio://sampler/{name}")
+
+    async def save_weights_for_sampler_async(self, *, name, ttl_seconds=None):
+        return SimpleNamespace(path=f"trio://sampler/{name}")
+
     async def save_weights_and_get_sampling_client_async(self):
         return Sampler(self.service, self.weight, self.steps)
 
