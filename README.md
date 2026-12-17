@@ -44,6 +44,7 @@ Triotune provides Python trainers and CLI recipes for SFT, RLVF, RLHF, on-policy
 
 ## 📰 News
 
+- **0.1.7, 2026-12-17** adds per-step training-token reporting, enables final sampler-weight export by default, and lets Python and CLI users control remote tokenizer code. It also improves PPO tail-batch updates, versioned run artifacts and checkpoint resume, and native tool discovery. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.7)
 - **0.1.6, 2026-12-16** added GSM8K and MMLU benchmark suites, independently configurable PyTRIO resource names, and dataset epoch targets for training. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.6)
 - **0.1.5, 2026-12-11** added CLI commands for RL and AgentRL training, inference, and evaluation, plus asynchronous rollout scheduling for PPO and AgentRL, TensorBoard reporting, and support for starting training from sampler weights. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.5)
 - **0.1.4, 2026-12-07** added the SFT CLI and Python 3.10 support, as well as ReViSQL, WebShop OPD, sampler checkpoints, and GiGPO examples. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.4)
