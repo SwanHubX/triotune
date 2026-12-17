@@ -140,6 +140,16 @@ class _TrainingClient:
         await asyncio.sleep(0)
         return self.save_state(name=name)
 
+    def save_weights_for_sampler(
+        self, *, name: str, ttl_seconds: int | None = None
+    ) -> SimpleNamespace:
+        return SimpleNamespace(path=f"sampler://{name}")
+
+    async def save_weights_for_sampler_async(
+        self, *, name: str, ttl_seconds: int | None = None
+    ) -> SimpleNamespace:
+        return SimpleNamespace(path=f"sampler://{name}")
+
     def save_weights_and_get_sampling_client(self) -> _SamplingClient:
         self.sampling_client_calls += 1
         return self.sampler

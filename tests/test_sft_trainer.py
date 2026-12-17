@@ -122,6 +122,11 @@ class _Client:
     async def save_state_async(self, *, name: str) -> object:
         return _Future(self.save_state(name=name))
 
+    async def save_weights_for_sampler_async(
+        self, *, name: str, ttl_seconds: int | None = None
+    ) -> object:
+        return _Future(SimpleNamespace(path=f"sampler://{name}"))
+
 
 class _Run:
     def __init__(self) -> None:
@@ -622,7 +627,10 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
         state = await trainer.train()
         self.assertEqual(state.global_step, 3)
         self.assertEqual(self.client.saved, ["sft-trainer-step-00000002", "sft-trainer-step-00000003"])
-        self.assertEqual(self.run.text, ("checkpoint/path", state.checkpoint_path, 3))
+        self.assertEqual(
+            self.run.text,
+            ("checkpoint/sampler_path", state.sampler_checkpoint_path, 3),
+        )
         self.assertEqual(len(self.run.logs), 4)
         self.assertGreater(state.metrics["time/train_runtime"], 0)
         self.assertGreater(state.metrics["time/train_tokens_per_second"], 0)

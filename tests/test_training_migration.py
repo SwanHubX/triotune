@@ -228,7 +228,7 @@ class CheckpointMigrationTests(unittest.IsolatedAsyncioTestCase):
                             load_training_checkpoint(
                                 resumed.state.checkpoint_manifest_path
                             )["state"]["sampler_checkpoint_path"],
-                            "trio://old-sampler",
+                            "trio://sampler/ppo-sampler-step-00000003",
                         )
 
     async def test_changed_nondefault_evaluation_is_still_rejected(self):

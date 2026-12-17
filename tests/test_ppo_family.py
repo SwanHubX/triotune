@@ -546,6 +546,9 @@ class TrainingClient:
         self.trace.append("submit:save")
         return Future(SimpleNamespace(path=f"trio://{name}"), self.trace, "save")
 
+    async def save_weights_for_sampler_async(self, *, name, ttl_seconds=None):
+        return Future(SimpleNamespace(path=f"trio://sampler/{name}"))
+
 
 class AsyncTrainerTests(unittest.IsolatedAsyncioTestCase):
     async def test_step_starts_artifacts_and_close_finalizes_result(self):

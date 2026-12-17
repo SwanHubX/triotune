@@ -174,6 +174,12 @@ class _Training:
         self.saved.append(name)
         return _Future(SimpleNamespace(path=f"checkpoint://{name}"))
 
+    def save_weights_for_sampler(self, *, name, ttl_seconds=None):
+        return SimpleNamespace(path=f"sampler://{name}")
+
+    async def save_weights_for_sampler_async(self, *, name, ttl_seconds=None):
+        return _Future(SimpleNamespace(path=f"sampler://{name}"))
+
 
 class _Service:
     def __init__(self):
