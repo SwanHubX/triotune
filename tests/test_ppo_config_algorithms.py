@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+import warnings
 from dataclasses import asdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -34,11 +35,17 @@ class PPOConfigFileTests(unittest.TestCase):
             ):
                 with self.subTest(options=options), patch("pytrio.ServiceClient") as remote:
                     ns = parser.parse_args(["rl", "train", "--config", str(path), *options])
-                    if warning:
-                        with self.assertWarnsRegex(DeprecationWarning, "deprecated"):
-                            config = resolve_settings(ns)[0]
-                    else:
+                    # Local warning capture avoids probing lazy optional modules
+                    # loaded by unrelated tests during full-suite discovery.
+                    with warnings.catch_warnings(record=True) as caught:
+                        warnings.simplefilter("always", DeprecationWarning)
                         config = resolve_settings(ns)[0]
+                    deprecated = any(
+                        issubclass(item.category, DeprecationWarning)
+                        and "critic.n_minibatches is deprecated" in str(item.message)
+                        for item in caught
+                    )
+                    self.assertEqual(deprecated, warning)
                     self.assertEqual(config.critic.n_minibatches, expected)
                     self.assertEqual(config.ppo_n_minibatches, 2)
                     remote.assert_not_called()

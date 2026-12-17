@@ -1,6 +1,7 @@
 """PPO partitions use active samples and preflight both optimizer inputs."""
 
 import unittest
+import warnings
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -53,8 +54,16 @@ class MinibatchTests(unittest.TestCase):
             list(minibatches(batch, 4))
 
     def test_oversized_config_warns_but_positive_counts_remain_legal(self):
-        with self.assertWarnsRegex(UserWarning, "actor.ppo_n_minibatches=4"):
+        # assertWarns scans sys.modules and can import optional Transformers
+        # vision backends through their lazy module aliases during discovery.
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always", UserWarning)
             config = PPOConfig(batch_size=2, ppo_n_minibatches=4)
+        self.assertTrue(any(
+            issubclass(item.category, UserWarning)
+            and "actor.ppo_n_minibatches=4" in str(item.message)
+            for item in caught
+        ))
         self.assertEqual(config.ppo_n_minibatches, 4)
         with self.assertRaisesRegex(ValueError, "must equal"):
             PPOConfig(batch_size=2, num_generations=2, critic_n_minibatches=5)
@@ -64,8 +73,14 @@ class MinibatchTests(unittest.TestCase):
             config = PPOConfig(batch_size=4, ppo_n_minibatches=2, **legacy)
             self.assertIsNone(config.critic.n_minibatches)
         for legacy in ({"critic": {"n_minibatches": 2}}, {"critic_n_minibatches": 2}):
-            with self.assertWarnsRegex(DeprecationWarning, "deprecated"):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", DeprecationWarning)
                 PPOConfig(batch_size=4, ppo_n_minibatches=2, **legacy)
+            self.assertTrue(any(
+                issubclass(item.category, DeprecationWarning)
+                and "critic.n_minibatches is deprecated" in str(item.message)
+                for item in caught
+            ))
         for value in (0, -1, True, 1.5, 3):
             with self.subTest(value=value), patch("pytrio.ServiceClient") as remote:
                 with self.assertRaises(ValueError):
