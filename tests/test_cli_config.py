@@ -150,7 +150,8 @@ class CLIConfigTests(unittest.TestCase):
     def test_sampler_export_options_enable_final_only_export(self) -> None:
         parser = build_parser()
         default = build_sft_config(parser.parse_args(["sft"])).checkpoint.sampler
-        self.assertFalse(default.enabled)
+        self.assertTrue(default.enabled)
+        self.assertEqual(default.save_every, 0)
 
         config = build_sft_config(
             parser.parse_args(

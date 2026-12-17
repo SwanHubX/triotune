@@ -695,14 +695,14 @@ class OptimizerConfig:
 
 @dataclass(slots=True)
 class SamplerCheckpointConfig:
-    """Opt-in Playground exports, independent of training-state saves.
+    """Playground exports, independent of training-state saves.
 
     Zero save_every exports only at successful training completion. A positive
     interval also exports every N completed updates. ttl_seconds=None delegates
     retention to PyTRIO; this is not the six-hour temporary rollout sampler.
     """
 
-    enabled: bool = False
+    enabled: bool = True
     save_every: int = 0
     ttl_seconds: int | None = None
 
