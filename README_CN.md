@@ -63,7 +63,7 @@ pip install triotune
 trio login
 ```
 
-第一次使用 pytrio 的话需要在命令行中写入 API Key，在[控制台](https://pytrio.com/dashboard)获取 API Key ，并且通过环境变量注入 API Key：export PYTRIO_API_KEY="YOUR_API_KEY"，详见[环境变量配置](https://docs.pytrio.com/guide/advanced/configuration)。
+第一次使用 pytrio 的话需要在命令行中写入 API Key，在[控制台](https://pytrio.com/dashboard)获取 API Key ，并且通过环境变量注入 API Key：export PYTRIO_API_KEY="YOUR_API_KEY"，详见[环境变量配置](https://docs.pytrio.com/api/configuration)。
 
 ### 从源码安装
 

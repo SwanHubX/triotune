@@ -61,7 +61,7 @@ pip install triotune
 trio login
 ```
 
-For first-time PyTRIO setup, get an API key from the dashboard and set the environment variable in your shell with export PYTRIO_API_KEY="YOUR_API_KEY". [PyTRIO dashboard](https://pytrio.com/dashboard) · [Environment variable configuration](https://docs.pytrio.com/guide/advanced/configuration)
+For first-time PyTRIO setup, get an API key from the [PyTRIO dashboard](https://pytrio.com/dashboard) and set the environment variable in your shell with export PYTRIO_API_KEY="YOUR_API_KEY". [Environment variable configuration](https://docs.pytrio.com/api/configuration)
 
 ### Install from source
 
