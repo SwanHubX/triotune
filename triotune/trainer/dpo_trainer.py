@@ -18,6 +18,7 @@ from tqdm import tqdm
 
 from ..api.cli_args import DPOConfig
 from ..api.client_api import call, call_async, optimizer_params
+from ..api.capabilities import partition_sampling_requests, validate_operation_sync
 from ..api.tokenizer_api import load_tokenizer
 from ..dataset import (
     PreferenceExample,
@@ -125,6 +126,7 @@ class DPOTrainer:
             self._training_client = self._checkpoint.create_client(self._service_client,
                 base_model=self.model, rank=lora_rank, seed=self.args.seed
             )
+            validate_operation_sync(self._service_client, self.ref_model, "sampling")
             self._reference_client = self._service_client.create_sampling_client(
                 base_model=self.ref_model
             )
@@ -740,6 +742,23 @@ class DPOTrainer:
             max_tokens = min(max_tokens, self.args.max_length - prompt_length)
         return trio.SamplingParams(max_tokens=max_tokens, seed=self.args.seed)
 
+    def _final_sampling_batches(self, prompts: Sequence[PromptExample]):
+        """Partition final sample prompts by their aggregate wire size."""
+        prepared = [
+            (
+                prompt,
+                trio.ModelInput.from_ints(prompt.tokens),
+                self._final_sampling_params(len(prompt.tokens)),
+            )
+            for prompt in prompts
+        ]
+        by_params = {id(item[2]): item for item in prepared}
+        requests = [(item[1], item[2], 1) for item in prepared]
+        return [
+            [by_params[id(request[1])] for request in batch]
+            for batch in partition_sampling_requests(requests)
+        ]
+
     def _write_final_samples(
         self, prompts: Sequence[PromptExample], responses: Sequence[Any]
     ) -> None:
@@ -787,16 +806,18 @@ class DPOTrainer:
             return
         client = call(self._training_client, "save_weights_and_get_sampling_client")
         prompts = self._final_sample_prompts(rows)
-        responses = [
-            call(
-                client,
-                "sample",
-                prompt=trio.ModelInput.from_ints(prompt.tokens),
-                num_samples=1,
-                sampling_params=self._final_sampling_params(len(prompt.tokens)),
+        responses = []
+        for batch in self._final_sampling_batches(prompts):
+            responses.extend(
+                call(
+                    client,
+                    "sample",
+                    prompt=model_input,
+                    num_samples=1,
+                    sampling_params=params,
+                )
+                for _, model_input, params in batch
             )
-            for prompt in prompts
-        ]
         self._write_final_samples(prompts, responses)
 
     async def _log_final_samples_async(self, rows: Sequence[Mapping[str, Any]]) -> None:
@@ -806,18 +827,22 @@ class DPOTrainer:
             return
         client = await call_async(self._training_client, "save_weights_and_get_sampling_client")
         prompts = self._final_sample_prompts(rows)
-        responses = await asyncio.gather(
-            *(
-                call_async(
-                    client,
-                    "sample",
-                    prompt=trio.ModelInput.from_ints(prompt.tokens),
-                    num_samples=1,
-                    sampling_params=self._final_sampling_params(len(prompt.tokens)),
+        responses = []
+        for batch in self._final_sampling_batches(prompts):
+            responses.extend(
+                await asyncio.gather(
+                    *(
+                        call_async(
+                            client,
+                            "sample",
+                            prompt=model_input,
+                            num_samples=1,
+                            sampling_params=params,
+                        )
+                        for _, model_input, params in batch
+                    )
                 )
-                for prompt in prompts
             )
-        )
         self._write_final_samples(prompts, responses)
 
     def _log_training_summary(self, started: float) -> None:

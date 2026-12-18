@@ -15,6 +15,12 @@ from numbers import Real
 import pytrio as trio
 
 from ...api.client_api import call_async
+from ...api.capabilities import (
+    partition_sampling_requests,
+    validate_sampling_batch,
+    validate_sampling_request,
+    validate_samples_per_prompt,
+)
 from ...dataset import prepare_prompt
 from ...utils.token_usage import (
     SampleUsageCallback,
@@ -77,24 +83,37 @@ async def generate_rollouts(
     a distinct reproducible seed and prompt group ID, including repeated rows.
     """
 
-    async def generate(row, index):
+    validate_samples_per_prompt(config.num_generations)
+
+    prepared = []
+    for offset, row in enumerate(rows):
+        index = first_group + offset
         prompt = prepare_prompt(
-            row,
-            tokenizer,
-            prompt_key=config.prompt_key,
+            row, tokenizer, prompt_key=config.prompt_key,
             chat_template_kwargs=config.chat_template_kwargs,
         )
+        params = trio.SamplingParams(
+            max_tokens=config.max_tokens,
+            temperature=config.temperature,
+            top_p=config.top_p,
+            seed=None if config.seed is None else config.seed + index,
+        )
+        model_input = trio.ModelInput.from_ints(prompt.tokens)
+        validate_sampling_request(model_input, params, config.num_generations)
+        prepared.append((row, index, prompt, model_input, params))
+
+    request_items = [(item[3], item[4], config.num_generations) for item in prepared]
+    request_groups = partition_sampling_requests(request_items)
+    by_params = {id(item[4]): item for item in prepared}
+
+    async def generate(item):
+        row, index, prompt, model_input, params = item
         result = await call_async(
             client,
             "sample",
-            prompt=trio.ModelInput.from_ints(prompt.tokens),
+            prompt=model_input,
             num_samples=config.num_generations,
-            sampling_params=trio.SamplingParams(
-                max_tokens=config.max_tokens,
-                temperature=config.temperature,
-                top_p=config.top_p,
-                seed=None if config.seed is None else config.seed + index,
-            ),
+            sampling_params=params,
         )
         if sample_usage_callback is not None:
             sample_usage_callback(
@@ -146,9 +165,11 @@ async def generate_rollouts(
             )
         return trajectories
 
-    groups = await gather_cancel_on_error(
-        generate(row, first_group + i) for i, row in enumerate(rows)
-    )
+    groups = []
+    for request_group in request_groups:
+        validate_sampling_batch(request_group)
+        items = [by_params[id(request[1])] for request in request_group]
+        groups.extend(await gather_cancel_on_error(generate(item) for item in items))
     return [t for group in groups for t in group]
 
 

@@ -38,6 +38,12 @@ from typing import Any, ClassVar, Literal
 
 from packaging.version import InvalidVersion, Version
 
+from .capabilities import (
+    validate_config_context_budget,
+    validate_samples_per_prompt,
+    validate_training_rank,
+)
+
 _MISSING = object()
 
 
@@ -241,6 +247,8 @@ class ModelConfig:
         if self.name is not None:
             _non_empty_string("model.name", self.name)
         _integer("model.lora_rank", self.lora_rank, minimum=1)
+        if self.name is not None:
+            validate_training_rank(self.name, self.lora_rank)
         if self.trust_remote_code is not None and type(self.trust_remote_code) is not bool:
             raise ValueError("model.trust_remote_code must be boolean or None.")
 
@@ -1357,6 +1365,20 @@ class BaseTrainerConfig:
                 if not isinstance(module, module_type):
                     raise TypeError(f"{name} must be a {module_type.__name__} or None.")
                 module.__post_init__()
+        if self.model is not None and self.model.name:
+            data = getattr(self, "data", None)
+            data_budget = getattr(data, "max_length", None)
+            if data_budget is not None:
+                validate_config_context_budget(
+                    self.model.name, data_budget, name="data.max_length"
+                )
+            rollout = getattr(self, "rollout", None)
+            for field_name in ("max_tokens", "max_length", "max_completion_length"):
+                budget = getattr(rollout, field_name, None)
+                if budget is not None:
+                    validate_config_context_budget(
+                        self.model.name, budget, name=f"rollout.{field_name}"
+                    )
 
     def session_kwargs(self) -> dict[str, str]:
         """Resolve legacy defaults per field without mutating the source config."""
@@ -1503,6 +1525,7 @@ class PPORolloutConfig:
 
     def __post_init__(self) -> None:
         _integer("num_generations", self.num_generations, minimum=1)
+        validate_samples_per_prompt(self.num_generations)
         _integer("max_tokens", self.max_tokens, minimum=1)
         _positive("temperature", self.temperature)
         _probability("top_p", self.top_p, include_zero=False)
@@ -2555,6 +2578,7 @@ class OPDRolloutConfig:
 
     def __post_init__(self) -> None:
         _integer("num_generations", self.num_generations, minimum=1)
+        validate_samples_per_prompt(self.num_generations)
         _integer("max_completion_length", self.max_completion_length, minimum=1)
         if self.max_length is not None:
             _integer("max_length", self.max_length, minimum=2)
