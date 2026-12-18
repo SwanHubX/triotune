@@ -19,7 +19,6 @@ from packaging.version import Version
 
 from triotune.api.cli_args import PPOConfig, SFTConfig
 from triotune.api.client_api import call, call_async
-from triotune.trainer.sft_trainer import SFTTrainer
 from triotune.api.loss_api import BuiltinPyTrioObjective, SupervisedLossInput
 from triotune.trainer.dpo.datum import build_dpo_datum
 from triotune.trainer.dpo.loss import DPOObjective
@@ -30,6 +29,8 @@ from triotune.trainer.ppo.advantages import prepare_advantages
 from triotune.trainer.ppo.critic import PyTRIOCritic, critic_datums
 from triotune.trainer.ppo.datum import batch_datums
 from triotune.trainer.ppo.trajectory import Trajectory
+from triotune.trainer.sft_trainer import SFTTrainer
+from triotune.utils.checkpoint import TrainingCheckpoint
 from triotune.utils.datums import causal_datum
 from triotune.utils.updates import run_update, run_update_async
 
@@ -173,13 +174,7 @@ class TrainingClientCreationDiagnosticsTests(unittest.IsolatedAsyncioTestCase):
             "rank is not supported", code="control.invalid_rank",
             details={"max_rank": 16},
         )
-        checkpoint = object.__new__(__import__(
-            "triotune.utils.checkpoint", fromlist=["TrainingCheckpoint"]
-        ).TrainingCheckpoint)
-        checkpoint._client_request = lambda component, kwargs: (
-            "create_lora_training_client", dict(kwargs)
-        )
-        checkpoint._check_sampler_factory = lambda *args, **kwargs: None
+        checkpoint = TrainingCheckpoint(SFTConfig(), "sft", None, None, identity={})
 
         class Service:
             def create_lora_training_client(self, **kwargs):
@@ -457,6 +452,57 @@ class TrainingSplittingTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn(field, str(caught.exception))
                     self.assertEqual(actor.events, [])
                     self.assertEqual(len(longest.model_input), length)
+
+    async def test_zero_normalization_totals_remain_finite_after_splitting(self):
+        ignored = [
+            SupervisedLossInput(
+                model_tokens=list(range(10, 10 + length)),
+                target_tokens=[-100] * length,
+            ).to_datum()
+            for length in (2, 4, 3)
+        ]
+        zero_weights = [
+            SupervisedLossInput(
+                model_tokens=list(range(10, 10 + length)),
+                target_tokens=list(range(20, 20 + length)),
+                weights=[0.0] * length,
+            ).to_datum()
+            for length in (2, 4, 3)
+        ]
+        zero_advantages = [
+            build_opd_datum([10, 11], list(range(20, 20 + length)),
+                            [-1.0] * length, [0.0] * length)
+            for length in (2, 4, 3)
+        ]
+        for data, loss_fn, active_tokens in (
+            (ignored, "cross_entropy", 0),
+            (zero_weights, "cross_entropy", 0),
+            (zero_advantages, "importance_sampling", 9),
+            (zero_advantages, "ppo", 9),
+        ):
+            with self.subTest(loss_fn=loss_fn, active_tokens=active_tokens):
+                runs = []
+                for limits in (None, TrainingLimits(2, None, None)):
+                    client, actor = self.client(limits)
+                    update = await run_update_async(
+                        client, BuiltinPyTrioObjective(loss_fn), data,
+                        pytrio.AdamParams(learning_rate=0.01, weight_decay=0.0),
+                    )
+                    self.assertEqual(update.forward.metrics, {
+                        "loss_sum": 0.0, "loss_mean": 0.0, "token_count": active_tokens,
+                    })
+                    self.assertEqual(len(update.forward.loss_fn_outputs), len(data))
+                    for event in actor.events[:-1]:
+                        self.assertEqual(event.payload["gradient_accumulation"], {
+                            "total_samples": 3,
+                            "total_active_tokens": active_tokens,
+                            "total_advantage_tokens": 0,
+                        })
+                    self.assertEqual(len(actor.gradients), 1)
+                    np.testing.assert_array_equal(actor.gradients[0], np.zeros(3))
+                    np.testing.assert_allclose(actor.parameters[0], [0.2, -0.15, 0.1])
+                    runs.append(update.forward)
+                self.assertEqual(runs[0], runs[1])
 
     async def test_builtin_and_dpo_updates_match_across_splits(self):
         fixtures = batch_fixtures()
