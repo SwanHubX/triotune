@@ -37,6 +37,12 @@ def snapshot(*, output=None, failure=None):
 
 
 class AgentEpisodeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_collector_rejects_more_than_32_candidates_before_start(self):
+        policy, _ = snapshot()
+        workflow = calculator_workflow()
+        with self.assertRaisesRegex(ValueError, "per-prompt limit 32"):
+            await workflow.collect(calculator_rows()[:1], policy, n_samples=33)
+
     async def test_anchor_observations_are_captured_before_each_action(self):
         policy, _ = snapshot()
 

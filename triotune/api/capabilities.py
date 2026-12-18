@@ -44,6 +44,8 @@ class OperationCapability:
     max_batch_size: int | None = None
     max_tokens_per_request: int | None = None
     max_seq_len: int | None = None
+    max_output_tokens: int | None = None
+    max_request_bytes: int | None = None
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,8 @@ def _operation(value: Any) -> OperationCapability | None:
         max_batch_size=_positive_limit(_get(value, "max_batch_size")),
         max_tokens_per_request=_positive_limit(_get(value, "max_tokens_per_request")),
         max_seq_len=_positive_limit(_get(value, "max_seq_len")),
+        max_output_tokens=_positive_limit(_get(value, "max_output_tokens")),
+        max_request_bytes=_positive_limit(_get(value, "max_request_bytes")),
     )
 
 
@@ -274,11 +278,21 @@ async def validate_client_request(client: Any, method: str, args, kwargs) -> Non
         await validate_operation(service, model_id, "sampling")
     validate_samples_per_prompt(count, model_id=model_id)
     if prompt is not None and params is not None:
-        validate_sampling_request(prompt, params, count, model_id=model_id)
         if binding is not None:
             snapshot = await CAPABILITIES.get(service)
             model = snapshot.model(model_id) if snapshot is not None else None
-            validate_sampling_budget(model, prompt, params)
+        else:
+            model = None
+        request_limit = (
+            model.sampling.max_request_bytes
+            if model is not None and model.sampling is not None
+            else None
+        )
+        validate_sampling_request(
+            prompt, params, count, model_id=model_id,
+            max_request_bytes=request_limit,
+        )
+        validate_sampling_budget(model, prompt, params)
 
 
 def validate_client_request_sync(client: Any, method: str, args, kwargs) -> None:
@@ -306,7 +320,15 @@ def validate_client_request_sync(client: Any, method: str, args, kwargs) -> None
         model = None
     validate_samples_per_prompt(count, model_id=model_id)
     if prompt is not None and params is not None:
-        validate_sampling_request(prompt, params, count, model_id=model_id)
+        request_limit = (
+            model.sampling.max_request_bytes
+            if model is not None and model.sampling is not None
+            else None
+        )
+        validate_sampling_request(
+            prompt, params, count, model_id=model_id,
+            max_request_bytes=request_limit,
+        )
         validate_sampling_budget(model, prompt, params)
 
 
@@ -419,7 +441,7 @@ def validate_operation_sync(service: Any, model_id: str, operation: str) -> Mode
 
 
 def validate_sampling_budget(model: ModelCapability | None, prompt: Any, params: Any) -> int | None:
-    """Fit a request's output budget to its rendered input and known context."""
+    """Fit a rendered request to known prompt, output, and context limits."""
     operation = model.sampling if model is not None else None
     context_limit = (
         (operation.max_seq_len if operation is not None else None)
@@ -432,25 +454,39 @@ def validate_sampling_budget(model: ModelCapability | None, prompt: Any, params:
     except (TypeError, ValueError):
         # Image token estimates may be unavailable or incomplete.
         return None
-    max_tokens = getattr(params, "max_tokens", None)
-    if type(max_tokens) is int and prompt_tokens >= context_limit:
+    max_tokens = (
+        params.get("max_tokens")
+        if isinstance(params, dict)
+        else getattr(params, "max_tokens", None)
+    )
+    available = context_limit - prompt_tokens
+    if available <= 0:
         raise ValueError(
-            f"Rendered prompt ({prompt_tokens} tokens) leaves no generation "
-            f"budget in model context {context_limit}."
+            f"Rendered prompt ({prompt_tokens} tokens) leaves no generation budget; "
+            f"context limit is {context_limit} tokens."
         )
-    if type(max_tokens) is int:
-        available = context_limit - prompt_tokens
-        if max_tokens > available:
-            if isinstance(params, dict):
-                params["max_tokens"] = available
-            else:
-                try:
-                    params.max_tokens = available
-                except (AttributeError, TypeError, ValueError):
-                    # Immutable compatibility objects retain server-side checks.
-                    pass
-            return available
-    return max_tokens
+    if type(max_tokens) is not int:
+        return max_tokens
+    output_limit = operation.max_output_tokens if operation is not None else None
+    effective = min(max_tokens, available)
+    if type(output_limit) is int:
+        effective = min(effective, output_limit)
+    if effective <= 0:
+        raise ValueError(
+            f"Rendered prompt ({prompt_tokens} tokens) leaves no generation budget; "
+            f"context limit is {context_limit} tokens and output limit is "
+            f"{output_limit if output_limit is not None else 'unknown'}."
+        )
+    if effective < max_tokens:
+        if isinstance(params, dict):
+            params["max_tokens"] = effective
+        else:
+            try:
+                params.max_tokens = effective
+            except (AttributeError, TypeError, ValueError):
+                # Immutable compatibility objects retain server-side checks.
+                pass
+    return effective
 
 
 def validate_samples_per_prompt(num_samples: int, *, model_id: str | None = None) -> None:
@@ -498,14 +534,21 @@ def sampling_request_bytes(prompt: Any, sampling_params: Any, num_samples: int) 
         return None
 
 
-def validate_sampling_request(prompt: Any, sampling_params: Any, num_samples: int, *, model_id=None) -> int | None:
+def validate_sampling_request(
+    prompt: Any,
+    sampling_params: Any,
+    num_samples: int,
+    *,
+    model_id=None,
+    max_request_bytes: int | None = DEFAULT_MAX_REQUEST_BYTES,
+) -> int | None:
     """Check the per-prompt candidate cap and known serialized request bytes."""
     validate_samples_per_prompt(num_samples, model_id=model_id)
     size = sampling_request_bytes(prompt, sampling_params, num_samples)
-    if size is not None and size > DEFAULT_MAX_REQUEST_BYTES:
+    if max_request_bytes is not None and size is not None and size > max_request_bytes:
         raise ValueError(
             f"Serialized sampling request is {size} bytes; the known deployment "
-            f"request limit is {DEFAULT_MAX_REQUEST_BYTES} bytes."
+            f"request limit is {max_request_bytes} bytes."
         )
     return size
 

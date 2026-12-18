@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import math
 from typing import Any
 
 from .capabilities import (
@@ -127,15 +128,42 @@ async def call_async(client: Any, method: str, *args: Any, **kwargs: Any) -> Any
         *args: Positional arguments forwarded unchanged.
         **kwargs: Keyword arguments forwarded unchanged.
 
-    A synchronous fallback runs in a worker thread for SDK versions that do
-    not expose the async variant.
+    ``timeout`` is an optional local deadline in seconds.  It covers submission
+    and result resolution; an SDK exception that happens to be a timeout type
+    is preserved unless this local deadline actually expires.
     """
+
+    timeout = kwargs.pop("timeout", None)
+    if timeout is not None and (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(float(timeout))
+        or timeout <= 0
+    ):
+        raise ValueError("timeout must be a finite positive number or None.")
+
+    async def resolve(awaitable):
+        task = asyncio.create_task(wait_async(awaitable))
+        try:
+            if timeout is None:
+                return await task
+            done, pending = await asyncio.wait({task}, timeout=float(timeout))
+            if pending:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                raise TimeoutError(f"PyTRIO {method} request deadline exceeded.")
+            return task.result()
+        except BaseException:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            raise
 
     async_function = getattr(client, f"{method}_async", None)
     if async_function is not None:
         await validate_client_request(client, method, args, kwargs)
         try:
-            result = await wait_async(async_function(*args, **kwargs))
+            result = await resolve(async_function(*args, **kwargs))
         except Exception as error:
             raise annotate_remote_error(error)
         if method in {
@@ -154,7 +182,7 @@ async def call_async(client: Any, method: str, *args: Any, **kwargs: Any) -> Any
 
     # Compatible clients may omit a public async variant. Run a synchronous
     # fallback in a worker thread so it cannot block the caller's event loop.
-    return await asyncio.to_thread(call, client, method, *args, **kwargs)
+    return await resolve(asyncio.to_thread(call, client, method, *args, **kwargs))
 
 
 async def submit_async(client: Any, method: str, *args: Any, **kwargs: Any) -> Any:
