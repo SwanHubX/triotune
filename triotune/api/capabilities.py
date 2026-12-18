@@ -22,19 +22,19 @@ DEPLOYMENT_RANK_MANIFEST_VERSION = "pytrio-0.2.13-deployment-reference-v1"
 MAX_SAMPLES_PER_PROMPT = 32
 DEFAULT_MAX_REQUEST_BYTES = 128 * 1024 * 1024
 
-# Versioned deployment facts from the PyTRIO 0.2.13 adaptation plan. Exact IDs
-# only: custom/hidden IDs are never classified by a family-name substring.
+# Versioned facts confirmed against the PyTRIO 0.2.13 workspace deployment.
+# Exact IDs only: custom IDs are never classified by a family-name substring.
 DEPLOYMENT_RANK_LIMITS = {
     "qwen/qwen3.5-4b": 128,
     "qwen/qwen3.5-4b:peft:256k": 128,
     "qwen/qwen3.8-27b": 128,
-    "qwen4-35b-a3b": 64,
+    "qwen/qwen4-35b-a3b": 64,
 }
 DEPLOYMENT_CONTEXT_LIMITS = {
     "qwen/qwen3.5-4b": 65536,
     "qwen/qwen3.5-4b:peft:256k": 262144,
     "qwen/qwen3.8-27b": 65536,
-    "qwen4-35b-a3b": 65536,
+    "qwen/qwen4-35b-a3b": 65536,
 }
 
 

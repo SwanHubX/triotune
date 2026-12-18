@@ -95,12 +95,12 @@ PyTRIO 0.2.12 起，创建服务会话、TrainingRun、Train checkpoint 和 samp
 ### 支持的模型
 
 
-| 模型 | 模型 ID | 上下文长度 | 输入类型 |
-| --- | --- | --- | --- |
-| Qwen/Qwen3.5-4B | Qwen/Qwen3.5-4B | 64k | 📖 文本/ 🖼️ 图像 |
-| Qwen/Qwen3.5-4B(256k) | Qwen/Qwen3.5-4B:peft:256k | 256k | 📖 文本/ 🖼️ 图像 |
-| Qwen/Qwen3.8-27B | Qwen/Qwen3.8-27B | 64k | 📖 文本/ 🖼️ 图像 |
-| Qwen4-35B-A3B | qwen4-35b-a3b | 64k | 📖 文本/ 🖼️ 图像 |
+| 模型 | 模型 ID | 上下文长度 | 架构 | 输入类型 |
+| --- | --- | --- | --- | --- |
+| Qwen/Qwen3.5-4B | Qwen/Qwen3.5-4B | 64k | Dense | 📖 文本/ 🖼️ 图像 |
+| Qwen/Qwen3.5-4B(256k) | Qwen/Qwen3.5-4B:peft:256k | 256k | Dense | 📖 文本/ 🖼️ 图像 |
+| Qwen/Qwen3.8-27B | Qwen/Qwen3.8-27B | 64k | Dense | 📖 文本/ 🖼️ 图像 |
+| Qwen4-35B-A3B | Qwen/Qwen4-35B-A3B | 64k | MoE | 📖 文本/ 🖼️ 图像 |
 
 
 
