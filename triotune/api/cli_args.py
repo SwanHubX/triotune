@@ -38,7 +38,11 @@ from typing import Any, ClassVar, Literal
 
 from packaging.version import InvalidVersion, Version
 
-from .capabilities import validate_samples_per_prompt, validate_training_rank
+from .capabilities import (
+    validate_config_context_budget,
+    validate_samples_per_prompt,
+    validate_training_rank,
+)
 
 _MISSING = object()
 
@@ -1361,6 +1365,20 @@ class BaseTrainerConfig:
                 if not isinstance(module, module_type):
                     raise TypeError(f"{name} must be a {module_type.__name__} or None.")
                 module.__post_init__()
+        if self.model is not None and self.model.name:
+            data = getattr(self, "data", None)
+            data_budget = getattr(data, "max_length", None)
+            if data_budget is not None:
+                validate_config_context_budget(
+                    self.model.name, data_budget, name="data.max_length"
+                )
+            rollout = getattr(self, "rollout", None)
+            for field_name in ("max_tokens", "max_length", "max_completion_length"):
+                budget = getattr(rollout, field_name, None)
+                if budget is not None:
+                    validate_config_context_budget(
+                        self.model.name, budget, name=f"rollout.{field_name}"
+                    )
 
     def session_kwargs(self) -> dict[str, str]:
         """Resolve legacy defaults per field without mutating the source config."""

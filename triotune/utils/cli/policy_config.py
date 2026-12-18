@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 
 from ...agentrl import AgentConfig
-from ...api.capabilities import validate_samples_per_prompt
+from ...api.capabilities import validate_config_context_budget, validate_samples_per_prompt
 from ...api.cli_args import DatasetConfig, PyTRIOConfig, _integer, _non_empty_string, _positive, _probability
 from ...dataset.registry import load_dataset_registry
 from ...dataset.sources import _resolve_config
@@ -126,6 +126,19 @@ class PolicyConfig:
             if not isinstance(values, list) or any(not isinstance(v, str) or not v.strip() for v in values):
                 raise TypeError(f"{name} must be a list of non-empty strings.")
         _integer("episodes_per_task", self.episodes_per_task, minimum=1)
+        base_model = getattr(self.model, "base_model", None)
+        if self.task_type == "agent" and self.agent is not None:
+            validate_config_context_budget(
+                base_model,
+                self.agent.limits.max_context_tokens,
+                name="agent.limits.max_context_tokens",
+            )
+        else:
+            validate_config_context_budget(
+                base_model,
+                self.sampling.max_tokens,
+                name="sampling.max_tokens",
+            )
 
 
 def add_common_arguments(parser, *, dataset_options=None, output_options=None):

@@ -27,6 +27,7 @@ from ..api.capabilities import (
     bind_client,
     validate_operation,
     validate_operation_sync,
+    validate_trainer_config_capability,
     validate_training_rank,
 )
 from .dataloader import (
@@ -972,7 +973,8 @@ class TrainingCheckpoint:
             rank = kwargs.get("rank")
             if isinstance(model, str) and rank is not None:
                 validate_training_rank(model, rank)
-                validate_operation_sync(service, model, "training")
+                capability = validate_operation_sync(service, model, "training")
+                validate_trainer_config_capability(self.config, capability, model)
             if method == "create_lora_training_client":
                 client = service.create_lora_training_client(**options)
             else:
@@ -992,7 +994,8 @@ class TrainingCheckpoint:
             rank = kwargs.get("rank")
             if isinstance(model, str) and rank is not None:
                 validate_training_rank(model, rank)
-                await validate_operation(service, model, "training")
+                capability = await validate_operation(service, model, "training")
+                validate_trainer_config_capability(self.config, capability, model)
             client = await call_async(service, method, **options)
             if isinstance(model, str):
                 bind_client(client, service, model, "training")

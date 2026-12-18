@@ -16,7 +16,12 @@ import asyncio
 import inspect
 from typing import Any
 
-from .capabilities import bind_created_client, validate_client_request
+from .capabilities import (
+    annotate_remote_error,
+    bind_created_client,
+    validate_client_request,
+    validate_training_data,
+)
 
 
 async def wait_async(value: Any) -> Any:
@@ -102,7 +107,11 @@ def call(client: Any, method: str, *args: Any, **kwargs: Any) -> Any:
         from .capabilities import validate_samples_per_prompt
         count = kwargs.get("num_samples", args[1] if len(args) > 1 else 1)
         validate_samples_per_prompt(count)
-    result = wait(function(*args, **kwargs))
+    validate_training_data(client, method, args, kwargs)
+    try:
+        result = wait(function(*args, **kwargs))
+    except Exception as error:
+        raise annotate_remote_error(error)
     if method in {
         "create_sampling_client",
         "create_lora_training_client",
@@ -128,7 +137,10 @@ async def call_async(client: Any, method: str, *args: Any, **kwargs: Any) -> Any
     async_function = getattr(client, f"{method}_async", None)
     if async_function is not None:
         await validate_client_request(client, method, args, kwargs)
-        result = await wait_async(async_function(*args, **kwargs))
+        try:
+            result = await wait_async(async_function(*args, **kwargs))
+        except Exception as error:
+            raise annotate_remote_error(error)
         if method in {
             "create_sampling_client",
             "create_lora_training_client",
@@ -165,9 +177,13 @@ async def submit_async(client: Any, method: str, *args: Any, **kwargs: Any) -> A
     function = getattr(client, f"{method}_async", None) or getattr(client, method, None)
     if function is None:
         raise AttributeError(f"PyTRIO client does not expose {method}().")
-    result = function(*args, **kwargs)
-    if inspect.isawaitable(result):
-        result = await result
+    await validate_client_request(client, method, args, kwargs)
+    try:
+        result = function(*args, **kwargs)
+        if inspect.isawaitable(result):
+            result = await result
+    except Exception as error:
+        raise annotate_remote_error(error)
     return result
 
 

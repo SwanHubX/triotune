@@ -10,6 +10,9 @@ from triotune.api.capabilities import (
     bind_client,
     normalize_capabilities,
     validate_client_request,
+    validate_config_context_budget,
+    validate_policy_config_capability,
+    validate_sampling_batch,
     validate_operation,
     validate_samples_per_prompt,
     validate_training_rank,
@@ -166,6 +169,75 @@ class CapabilityConstraintTests(unittest.TestCase):
             self.assertEqual(params.max_tokens, 6)
 
         asyncio.run(run())
+
+    def test_aggregate_sampling_request_checks_combined_bytes(self):
+        from triotune.api.capabilities import sampling_request_bytes
+
+        prompt = pytrio.ModelInput.from_ints([1, 2, 3])
+        params = pytrio.SamplingParams(max_tokens=8)
+        size = sampling_request_bytes(prompt, params, 1)
+        with self.assertRaisesRegex(ValueError, "contains 2 prompts and 2 candidates"):
+            validate_sampling_batch(
+                [(prompt, params, 1), (prompt, params, 1)],
+                max_request_bytes=size,
+            )
+
+    def test_training_data_checks_each_sample_against_model_sequence_limit(self):
+        class Service:
+            def get_server_capabilities(self):
+                return {"supported_models": [{
+                    "model_name": "train-model",
+                    "training": {"available": True, "max_seq_len": 4},
+                }]}
+
+        class Client:
+            pass
+
+        import asyncio
+        from pytrio import Datum
+
+        service, client = Service(), Client()
+        bind_client(client, service, "train-model", "training")
+        datum = Datum(
+            model_input=pytrio.ModelInput.from_ints([1, 2, 3, 4, 5]),
+            loss_fn_inputs={"target_tokens": {"data": [1, 2, 3, 4, 5], "dtype": "int64"}},
+        )
+        asyncio.run(_check_oversized_training(client, datum))
+
+    def test_static_and_live_context_budgets_reject_only_known_models(self):
+        with self.assertRaisesRegex(ValueError, "exceeds the known 65536-token context"):
+            validate_config_context_budget("qwen4-35b-a3b", 65537, name="max_tokens")
+        validate_config_context_budget("custom/model", 999999, name="max_tokens")
+        capability = normalize_capabilities({"supported_models": [{
+            "model_name": "m", "max_context_length": 100,
+        }]}).model("m")
+
+        class Config:
+            task_type = "text"
+            sampling = type("Sampling", (), {"max_tokens": 101})()
+
+        with self.assertRaisesRegex(ValueError, "sampling.max_tokens=101"):
+            validate_policy_config_capability(Config(), capability)
+
+    def test_remote_capacity_error_gets_retry_diagnostic(self):
+        from pytrio import PyTrioError
+        from triotune.api.capabilities import annotate_remote_error
+
+        error = annotate_remote_error(PyTrioError(
+            "Too many active runs", code="service.capacity.exhausted", status_code=429,
+            details={"workspace": "test"},
+        ))
+        self.assertTrue(error.triotune_retryable)
+        self.assertTrue(error.retryable)
+        self.assertEqual(error.triotune_category, "service_capacity")
+        self.assertEqual(error.details["triotune"]["action"], "retry_with_backoff")
+
+
+async def _check_oversized_training(client, datum):
+    with unittest.TestCase().assertRaisesRegex(ValueError, "exceeding model 'train-model' max_seq_len 4"):
+        from triotune.api.capabilities import validate_client_request
+
+        await validate_client_request(client, "forward_backward", ([datum],), {})
 
 
 class ServiceWithoutQuery:
