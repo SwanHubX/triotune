@@ -20,7 +20,7 @@ from .capabilities import (
     annotate_remote_error,
     bind_created_client,
     validate_client_request,
-    validate_training_data,
+    validate_client_request_sync,
 )
 
 
@@ -35,26 +35,29 @@ async def wait_async(value: Any) -> Any:
         The fully resolved remote result, including APIs with two async stages.
     """
 
-    # PyTRIO training methods have two async stages: awaiting the method
-    # coroutine submits the operation and returns an awaitable APIFuture, which
-    # must then be awaited for the remote result. Keep unwrapping awaitables so
-    # the second stage is never resolved through its blocking ``result()``.
-    while inspect.isawaitable(value):
-        value = await value
-    result_async = getattr(value, "result_async", None)
-    if callable(result_async):
-        value = result_async()
+    try:
+        # PyTRIO training methods have two async stages: awaiting the method
+        # coroutine submits the operation and returns an awaitable APIFuture, which
+        # must then be awaited for the remote result. Keep unwrapping awaitables so
+        # the second stage is never resolved through its blocking ``result()``.
         while inspect.isawaitable(value):
             value = await value
+        result_async = getattr(value, "result_async", None)
+        if callable(result_async):
+            value = result_async()
+            while inspect.isawaitable(value):
+                value = await value
+            return value
+        result = getattr(value, "result", None)
+        if callable(result):
+            # Compatibility futures without ``__await__`` may block in result().
+            # Resolve those in a worker thread to keep the caller's loop responsive.
+            value = await asyncio.to_thread(result)
+            while inspect.isawaitable(value):
+                value = await value
         return value
-    result = getattr(value, "result", None)
-    if callable(result):
-        # Compatibility futures without ``__await__`` may block in result().
-        # Resolve those in a worker thread to keep the caller's loop responsive.
-        value = await asyncio.to_thread(result)
-        while inspect.isawaitable(value):
-            value = await value
-    return value
+    except Exception as error:
+        raise annotate_remote_error(error)
 
 
 def wait(value: Any) -> Any:
@@ -101,13 +104,7 @@ def call(client: Any, method: str, *args: Any, **kwargs: Any) -> Any:
     function = getattr(client, method, None)
     if function is None:
         raise AttributeError(f"PyTRIO client does not expose {method}().")
-    if method == "sample":
-        # Sync public API; this thread-safe capability lookup uses the SDK's
-        # synchronous formal endpoint and remains fail-open when unknown.
-        from .capabilities import validate_samples_per_prompt
-        count = kwargs.get("num_samples", args[1] if len(args) > 1 else 1)
-        validate_samples_per_prompt(count)
-    validate_training_data(client, method, args, kwargs)
+    validate_client_request_sync(client, method, args, kwargs)
     try:
         result = wait(function(*args, **kwargs))
     except Exception as error:

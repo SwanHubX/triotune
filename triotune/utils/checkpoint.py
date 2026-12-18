@@ -971,8 +971,9 @@ class TrainingCheckpoint:
         try:
             model = kwargs.get("base_model")
             rank = kwargs.get("rank")
-            if isinstance(model, str) and rank is not None:
-                validate_training_rank(model, rank)
+            if isinstance(model, str):
+                if rank is not None:
+                    validate_training_rank(model, rank)
                 capability = validate_operation_sync(service, model, "training")
                 validate_trainer_config_capability(self.config, capability, model)
             if method == "create_lora_training_client":
@@ -992,8 +993,9 @@ class TrainingCheckpoint:
         try:
             model = kwargs.get("base_model")
             rank = kwargs.get("rank")
-            if isinstance(model, str) and rank is not None:
-                validate_training_rank(model, rank)
+            if isinstance(model, str):
+                if rank is not None:
+                    validate_training_rank(model, rank)
                 capability = await validate_operation(service, model, "training")
                 validate_trainer_config_capability(self.config, capability, model)
             client = await call_async(service, method, **options)

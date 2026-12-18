@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import json
 import re
 import threading
 import time
@@ -206,6 +205,7 @@ class CapabilityRegistry:
 CAPABILITIES = CapabilityRegistry()
 _CLIENT_BINDINGS: dict[int, tuple[Any, Any, str, str]] = {}
 _CLIENT_BINDINGS_LOCK = threading.Lock()
+_SNAPSHOT_UNSET = object()
 
 
 def _client_ref(value):
@@ -258,7 +258,12 @@ async def validate_client_request(client: Any, method: str, args, kwargs) -> Non
             capability = await validate_operation(client, model_id, "sampling")
             return capability
         return
-    validate_training_data(client, method, args, kwargs)
+    binding = _client_binding(client)
+    snapshot = None
+    if binding is not None and method in {"forward_backward", "forward_backward_custom", "forward"}:
+        _, service, _, _ = binding
+        snapshot = await CAPABILITIES.get(service)
+    validate_training_data(client, method, args, kwargs, snapshot=snapshot)
     if method != "sample":
         return
     prompt, params, count = _request_values(args, kwargs)
@@ -274,6 +279,35 @@ async def validate_client_request(client: Any, method: str, args, kwargs) -> Non
             snapshot = await CAPABILITIES.get(service)
             model = snapshot.model(model_id) if snapshot is not None else None
             validate_sampling_budget(model, prompt, params)
+
+
+def validate_client_request_sync(client: Any, method: str, args, kwargs) -> None:
+    """Synchronous counterpart for direct calls through :func:`client_api.call`."""
+    if method == "create_sampling_client":
+        model_id = kwargs.get("base_model")
+        if isinstance(model_id, str):
+            validate_operation_sync(client, model_id, "sampling")
+        return
+    binding = _client_binding(client)
+    snapshot = None
+    model_id = None
+    if binding is not None:
+        _, service, model_id, _ = binding
+        if method in {"forward_backward", "forward_backward_custom", "forward"}:
+            snapshot = CAPABILITIES.get_sync(service)
+    validate_training_data(client, method, args, kwargs, snapshot=snapshot)
+    if method != "sample":
+        return
+    prompt, params, count = _request_values(args, kwargs)
+    if binding is not None:
+        _, service, model_id, _ = binding
+        model = validate_operation_sync(service, model_id, "sampling")
+    else:
+        model = None
+    validate_samples_per_prompt(count, model_id=model_id)
+    if prompt is not None and params is not None:
+        validate_sampling_request(prompt, params, count, model_id=model_id)
+        validate_sampling_budget(model, prompt, params)
 
 
 def bind_created_client(service: Any, method: str, result: Any, kwargs) -> Any:
@@ -307,27 +341,37 @@ def validate_trainer_config_capability(args: Any, model: ModelCapability | None,
     """Validate configured sequence/generation budgets against live context."""
     if model is None:
         return
-    context = model.max_context_length
-    if context is None and model.training is not None:
-        context = model.training.max_seq_len
-    if context is None:
-        return
-    budgets = []
     data = getattr(args, "data", None)
     data_budget = getattr(data, "max_length", None)
-    if data_budget is not None:
-        budgets.append(("data.max_length", data_budget))
+    training_context = (
+        (model.training.max_seq_len if model.training is not None else None)
+        or model.max_context_length
+    )
+    if (
+        type(data_budget) is int
+        and training_context is not None
+        and data_budget > training_context
+    ):
+        raise ValueError(
+            f"data.max_length={data_budget} exceeds the known {training_context}-token "
+            f"training sequence limit for model {model_id!r}."
+        )
     rollout = getattr(args, "rollout", None)
+    sampling_context = (
+        (model.sampling.max_seq_len if model.sampling is not None else None)
+        or model.max_context_length
+    )
     if rollout is not None:
         for name in ("max_tokens", "max_length", "max_completion_length"):
             budget = getattr(rollout, name, None)
-            if budget is not None:
-                budgets.append((f"rollout.{name}", budget))
-    for name, budget in budgets:
-        if type(budget) is int and budget > context:
-            raise ValueError(
-                f"{name}={budget} exceeds the known {context}-token context "
-                f"for model {model_id!r}."
+            if (
+                type(budget) is int
+                and sampling_context is not None
+                and budget > sampling_context
+            ):
+                raise ValueError(
+                    f"rollout.{name}={budget} exceeds the known {sampling_context}-token context "
+                    f"for model {model_id!r}."
             )
 
 
@@ -335,9 +379,10 @@ def validate_policy_config_capability(config: Any, model: ModelCapability | None
     """Check standalone infer/eval/Agent generation budgets after discovery."""
     if model is None:
         return
-    context = model.max_context_length
-    if context is None and model.sampling is not None:
-        context = model.sampling.max_seq_len
+    context = (
+        (model.sampling.max_seq_len if model.sampling is not None else None)
+        or model.max_context_length
+    )
     if context is None:
         return
     task_type = getattr(config, "task_type", "text")
@@ -448,10 +493,9 @@ def sampling_request_bytes(prompt: Any, sampling_params: Any, num_samples: int) 
         )
         return len(request.model_dump_json(exclude_none=True).encode("utf-8"))
     except Exception:
-        try:
-            return len(json.dumps(prompt, default=str).encode("utf-8"))
-        except Exception:
-            return None
+        # A prompt-only estimate would omit sampling parameters and request
+        # metadata, so it is not a safe upper bound for the wire body.
+        return None
 
 
 def validate_sampling_request(prompt: Any, sampling_params: Any, num_samples: int, *, model_id=None) -> int | None:
@@ -470,23 +514,31 @@ def validate_sampling_request(prompt: Any, sampling_params: Any, num_samples: in
 class SamplingRequestSummary:
     prompt_count: int
     candidate_count: int
-    request_bytes: int
+    request_bytes: int | None
     max_candidates_per_prompt: int
 
 
 def summarize_sampling_requests(requests) -> SamplingRequestSummary:
     """Aggregate prompt, candidate and serialized byte counts for one call group."""
-    prompt_count = candidate_count = request_bytes = max_candidates = 0
+    prompt_count = candidate_count = max_candidates = 0
+    request_bytes = 0
+    complete_size = True
     for prompt, params, num_samples in requests:
         validate_samples_per_prompt(num_samples)
         size = sampling_request_bytes(prompt, params, num_samples)
         if size is None:
-            raise ValueError("Could not determine serialized sampling request size.")
+            complete_size = False
+        else:
+            request_bytes += size
         prompt_count += 1
         candidate_count += num_samples
-        request_bytes += size
         max_candidates = max(max_candidates, num_samples)
-    return SamplingRequestSummary(prompt_count, candidate_count, request_bytes, max_candidates)
+    return SamplingRequestSummary(
+        prompt_count,
+        candidate_count,
+        request_bytes if complete_size else None,
+        max_candidates,
+    )
 
 
 def validate_sampling_batch(requests, *, max_request_bytes: int = DEFAULT_MAX_REQUEST_BYTES):
@@ -497,7 +549,7 @@ def validate_sampling_batch(requests, *, max_request_bytes: int = DEFAULT_MAX_RE
     checks the aggregate body without applying byte limits per prompt.
     """
     summary = summarize_sampling_requests(requests)
-    if summary.request_bytes > max_request_bytes:
+    if summary.request_bytes is not None and summary.request_bytes > max_request_bytes:
         raise ValueError(
             f"Sampling request contains {summary.prompt_count} prompts and "
             f"{summary.candidate_count} candidates across {summary.request_bytes} "
@@ -551,7 +603,14 @@ def _datum_model_input(datum: Any):
     return _get(datum, "model_input")
 
 
-def validate_training_data(client: Any, method: str, args, kwargs) -> None:
+def validate_training_data(
+    client: Any,
+    method: str,
+    args,
+    kwargs,
+    *,
+    snapshot: CapabilitySnapshot | None | object = _SNAPSHOT_UNSET,
+) -> None:
     """Reject a single training sample beyond the known per-sequence limit."""
     if method not in {"forward_backward", "forward_backward_custom", "forward"}:
         return
@@ -559,7 +618,8 @@ def validate_training_data(client: Any, method: str, args, kwargs) -> None:
     if binding is None:
         return
     _, service, model_id, _ = binding
-    snapshot = CAPABILITIES.get_sync(service)
+    if snapshot is _SNAPSHOT_UNSET:
+        snapshot = CAPABILITIES.get_sync(service)
     model = snapshot.model(model_id) if snapshot is not None else None
     limits = model.training if model is not None else None
     maximum = (limits.max_seq_len if limits is not None else None)
@@ -592,37 +652,61 @@ def validate_training_data(client: Any, method: str, args, kwargs) -> None:
         )
 
 
+def classify_remote_error(error: Exception) -> dict[str, Any] | None:
+    """Return stable category and retry guidance for remote capacity failures."""
+    code = str(getattr(error, "code", "")).casefold().replace("-", "_")
+    message = str(error).casefold()
+    status = getattr(error, "status_code", None)
+    details = getattr(error, "details", None)
+    if isinstance(details, dict):
+        code = f"{code} {str(details.get('code', '')).casefold()}"
+        status = status or details.get("status_code") or details.get("status")
+    try:
+        status = int(status)
+    except (TypeError, ValueError):
+        status = None
+    capacity = bool(
+        status == 429
+        or re.search(
+            r"rate.?limit|too.?many|capacity|active.?run|overload|resource.?exhaust|resource_exhausted|throttl",
+            code + " " + message,
+        )
+    )
+    if not capacity:
+        return None
+    retryable = (
+        getattr(error, "retryable", False) is True
+        or status in {429, 503}
+        or bool(re.search(r"rate.?limit|too.?many|capacity.?exhaust|overload|resource.?exhaust|throttl", code))
+    )
+    action = (
+        "retry_with_backoff"
+        if retryable
+        else "reduce_local_concurrency_or_contact_service_admin"
+    )
+    return {"category": "service_capacity", "retryable": retryable, "action": action}
+
+
 def annotate_remote_error(error: Exception) -> Exception:
     """Attach actionable retry/terminal capacity classification to SDK errors."""
-    code = str(getattr(error, "code", "")).casefold()
-    message = str(error).casefold()
-    status = getattr(error, "status_code", 0)
-    capacity = bool(re.search(r"rate.?limit|too.?many|capacity|active.?run|overload|resource.?exhaust", code + " " + message))
-    if not capacity:
+    classification = classify_remote_error(error)
+    if classification is None:
         return error
-    retryable = bool(getattr(error, "retryable", False)) or status in {429, 503} or bool(
-        re.search(r"rate.?limit|too.?many|capacity.?exhaust|overload", code)
-    )
-    category = "service_capacity"
+    retryable = classification["retryable"]
     details = getattr(error, "details", None)
     if isinstance(details, dict):
         details = dict(details)
-        details["triotune"] = {
-            "category": category,
-            "retryable": retryable,
-            "action": "retry_with_backoff" if retryable else "reduce_local_concurrency_or_contact_service_admin",
-        }
+        existing = details.get("triotune")
+        details["triotune"] = (dict(existing) if isinstance(existing, dict) else {}) | classification
         try:
             error.details = details
         except (AttributeError, TypeError):
             pass
     try:
-        error.triotune_category = category
+        error.triotune_category = classification["category"]
+        error.triotune_classification = classification
         error.triotune_retryable = retryable
-        error.triotune_action = (
-            "retry_with_backoff" if retryable
-            else "reduce_local_concurrency_or_contact_service_admin"
-        )
+        error.triotune_action = classification["action"]
         if retryable:
             error.retryable = True
     except (AttributeError, TypeError):
@@ -643,5 +727,6 @@ __all__ = [
     "SamplingRequestSummary", "summarize_sampling_requests", "validate_sampling_batch",
     "partition_sampling_requests",
     "validate_config_context_budget", "validate_training_data", "annotate_remote_error",
+    "classify_remote_error", "validate_client_request_sync",
     "DEPLOYMENT_CONTEXT_LIMITS",
 ]

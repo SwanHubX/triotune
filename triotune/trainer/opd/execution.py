@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from typing import Any, Protocol
 
 from ...api.loss_api import Objective
+from ...api.capabilities import partition_sampling_requests, validate_client_request
+from ...api.client_api import sdk_object
 from ...utils.asyncio_compat import gather_cancel_on_error
 from .contracts import OPDPrompt, OPDRollout, OPDTeacherTarget, OPDTrainingSample
 from .loss import SampledReverseKLLoss
@@ -133,12 +135,66 @@ class OPDExecutionPlan:
 
         if not prompts:
             raise ValueError("OPD execution requires at least one prompt.")
+        prompt_batches = [list(enumerate(prompts))]
+        if isinstance(self.rollout_phase, OPDRolloutPhase):
+            # Validate the complete student sampling batch before starting any
+            # remote work. Per-call checks still run in the adapter, while this
+            # aggregate check enforces the request-volume limit for the batch.
+            sampling_requests = []
+            for prompt_index, prompt in enumerate(prompts):
+                max_tokens = config.max_completion_length
+                if config.max_length is not None:
+                    max_tokens = min(max_tokens, config.max_length - len(prompt.tokens))
+                if max_tokens < 1:
+                    raise ValueError(
+                        f"OPD prompt {prompt_index} leaves no completion tokens "
+                        "inside the configured max_length."
+                    )
+                seed = config.seed
+                if seed is not None:
+                    seed += seed_offset + prompt_index
+                params = sdk_object(
+                    "SamplingParams",
+                    {
+                        "max_tokens": max_tokens,
+                        "temperature": 1.0,
+                        "top_p": 1.0,
+                        "top_k": -1,
+                        "seed": seed,
+                        "stop": config.stop,
+                    },
+                    sampling_params_factory,
+                )
+                prompt_input = (
+                    model_input_factory(prompt.tokens)
+                    if model_input_factory is not None
+                    else prompt.tokens
+                )
+                request = (prompt_input, params, config.num_generations)
+                await validate_client_request(
+                    sampler,
+                    "sample",
+                    (),
+                    {
+                        "prompt": prompt_input,
+                        "num_samples": config.num_generations,
+                        "sampling_params": params,
+                    },
+                )
+                sampling_requests.append(request)
+            request_batches = partition_sampling_requests(sampling_requests)
+            prompt_batches = []
+            offset = 0
+            for batch in request_batches:
+                prompt_batches.append(
+                    list(enumerate(prompts[offset : offset + len(batch)], start=offset))
+                )
+                offset += len(batch)
         # Sampling and scoring have independent service limits. Separate
         # semaphores allow one prompt's teacher scoring to overlap another
         # prompt's rollout without exceeding either remote concurrency budget.
         sampling_slots = asyncio.Semaphore(config.max_concurrent_sampling)
         scoring_slots = asyncio.Semaphore(config.max_concurrent_scoring)
-        pending = iter(enumerate(prompts))
         results: list[list[OPDTrainingSample] | None] = [None] * len(prompts)
 
         async def process_prompt(
@@ -179,19 +235,23 @@ class OPDExecutionPlan:
                 *(score(rollout) for rollout in rollouts)
             )
 
-        async def worker() -> None:
+        async def worker(pending) -> None:
             # ``next`` contains no await, so cooperative workers cannot consume
             # the same prompt.  Each result is written to its original index.
             for prompt_index, prompt in pending:
                 results[prompt_index] = await process_prompt(prompt_index, prompt)
 
-        workers = min(
-            len(prompts),
-            config.max_concurrent_sampling + config.max_concurrent_scoring,
-        )
-        # Bound local task creation as well as remote operations. This matters
-        # when a caller provides a batch much larger than both concurrency caps.
-        await gather_cancel_on_error(*(worker() for _ in range(workers)))
+        for prompt_batch in prompt_batches:
+            workers = min(
+                len(prompt_batch),
+                config.max_concurrent_sampling + config.max_concurrent_scoring,
+            )
+            pending = iter(prompt_batch)
+            # Bound local task creation as well as remote operations. This matters
+            # when a caller provides a batch much larger than both concurrency caps.
+            await gather_cancel_on_error(
+                *(worker(pending) for _ in range(workers))
+            )
         if any(result is None for result in results):
             raise RuntimeError("OPD execution did not finish every prompt.")
         # Flatten only after every worker finishes; indexing above preserves
