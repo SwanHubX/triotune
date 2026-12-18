@@ -159,6 +159,43 @@ where $m_t=1$ for supervised targets and 0 for masked targets. In this paired da
 
 The paired chat format masks question tokens without requiring assistant-mask support. Full messages rows need assistant_only_loss and a compatible template to train only assistant spans. Right truncation occurs before loss construction, so max_length must leave at least one supervised target. Requests preserve forward/backward → optimizer order; max_in_flight bounds queued batches, not independent optimizers.
 
+### Qwen4 Multi-Turn SFT
+
+When training multi-turn messages with the native Qwen4 tokenizer and computing
+loss only on assistant replies, set both assistant_only_loss to true and
+template_name to qwen4_moe. The first enables the assistant-span loss mask; the
+second selects the conversation template that matches the Qwen4 tokenizer.
+Triotune does not select a template based on the model name.
+
+Other SFT data formats and RL training do not need template_name; they keep
+their existing data and rendering behavior. Example SFT configuration:
+
+```yaml
+model:
+  name: Qwen/Qwen4-35B-A3B
+  trust_remote_code: true
+data:
+  template_name: qwen4_moe
+  assistant_only_loss: true
+  chat_template_kwargs:
+    enable_thinking: false
+```
+
+Python callers can also pass template_name="qwen4_moe" to SFTTrainer. The
+template uses the Qwen4 native encoder to produce tokens and an assistant-span
+mask, keeping training aligned with the model's multi-turn conversation format.
+
+To render a Qwen4 conversation prompt separately, explicitly select the same
+template. This example assumes tokenizer is already available:
+
+```python
+from triotune.template import select_template
+
+template = select_template(tokenizer, "qwen4_moe")
+messages = [{"role": "user", "content": "What is 2 + 3?"}]
+prompt_ids = template.render(messages, add_generation_prompt=True)
+```
+
 ## Core Concepts and Interfaces
 
 ### Trainer Lifecycle

@@ -18,6 +18,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from ...template import select_template
 from ..types import (
     ActionParseError,
     AgentAction,
@@ -352,6 +353,7 @@ class ChatTemplateRenderer:
         *,
         advertise_tools: bool = True,
         prefix_cache: PrefixCache | None = None,
+        template_name: str | None = None,
         **template_kwargs: Any,
     ):
         """Bind the tokenizer and model-specific template options.
@@ -359,13 +361,30 @@ class ChatTemplateRenderer:
         Generation-prefix and tokenization controls remain renderer-owned;
         allowing callers to override them would make request alignment unclear.
         """
-        if {"tokenize", "add_generation_prompt", "tools"}.intersection(template_kwargs):
+        if {
+            "tokenize", "add_generation_prompt", "tools",
+            "return_assistant_tokens_mask", "assistant_mask",
+        }.intersection(template_kwargs):
             raise ValueError(
-                "Template controls tokenize, add_generation_prompt and tools are reserved."
+                "Template tokenization, generation, tools and masking controls are reserved."
             )
         self.tokenizer, self.template_kwargs = tokenizer, template_kwargs
+        self.template = select_template(tokenizer, template_name)
         self.advertise_tools = advertise_tools
         self.prefix_cache = prefix_cache
+
+    def _apply_chat_template(self, messages, **kwargs):
+        """Use the selected format's ordinary renderer; generation has no SFT mask."""
+        if self.template is not None:
+            return self.template.render(messages, **kwargs)
+        return self.tokenizer.apply_chat_template(messages, **kwargs)
+
+    def _render_segmented_continuation(self, messages, tools, **parent):
+        """Keep selected Qwen4 continuations on native data/control boundaries."""
+        return SegmentedToolContinuationRenderer(
+            self.tokenizer, advertise_tools=self.advertise_tools,
+            template_name=self.template.name, **self.template_kwargs,
+        ).render_after_tool(messages, tools, **parent)
 
     @staticmethod
     def _public_messages(messages):
@@ -398,6 +417,7 @@ class ChatTemplateRenderer:
                 cache_key = json.dumps(
                     {
                         "tokenizer_identity": id(self.tokenizer),
+                        "template_name": self.template.name if self.template is not None else None,
                         "template_kwargs": self.template_kwargs,
                         "messages": messages,
                         "tools": kwargs.get("tools"),
@@ -414,7 +434,7 @@ class ChatTemplateRenderer:
                 cached = self.prefix_cache.get(cache_key)
                 if cached is not None:
                     return cached
-        rendered = self.tokenizer.apply_chat_template(
+        rendered = self._apply_chat_template(
             messages,
             tokenize=True,
             add_generation_prompt=True,
@@ -446,6 +466,11 @@ class TokenAppendRenderer(ChatTemplateRenderer):
         index = max(
             i for i, message in enumerate(messages) if message["role"] == "assistant"
         )
+        if self.template is not None:
+            return self._render_segmented_continuation(
+                messages, tools, assistant_index=index,
+                prompt_tokens=previous.prompt_tokens, output_tokens=previous.generation.tokens,
+            )
         marker = "TRIOTUNE_ASSISTANT_BOUNDARY_7e39d2"
         probe = copy.deepcopy(self._public_messages(messages))
         probe[index] = {"role": "assistant", "content": marker}
@@ -454,7 +479,7 @@ class TokenAppendRenderer(ChatTemplateRenderer):
             kwargs["tools"] = list(tools)
 
         def suffix(items, generation_prompt):
-            rendered = self.tokenizer.apply_chat_template(
+            rendered = self._apply_chat_template(
                 items, tokenize=False, add_generation_prompt=generation_prompt, **kwargs
             )
             if not isinstance(rendered, str) or rendered.count(marker) != 1:
@@ -504,6 +529,11 @@ class NativeToolContinuationRenderer(ChatTemplateRenderer):
         self, messages, tools, *, assistant_index, prompt_tokens, output_tokens
     ) -> list[int]:
         """Render a suffix and check its closing marker before appending IDs."""
+        if self.template is not None:
+            return self._render_segmented_continuation(
+                messages, tools, assistant_index=assistant_index,
+                prompt_tokens=prompt_tokens, output_tokens=output_tokens,
+            )
         validate_tokens(prompt_tokens, name="parent prompt")
         validate_tokens(output_tokens, name="parent output")
         marker = "TRIOTUNE_NATIVE_ACTION_BOUNDARY_12ac69"
@@ -518,7 +548,7 @@ class NativeToolContinuationRenderer(ChatTemplateRenderer):
             kwargs["tools"] = list(tools)
 
         def suffix(items, generation_prompt):
-            text = self.tokenizer.apply_chat_template(
+            text = self._apply_chat_template(
                 items, tokenize=False, add_generation_prompt=generation_prompt, **kwargs
             )
             if not isinstance(text, str) or text.count(marker) != 1:
@@ -575,7 +605,7 @@ class SegmentedToolContinuationRenderer(NativeToolContinuationRenderer):
         validate_tokens(marker_ids, name="native action placeholder")
 
         def suffix(items, generation_prompt):
-            rendered = self.tokenizer.apply_chat_template(
+            rendered = self._apply_chat_template(
                 items, tokenize=True, add_generation_prompt=generation_prompt, **kwargs
             )
             ids = list(rendered["input_ids"] if isinstance(rendered, Mapping) else rendered)

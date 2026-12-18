@@ -31,7 +31,10 @@ EXTERNAL_MODEL_REFERENCES = {
     "tests/scripts/README.md": {MS_SWIFT_PREVIEW_MODEL},
     "tests/scripts/train_ms_swift_sft.sh": {MS_SWIFT_PREVIEW_MODEL},
     "tests/test_capabilities.py": {QWEN4_TOKENIZER_MODEL},
+    "tests/test_qwen4_moe_sft.py": {QWEN4_TOKENIZER_MODEL},
     "tests/test_qwen4_native_tokenizer.py": {QWEN4_TOKENIZER_MODEL},
+    "docs/source_cn/algorithms/sft.md": {QWEN4_TOKENIZER_MODEL},
+    "docs/source_en/algorithms/sft.md": {QWEN4_TOKENIZER_MODEL},
     "docs/source_cn/services/agentrl/openai-integration.md": {QWEN4_TOKENIZER_MODEL},
     "docs/source_en/services/agentrl/openai-integration.md": {QWEN4_TOKENIZER_MODEL},
 }
@@ -186,7 +189,10 @@ class TutorialPreparationTests(unittest.TestCase):
                 with self.subTest(algorithm=algorithm, language=language):
                     guide = ROOT / f"docs/source_{language}/algorithms/{algorithm}.md"
                     text = guide.read_text()
-                    scripts = re.findall(r"```python\n(.*?)\n```", text, re.S)
+                    scripts = [
+                        script for script in re.findall(r"```python\n(.*?)\n```", text, re.S)
+                        if 'load_dataset("openai/gsm8k", "main"' in script
+                    ]
                     self.assertEqual(len(scripts), 1)
                     prepare = scripts[0]
                     def dataset(path, name, *, split):

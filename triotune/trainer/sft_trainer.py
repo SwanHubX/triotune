@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import math
 import time
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from typing import Any
 
 import pytrio as trio
@@ -16,6 +18,7 @@ from ..api.client_api import optimizer_params, submit_async, wait_async
 from ..api.loss_api import BuiltinPyTrioObjective, LossSpec, SupervisedLossInput
 from ..api.tokenizer_api import load_tokenizer
 from ..dataset import SupervisedExample, dataset_provenance_metadata, prepare_sft
+from ..template import select_template
 from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import (
     TrainingCheckpoint,
@@ -95,10 +98,16 @@ class SFTTrainer:
         eval_dataset: Iterable[Mapping[str, Any]] | None = None,
         *,
         lora_rank: int | None = None,
+        template_name: str | None = None,
     ) -> None:
         """Create the remote training client and local pipeline state."""
 
         self.args = args or SFTConfig()
+        if template_name is not None:
+            # Record overrides in run/checkpoint configuration without changing
+            # a caller's reusable config or its original data module.
+            self.args = copy.copy(self.args)
+            self.args.data = replace(self.args.data, template_name=template_name)
         configured_model = self.args.model
         if model is None and configured_model is not None:
             model = configured_model.name
@@ -131,6 +140,7 @@ class SFTTrainer:
             )
             trust_remote_code = getattr(self.args.model, "trust_remote_code", None)
             self._tokenizer = load_tokenizer(self._client, trust_remote_code)
+            self._template = select_template(self._tokenizer, self.args.data.template_name)
             self._objective = BuiltinPyTrioObjective(LossSpec("cross_entropy"))
             self.state = SFTState()
             self._last_eval_step: int | None = None
@@ -219,6 +229,7 @@ class SFTTrainer:
             assistant_only_loss=self.args.assistant_only_loss,
             add_eos_token=self.args.add_eos_token,
             chat_template_kwargs=self.args.chat_template_kwargs,
+            template=self._template,
         )
 
     def _prepare_datums(

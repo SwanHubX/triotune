@@ -176,6 +176,7 @@ def render_prompt(
     *,
     add_generation_prompt: bool = True,
     chat_template_kwargs: Mapping[str, Any] | None = None,
+    template: Any = None,
 ) -> RenderedPrompt:
     """Return a PromptExample containing matching rendered text and token IDs.
 
@@ -184,6 +185,7 @@ def render_prompt(
         tokenizer: Supplies encode/decode or apply_chat_template for the input form.
         add_generation_prompt: Append the template's assistant prefix for generation.
         chat_template_kwargs: Template-specific options, excluding reserved controls.
+        template: Optional shared conversation template; plain inputs are unchanged.
 
     Token inputs are decoded only for display/rewards. Chat inputs are rendered
     twice with the same options: once to text and once to tokens. Plain text is
@@ -203,7 +205,10 @@ def render_prompt(
 
     messages = _conversation(prompt)
     if messages is not None:
-        apply_chat_template = getattr(tokenizer, "apply_chat_template", None)
+        apply_chat_template = (
+            template.render if template is not None
+            else getattr(tokenizer, "apply_chat_template", None)
+        )
         if not callable(apply_chat_template):
             raise TypeError("Conversational prompts require tokenizer.apply_chat_template().")
         template_kwargs = dict(chat_template_kwargs or {})

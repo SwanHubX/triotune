@@ -158,6 +158,41 @@ $$
 
 成对聊天格式无需 assistant mask 支持即可屏蔽题目。若换成完整 messages 并只训练 assistant，则需 assistant_only_loss 和兼容模板。loss 构造前会执行右截断，因此 max_length 必须至少保留一个监督 target。请求保持 forward/backward → optimizer 顺序；max_in_flight 限制排队 batch，不表示独立优化器并发更新。
 
+### Qwen4 多轮对话 SFT
+
+仅在使用原生 Qwen4 tokenizer 训练多轮 messages，并且只监督 assistant 回复时，
+需要同时设置 assistant_only_loss 为 true 和 template_name 为 qwen4_moe。
+前者启用 assistant 区域的损失 mask，后者选择与 Qwen4 tokenizer 匹配的对话模板。
+Triotune 不会根据模型名称自动选择模板。
+
+其他 SFT 数据形式以及 RL 训练无需设置 template_name，沿用各自现有的数据和渲染方式。
+配置示例：
+
+```yaml
+model:
+  name: Qwen/Qwen4-35B-A3B
+  trust_remote_code: true
+data:
+  template_name: qwen4_moe
+  assistant_only_loss: true
+  chat_template_kwargs:
+    enable_thinking: false
+```
+
+Python 调用也可以向 SFTTrainer 传入 template_name="qwen4_moe"。
+模板使用 Qwen4 原生编码器生成 token 和 assistant 区域 mask，使训练与模型的多轮对话格式保持一致。
+
+需要在代码中单独渲染 Qwen4 对话 prompt 时，也可以显式选择同一模板：
+
+```python
+from triotune.template import select_template
+
+template = select_template(tokenizer, "qwen4_moe")
+messages = [{"role": "user", "content": "2 + 3 等于多少？"}]
+prompt_ids = template.render(messages, add_generation_prompt=True)
+```
+
+
 ## 核心概念与接口
 
 ### Trainer 生命周期

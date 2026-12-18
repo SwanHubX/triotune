@@ -18,6 +18,8 @@ dependencies = [
     "swanlab==0.10.1",
     "tomli==2.3.0; python_version < '3.11'",
     "tqdm==4.70.1",
+    "tiktoken>=0.14.0",
+    "xgrammar>=0.2.9",
 ]
 
 [project.scripts]
@@ -60,6 +62,8 @@ packages = [
     "triotune.agentrl.integrations.openai",
     "triotune.cli",
     "triotune.dataset",
+    "triotune.template",
+    "triotune.template.templates",
     "triotune.trainer",
     "triotune.trainer.dpo",
     "triotune.trainer.sft",

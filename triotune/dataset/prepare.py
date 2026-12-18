@@ -79,6 +79,7 @@ def prepare_prompt(
     prompt_key: str = "messages",
     add_generation_prompt: bool = True,
     chat_template_kwargs: Mapping[str, Any] | None = None,
+    template: Any = None,
     max_length: int | None = None,
     min_completion_tokens: int = 0,
     row_index: int | None = None,
@@ -91,6 +92,7 @@ def prepare_prompt(
         prompt_key: Field containing text, token IDs, or text-only chat messages.
         add_generation_prompt: Include the chat template's assistant prefix.
         chat_template_kwargs: Additional template-specific rendering options.
+        template: Optional shared conversation template for generation rendering.
         max_length: Optional budget for prompt plus reserved completion tokens.
         min_completion_tokens: Space to reserve within that budget, commonly 1 for OPD.
         row_index: Optional source index used only to locate invalid rows.
@@ -118,6 +120,7 @@ def prepare_prompt(
         tokenizer,
         add_generation_prompt=add_generation_prompt,
         chat_template_kwargs=chat_template_kwargs,
+        template=template,
     )
     example = rendered
     if max_length is not None and len(example.input_ids) + min_completion_tokens > max_length:
@@ -253,6 +256,7 @@ def prepare_sft(
     assistant_only_loss: bool = False,
     add_eos_token: bool = True,
     chat_template_kwargs: Mapping[str, Any] | None = None,
+    template: Any = None,
 ) -> SupervisedExample:
     """Convert one supported SFT row to equal-length input_ids and labels.
 
@@ -266,6 +270,7 @@ def prepare_sft(
         assistant_only_loss: Require a conversational template with assistant masks.
         add_eos_token: Append EOS only to raw non-conversational sequences if absent.
         chat_template_kwargs: Additional options passed to chat rendering.
+        template: Selected conversation template with render/encode_with_mask interfaces.
 
     Pretokenized rows retain their IDs and labels; no EOS is appended. They
     can provide labels (-100 masks targets), loss_mask (0/1), or both if the
@@ -318,6 +323,7 @@ def prepare_sft(
                     prompt,
                     tokenizer,
                     chat_template_kwargs=chat_template_kwargs,
+                    template=template,
                 ).tokens
                 value = list(prompt) + list(completion)
             elif isinstance(prompt, str) and isinstance(completion, str):
@@ -343,22 +349,30 @@ def prepare_sft(
         if conversational and assistant_only_loss:
             # Token spans come from the template; string matching cannot reliably
             # recover boundaries around role markers, reasoning, and special tokens.
-            output = tokenizer.apply_chat_template(
-                value,
-                tokenize=True,
-                add_generation_prompt=False,
-                return_dict=True,
-                return_assistant_tokens_mask=True,
-                **dict(chat_template_kwargs or {}),
-            )
+            if template is not None:
+                output = template.encode_with_mask(
+                    value, add_generation_prompt=False,
+                    **dict(chat_template_kwargs or {}),
+                )
+                mask_field = "assistant_mask"
+            else:
+                output = tokenizer.apply_chat_template(
+                    value,
+                    tokenize=True,
+                    add_generation_prompt=False,
+                    return_dict=True,
+                    return_assistant_tokens_mask=True,
+                    **dict(chat_template_kwargs or {}),
+                )
+                mask_field = "assistant_masks"
             tokens = _token_list(output, source="chat template")
             if not isinstance(output, Mapping):
-                raise TypeError("The chat template must return input_ids and assistant_masks.")
+                raise TypeError(f"The chat template must return input_ids and {mask_field}.")
             try:
                 assistant_mask = _binary_mask(
-                    output.get("assistant_masks"),
+                    output.get(mask_field),
                     length=len(tokens),
-                    field="assistant_masks",
+                    field=mask_field,
                 )
             except ValueError as error:
                 raise ValueError(
@@ -375,6 +389,7 @@ def prepare_sft(
                 tokenizer,
                 add_generation_prompt=False,
                 chat_template_kwargs=chat_template_kwargs,
+                template=template,
             ).tokens
             assistant_mask = None
 
