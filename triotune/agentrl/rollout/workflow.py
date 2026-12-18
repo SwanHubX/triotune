@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
+from ...api.capabilities import validate_samples_per_prompt
 from ...trainer.ppo.rollout import gather_cancel_on_error
 from ...trainer.ppo.trajectory import Trajectory
 from ..runtime.sampling import SamplingSnapshot, validate_training_snapshot
@@ -307,6 +308,7 @@ class AgentRolloutWorkflow:
         """
         if type(n_samples) is not int or n_samples < 1:
             raise ValueError("n_samples must be a positive integer.")
+        validate_samples_per_prompt(n_samples)
         if type(log_episodes) is not bool:
             raise TypeError("log_episodes must be boolean.")
         if type(is_eval) is not bool:
@@ -536,6 +538,7 @@ class AgentRolloutWorkflow:
         """
         if max_pending_groups is None:
             max_pending_groups = self.max_concurrency
+        validate_samples_per_prompt(n_samples)
         if type(max_pending_groups) is not int or max_pending_groups < 1:
             raise ValueError("max_pending_groups must be a positive integer.")
         await self.start()

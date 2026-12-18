@@ -17,6 +17,7 @@ from triotune.api.capabilities import (
     classify_remote_error,
     validate_operation,
     validate_samples_per_prompt,
+    validate_sampling_budget,
     validate_training_rank,
 )
 from triotune.api.cli_args import ModelConfig, PPOConfig, PPORolloutConfig, SFTConfig, SFTDataConfig
@@ -171,6 +172,53 @@ class CapabilityConstraintTests(unittest.TestCase):
             self.assertEqual(params.max_tokens, 6)
 
         asyncio.run(run())
+
+    def test_sampling_budget_uses_known_output_and_context_limits(self):
+        model = normalize_capabilities({"supported_models": [{
+            "model_name": "m",
+            "sampling": {
+                "max_seq_len": 8,
+                "max_output_tokens": 3,
+            },
+        }]}).model("m")
+
+        params = {"max_tokens": 7}
+        self.assertEqual(validate_sampling_budget(model, list(range(5)), params), 3)
+        self.assertEqual(params["max_tokens"], 3)
+
+        params = {"max_tokens": 3}
+        self.assertEqual(validate_sampling_budget(model, list(range(5)), params), 3)
+        with self.assertRaisesRegex(ValueError, "leaves no generation budget"):
+            validate_sampling_budget(model, list(range(8)), {"max_tokens": 1})
+
+        unknown = normalize_capabilities({"supported_models": [{
+            "model_name": "unknown",
+            "sampling": {},
+        }]}).model("unknown")
+        params = {"max_tokens": 100}
+        self.assertIsNone(validate_sampling_budget(unknown, list(range(1000)), params))
+        self.assertEqual(params["max_tokens"], 100)
+
+    def test_request_byte_limit_is_inclusive_and_only_applied_when_known(self):
+        from triotune.api.capabilities import sampling_request_bytes, validate_sampling_request
+
+        prompt = pytrio.ModelInput.from_ints([1, 2, 3])
+        params = pytrio.SamplingParams(max_tokens=8)
+        size = sampling_request_bytes(prompt, params, 1)
+        self.assertEqual(
+            validate_sampling_request(
+                prompt, params, 1, max_request_bytes=size,
+            ),
+            size,
+        )
+        with self.assertRaisesRegex(ValueError, f"request is {size} bytes"):
+            validate_sampling_request(
+                prompt, params, 1, max_request_bytes=size - 1,
+            )
+        self.assertEqual(
+            validate_sampling_request(prompt, params, 1, max_request_bytes=None),
+            size,
+        )
 
     def test_aggregate_sampling_request_checks_combined_bytes(self):
         from triotune.api.capabilities import sampling_request_bytes
