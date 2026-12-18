@@ -2406,6 +2406,9 @@ class SFTDataConfig(DatasetSourcesConfig):
         chat_template_kwargs (`dict`, default `{}`):
             Model-specific tokenizer template options excluding return-shape
             and masking arguments owned by SFT preparation.
+        template_name (`str` or `None`, default `None`):
+            Explicit shared conversation format; "qwen4_moe" requires the
+            native Qwen4 Python tokenizer. None uses the tokenizer directly.
     """
 
     max_length: int | None = 1024
@@ -2414,9 +2417,12 @@ class SFTDataConfig(DatasetSourcesConfig):
     assistant_only_loss: bool = False
     add_eos_token: bool = True
     chat_template_kwargs: dict[str, Any] = field(default_factory=dict)
+    template_name: str | None = None
 
     def __post_init__(self) -> None:
         DatasetSourcesConfig.__post_init__(self)
+        if self.template_name is not None and self.template_name != "qwen4_moe":
+            raise ValueError("template_name must be 'qwen4_moe' or None.")
         if self.max_length is not None:
             _integer("max_length", self.max_length, minimum=2)
         _non_empty_string("dataset_text_field", self.dataset_text_field)

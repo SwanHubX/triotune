@@ -93,12 +93,12 @@ Starting with PyTRIO 0.2.12, you can set display_name and description when creat
 ### Supported models
 
 
-| Model | Model ID | Context length | Input types |
-| --- | --- | --- | --- |
-| Qwen/Qwen3.5-4B | Qwen/Qwen3.5-4B | 64k | 📖 Text/ 🖼️ Image |
-| Qwen/Qwen3.5-4B(256k) | Qwen/Qwen3.5-4B:peft:256k | 256k | 📖 Text/ 🖼️ Image |
-| Qwen/Qwen3.8-27B | Qwen/Qwen3.8-27B | 64k | 📖 Text/ 🖼️ Image |
-| Qwen4-35B-A3B | qwen4-35b-a3b | 64k | 📖 Text/ 🖼️ Image |
+| Model | Model ID | Context length | Architecture | Input types |
+| --- | --- | --- | --- | --- |
+| Qwen/Qwen3.5-4B | Qwen/Qwen3.5-4B | 64k | Dense | 📖 Text/ 🖼️ Image |
+| Qwen/Qwen3.5-4B(256k) | Qwen/Qwen3.5-4B:peft:256k | 256k | Dense | 📖 Text/ 🖼️ Image |
+| Qwen/Qwen3.8-27B | Qwen/Qwen3.8-27B | 64k | Dense | 📖 Text/ 🖼️ Image |
+| Qwen4-35B-A3B | Qwen/Qwen4-35B-A3B | 64k | MoE | 📖 Text/ 🖼️ Image |
 
 ## 🚀 Quick start
 

@@ -106,14 +106,14 @@ class CapabilityConstraintTests(unittest.TestCase):
             validate_samples_per_prompt(33)
 
     def test_rank_uses_exact_deployment_id_and_positive_integer(self):
-        validate_training_rank("qwen4-35b-a3b", 64)
+        validate_training_rank("Qwen/Qwen4-35B-A3B", 64)
         with self.assertRaisesRegex(ValueError, "limit 64"):
-            validate_training_rank("qwen4-35b-a3b", 65)
+            validate_training_rank("Qwen/Qwen4-35B-A3B", 65)
         validate_training_rank("custom/qwen4-35b-a3b-derived", 128)
         with self.assertRaises(ValueError):
             validate_training_rank("custom", True)
         with self.assertRaisesRegex(ValueError, "limit 64"):
-            ModelConfig(name="qwen4-35b-a3b", lora_rank=65)
+            ModelConfig(name="Qwen/Qwen4-35B-A3B", lora_rank=65)
 
     def test_public_sampling_configs_enforce_the_same_per_prompt_limit(self):
         with self.assertRaisesRegex(ValueError, "per-prompt limit 32"):
@@ -340,7 +340,7 @@ class CapabilityConstraintTests(unittest.TestCase):
 
     def test_static_and_live_context_budgets_reject_only_known_models(self):
         with self.assertRaisesRegex(ValueError, "exceeds the known 65536-token context"):
-            validate_config_context_budget("qwen4-35b-a3b", 65537, name="max_tokens")
+            validate_config_context_budget("Qwen/Qwen4-35B-A3B", 65537, name="max_tokens")
         validate_config_context_budget("custom/model", 999999, name="max_tokens")
         capability = normalize_capabilities({"supported_models": [{
             "model_name": "m", "max_context_length": 100,
@@ -355,12 +355,12 @@ class CapabilityConstraintTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "data.max_length=65537"):
             SFTConfig(
-                model=ModelConfig(name="qwen4-35b-a3b"),
+                model=ModelConfig(name="Qwen/Qwen4-35B-A3B"),
                 data=SFTDataConfig(max_length=65537),
             )
         with self.assertRaisesRegex(ValueError, "rollout.max_tokens=65537"):
             PPOConfig(
-                model=ModelConfig(name="qwen4-35b-a3b"),
+                model=ModelConfig(name="Qwen/Qwen4-35B-A3B"),
                 rollout=PPORolloutConfig(max_tokens=65537),
             )
 

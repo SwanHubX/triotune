@@ -591,6 +591,26 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
         await trainer.step([{"input_ids": [10, 11, 12], "labels": [-100, -100, 12]}])
         self.assertEqual(self.client.datums[0].loss_fn_inputs["target_tokens"].data, [-100, 12])
 
+    async def test_selected_conversation_template_reaches_sft_loss(self) -> None:
+        template = SimpleNamespace(encode_with_mask=lambda *args, **kwargs: {
+            "input_ids": [10, 11, 12, 13], "assistant_mask": [0, 0, 1, 1],
+        })
+        config = SFTConfig(assistant_only_loss=True, output={"enabled": False})
+        with patch("triotune.trainer.sft_trainer.select_template", return_value=template) as select:
+            trainer = SFTTrainer(
+                "test-model", args=config,
+                template_name="qwen4_moe",
+            )
+        select.assert_called_once_with(trainer.get_tokenizer(), "qwen4_moe")
+        self.assertEqual(trainer.args.data.template_name, "qwen4_moe")
+        self.assertIsNone(config.data.template_name)
+        await trainer.step([{"messages": [
+            {"role": "user", "content": "Q"}, {"role": "assistant", "content": "A"},
+        ]}])
+        datum = self.client.datums[0]
+        self.assertEqual(datum.model_input.to_ints(), [10, 11, 12])
+        self.assertEqual(datum.loss_fn_inputs["target_tokens"].data, [-100, 12, 13])
+
     async def test_chat_completion_only_masks_prompt(self) -> None:
         trainer = self.trainer()
         await trainer.step([{

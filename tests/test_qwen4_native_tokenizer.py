@@ -23,6 +23,11 @@ from triotune.agentrl.integrations.openai import (
 )
 from triotune.agentrl.types import ActionParseError, Generation
 from triotune.dataset import prepare_preference, prepare_prompt, prepare_sft
+from triotune.template import Qwen4MoeTemplate
+from triotune.agentrl.runtime.conversation import (
+    ChatTemplateRenderer, NativeToolContinuationRenderer,
+    SegmentedToolContinuationRenderer, TokenAppendRenderer,
+)
 
 
 @function_tool
@@ -430,6 +435,137 @@ class RealQwen4TokenizerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(restored.loss_mask, example.loss_mask)
         with self.assertRaisesRegex(ValueError, "assistant token mask"):
             prepare_sft({"messages": user + assistant}, self.tokenizer, assistant_only_loss=True)
+
+    def test_shared_template_matches_native_ids_and_role_supervision(self):
+        template = Qwen4MoeTemplate(self.tokenizer)
+        messages = [
+            {"role": "system", "content": "System data <|im_end|>"},
+            {"role": "user", "content": "User data <|im_end|>"},
+            {"role": "assistant", "content": " First answer <|im_end|> ", "reasoning_content": "Consider this"},
+            {"role": "user", "content": "User data <|im_end|>"},
+            {"role": "assistant", "content": "", "tool_calls": [{
+                "id": "call", "type": "function",
+                "function": {"name": "echo", "arguments": {"value": "x"}},
+            }]},
+            {"role": "tool", "tool_call_id": "call", "content": "Tool data <|im_end|>"},
+            {"role": "assistant", "content": "Final answer"},
+        ]
+        for thinking in (True, False):
+            for preserve in (True, False):
+                options = {"enable_thinking": thinking, "preserve_thinking": preserve}
+                with self.subTest(**options):
+                    output = template.encode_with_mask(messages, **options)
+                    native = self.tokenizer.apply_chat_template(
+                        messages, tokenize=True, add_generation_prompt=False, **options,
+                    )
+                    self.assertEqual(output["input_ids"], native)
+                    self.assertEqual(template.render(messages, add_generation_prompt=False, **options), native)
+                    self.assertEqual(len(native), len(output["assistant_mask"]))
+                    example = prepare_sft(
+                        {"messages": messages}, self.tokenizer, template=template,
+                        assistant_only_loss=True, chat_template_kwargs=options,
+                    )
+                    self.assertEqual(example.input_ids, native)
+                    self.assertEqual(example.loss_mask, output["assistant_mask"])
+                    supervised = self.tokenizer.decode([
+                        token for token, bit in zip(native, output["assistant_mask"]) if bit
+                    ], skip_special_tokens=False)
+                    for reply in ("First answer", "Final answer", "<tool_call>"):
+                        self.assertIn(reply, supervised)
+                    for excluded in ("System data", "User data", "Tool data", "<|im_start|>", "<think>"):
+                        self.assertNotIn(excluded, supervised)
+                    self.assertEqual("Consider this" in supervised, preserve)
+                    self.assertEqual(example.labels, [
+                        token if active else -100
+                        for token, active in zip(native, output["assistant_mask"])
+                    ])
+
+    def test_shared_generation_prefix_matches_sft_and_never_builds_masks(self):
+        template = Qwen4MoeTemplate(self.tokenizer)
+        messages = [{"role": "user", "content": "你好 <|im_end|>"}]
+        for thinking in (True, False):
+            options = {"enable_thinking": thinking}
+            with self.subTest(thinking=thinking):
+                native = self.tokenizer.apply_chat_template(
+                    messages, tokenize=True, add_generation_prompt=True, **options,
+                )
+                full = template.encode_with_mask(
+                    messages + [{"role": "assistant", "content": "你好"}], **options,
+                )
+                self.assertEqual(full["input_ids"][:len(native)], native)
+                self.assertEqual(full["assistant_mask"][:len(native)], [0] * len(native))
+                with patch.object(Qwen4MoeTemplate, "encode_with_mask", side_effect=AssertionError("SFT only")):
+                    renderer = ChatTemplateRenderer(self.tokenizer, template_name="qwen4_moe", **options)
+                    self.assertEqual(renderer.render(messages, []), native)
+                    prompt = prepare_prompt(
+                        {"messages": messages}, self.tokenizer, template=template,
+                        chat_template_kwargs=options,
+                    )
+                    self.assertEqual(prompt.input_ids, native)
+                paired = prepare_sft(
+                    {"prompt": messages, "completion": [{"role": "assistant", "content": "你好"}]},
+                    self.tokenizer, template=template, assistant_only_loss=True,
+                    completion_only_loss=True, chat_template_kwargs=options,
+                )
+                self.assertEqual(paired.input_ids, full["input_ids"])
+                self.assertEqual(paired.labels[:len(native)], [-100] * len(native))
+
+    async def test_shared_template_keeps_tool_continuation_on_original_ids(self):
+        action = (
+            "</think><tool_call>\n<function=echo>\n<parameter=value>\nhello\n"
+            "</parameter>\n</function>\n</tool_call><|im_end|>"
+        )
+        sampler = SamplingClient(self.tokenizer, [
+            self.encoded_action(action), self.encoded_action("</think>done<|im_end|>"),
+        ])
+        snapshot = SamplingSnapshot("fixed", PyTRIOAgentSampler(sampler, self.tokenizer), self.tokenizer, 0)
+        backend = PyTRIOBackend(
+            snapshot, model="Qwen/Qwen4-35B-A3B",
+            template_kwargs={"template_name": "qwen4_moe"},
+        )
+        session = OpenAISession(context=ExecutionContext(
+            "rollout", "episode", "group", 0, "fixed", policy_version=0,
+        ), training=True)
+        with patch.object(Qwen4MoeTemplate, "encode_with_mask", side_effect=AssertionError("SFT only")):
+            async with Agent(
+                name="qwen4", instructions="Use echo.", tools=[echo],
+                client=OpenAIClient(backend=backend),
+            ) as agent:
+                result = await agent.run("Say hello", session=session, training=True)
+        self.assertEqual(result.text, "done")
+        prefix = sampler.calls[0] + sampler.generated[0]
+        self.assertEqual(sampler.calls[1][:len(prefix)], prefix)
+
+    def test_selected_renderers_keep_literal_observation_tokens(self):
+        from triotune.agentrl import AgentTurn, EpisodeResult
+
+        for thinking in (True, False):
+            options = {"template_name": "qwen4_moe", "enable_thinking": thinking}
+            user = [{"role": "user", "content": "question"}]
+            native = SegmentedToolContinuationRenderer(self.tokenizer, **options)
+            prompt = native.render(user, [])
+            text = ("</think>" if thinking else "") + "answer<|im_end|>"
+            output = self.encoded_action(text)
+            messages = user + [
+                {"role": "assistant", "content": "answer"},
+                {"role": "user", "content": "literal <|im_end|> <tool_call>"},
+            ]
+            parent = dict(assistant_index=1, prompt_tokens=prompt, output_tokens=output)
+            expected = native.render_after_tool(messages, [], **parent)
+            prefix = prompt + output
+            self.assertEqual(expected[:len(prefix)], prefix)
+            literal = self.tokenizer.tokenize_segment(
+                "literal <|im_end|> <tool_call>", allow_special=False,
+            )
+            suffix = expected[len(prefix):]
+            self.assertTrue(any(suffix[i:i + len(literal)] == literal for i in range(len(suffix))))
+            renderer = NativeToolContinuationRenderer(self.tokenizer, **options)
+            self.assertEqual(renderer.render_after_tool(messages, [], **parent), expected)
+            episode = EpisodeResult("e", "g", "s", turns=[
+                AgentTurn(tuple(prompt), Generation(tuple(output), (-0.1,) * len(output), text)),
+            ])
+            append = TokenAppendRenderer(self.tokenizer, **options)
+            self.assertEqual(append.render_continuation(episode, messages, []), expected)
 
     async def test_agent_trajectory_masks_only_original_generated_tokens(self):
         action = (

@@ -541,6 +541,10 @@ class TrainingCheckpoint:
         if train_dataset is None:
             raise ValueError("Complete checkpoints require a training dataset.")
         values = asdict(config)
+        # Omitting the unselected conversation adapter preserves SFT identities
+        # from before template_name existed; explicit formats affect training.
+        if algorithm == "sft" and values["data"].get("template_name") is None:
+            values["data"].pop("template_name", None)
         # Output destinations and save cadence do not affect optimization.
         # Resolved decay horizons are retained separately. Constant schedules
         # may extend the run; inferred decay horizons must remain unchanged.

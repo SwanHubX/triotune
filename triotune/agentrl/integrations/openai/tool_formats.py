@@ -16,6 +16,7 @@ from importlib.metadata import entry_points
 from threading import RLock
 from typing import Any
 
+from ....template import select_template
 from ...runtime.conversation import (
     NativeToolContinuationRenderer,
     SegmentedToolContinuationRenderer,
@@ -141,10 +142,14 @@ def _rendered_tool_probe(
         return None
     values = []
     try:
+        base_options = dict(template_kwargs)
+        selected = select_template(tokenizer, base_options.pop("template_name", None))
+        if selected is not None:
+            render = selected.render
         for length, generation in ((1, True), (2, False), (3, True)):
             messages = copy.deepcopy(_PROBE_MESSAGES[:length])
             options = dict(
-                template_kwargs,
+                base_options,
                 tools=copy.deepcopy(_PROBE_TOOLS),
                 add_generation_prompt=generation,
             )
