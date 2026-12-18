@@ -25,6 +25,14 @@ RL 和 Agent 训练通过顶层 algorithm 选择算法，例如 grpo、dpo 或 o
 
 训练自动分配运行目录时，--print-config 会显示目录规则；显式 output_dir 默认按运行创建版本目录。eval 和 infer 的输出文件及目录在预览中显示为绝对路径；infer 的 - 表示标准输出。
 
+## 服务能力与请求边界
+
+创建服务客户端后，TrioTune 使用 PyTRIO 的 `get_server_capabilities()` 查询当前工作区可见模型的训练/采样可用性、上下文和已公布容量，并短时缓存结果。只有服务明确报告操作不可用时才会提前拒绝；模型未列出、字段为空、权限不足、查询接口不可用或暂时失败时，能力按未知处理，保留 PyTRIO 的最终校验和结构化错误。自定义模型 ID 不依赖本地模型名表。
+
+每条 prompt 的 `num_generations`/`num_samples` 上限为 32，恰好 32 可用。infer、评测、PPO/OPD rollout 和 Agent 的请求入口统一执行该检查；整次请求的体积按各个实际请求分别计算，不能把候选数上限套到整个数据集。生成预算还会结合已渲染 prompt 的 token 长度和上下文预算；Agent 每轮按当前 prompt 重新计算预算。服务没有报告长度时不会猜测上下文值，仍由 SDK/服务报告最终限制错误。
+
+LoRA rank 必须是正整数。版本化的部署清单目前只对精确模型 ID `Qwen/Qwen3.5-4B`、`Qwen/Qwen3.5-4B:peft:256k`、`Qwen/Qwen3.8-27B` 和 `qwen4-35b-a3b` 提供已知上限（前三者 128，Qwen4 为 64）；其他或定制 ID 不按名称推断 rank 上限，服务端拒绝时保留其错误详情。服务总体在线 run 容量不会转成 TrioTune 本地默认并发。
+
 ## 保存并预览配方
 
 准备好训练与验证用的 JSONL 文件后，将下方 YAML 保存为仓库根目录下的 sft-demo.yaml。[创建示例数据](../guides/datasets.md#用自己的数据训练)

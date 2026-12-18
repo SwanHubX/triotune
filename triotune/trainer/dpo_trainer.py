@@ -18,6 +18,7 @@ from tqdm import tqdm
 
 from ..api.cli_args import DPOConfig
 from ..api.client_api import call, call_async, optimizer_params
+from ..api.capabilities import validate_operation_sync
 from ..api.tokenizer_api import load_tokenizer
 from ..dataset import (
     PreferenceExample,
@@ -125,6 +126,7 @@ class DPOTrainer:
             self._training_client = self._checkpoint.create_client(self._service_client,
                 base_model=self.model, rank=lora_rank, seed=self.args.seed
             )
+            validate_operation_sync(self._service_client, self.ref_model, "sampling")
             self._reference_client = self._service_client.create_sampling_client(
                 base_model=self.ref_model
             )

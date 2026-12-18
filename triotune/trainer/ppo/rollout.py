@@ -15,6 +15,7 @@ from numbers import Real
 import pytrio as trio
 
 from ...api.client_api import call_async
+from ...api.capabilities import validate_sampling_request, validate_samples_per_prompt
 from ...dataset import prepare_prompt
 from ...utils.token_usage import (
     SampleUsageCallback,
@@ -77,6 +78,8 @@ async def generate_rollouts(
     a distinct reproducible seed and prompt group ID, including repeated rows.
     """
 
+    validate_samples_per_prompt(config.num_generations)
+
     async def generate(row, index):
         prompt = prepare_prompt(
             row,
@@ -84,17 +87,20 @@ async def generate_rollouts(
             prompt_key=config.prompt_key,
             chat_template_kwargs=config.chat_template_kwargs,
         )
+        params = trio.SamplingParams(
+            max_tokens=config.max_tokens,
+            temperature=config.temperature,
+            top_p=config.top_p,
+            seed=None if config.seed is None else config.seed + index,
+        )
+        model_input = trio.ModelInput.from_ints(prompt.tokens)
+        validate_sampling_request(model_input, params, config.num_generations)
         result = await call_async(
             client,
             "sample",
-            prompt=trio.ModelInput.from_ints(prompt.tokens),
+            prompt=model_input,
             num_samples=config.num_generations,
-            sampling_params=trio.SamplingParams(
-                max_tokens=config.max_tokens,
-                temperature=config.temperature,
-                top_p=config.top_p,
-                seed=None if config.seed is None else config.seed + index,
-            ),
+            sampling_params=params,
         )
         if sample_usage_callback is not None:
             sample_usage_callback(

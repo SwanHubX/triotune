@@ -23,6 +23,12 @@ from pytrio import PyTrioError
 
 from ..api.cli_args import BaseTrainerConfig, CheckpointConfig, ResourceMetadata
 from ..api.client_api import call, call_async
+from ..api.capabilities import (
+    bind_client,
+    validate_operation,
+    validate_operation_sync,
+    validate_training_rank,
+)
 from .dataloader import (
     dataset_identity,
     num_batches,
@@ -962,9 +968,18 @@ class TrainingCheckpoint:
         method, options = self._client_request("actor", kwargs)
         self._check_sampler_factory(service, method)
         try:
+            model = kwargs.get("base_model")
+            rank = kwargs.get("rank")
+            if isinstance(model, str) and rank is not None:
+                validate_training_rank(model, rank)
+                validate_operation_sync(service, model, "training")
             if method == "create_lora_training_client":
-                return service.create_lora_training_client(**options)
-            return call(service, method, **options)
+                client = service.create_lora_training_client(**options)
+            else:
+                client = call(service, method, **options)
+            if isinstance(model, str):
+                bind_client(client, service, model, "training")
+            return client
         except PyTrioError as error:
             self._attach_client_error_context(error, "actor", kwargs)
             raise
@@ -973,7 +988,15 @@ class TrainingCheckpoint:
         method, options = self._client_request(component, kwargs)
         self._check_sampler_factory(service, method, asynchronous=True)
         try:
-            return await call_async(service, method, **options)
+            model = kwargs.get("base_model")
+            rank = kwargs.get("rank")
+            if isinstance(model, str) and rank is not None:
+                validate_training_rank(model, rank)
+                await validate_operation(service, model, "training")
+            client = await call_async(service, method, **options)
+            if isinstance(model, str):
+                bind_client(client, service, model, "training")
+            return client
         except PyTrioError as error:
             self._attach_client_error_context(error, component, kwargs)
             raise

@@ -43,6 +43,16 @@ from .client_api import (
     wait,
     wait_async,
 )
+from .capabilities import (
+    CapabilityRegistry,
+    CapabilitySnapshot,
+    bind_client,
+    normalize_capabilities,
+    validate_client_request,
+    validate_operation,
+    validate_samples_per_prompt,
+    validate_training_rank,
+)
 from .loss_api import (
     BUILTIN_LOSS_FNS,
     CE_LOSS_FNS,
@@ -99,6 +109,14 @@ __all__ = [
     "TeacherConfig",
     "TrainingConfig",
     "call",
+    "CapabilityRegistry",
+    "CapabilitySnapshot",
+    "bind_client",
+    "normalize_capabilities",
+    "validate_operation",
+    "validate_samples_per_prompt",
+    "validate_training_rank",
+    "validate_client_request",
     "call_async",
     "optimizer_params",
     "sampling_params",

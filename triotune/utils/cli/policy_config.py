@@ -9,6 +9,7 @@ from pathlib import Path
 import yaml
 
 from ...agentrl import AgentConfig
+from ...api.capabilities import validate_samples_per_prompt
 from ...api.cli_args import DatasetConfig, PyTRIOConfig, _integer, _non_empty_string, _positive, _probability
 from ...dataset.registry import load_dataset_registry
 from ...dataset.sources import _resolve_config
@@ -93,6 +94,7 @@ class SamplingConfig:
         _probability("sampling.top_p", self.top_p, include_zero=False)
         _integer("sampling.max_tokens", self.max_tokens, minimum=1)
         _integer("sampling.num_generations", self.num_generations, minimum=1)
+        validate_samples_per_prompt(self.num_generations)
         if self.seed is not None:
             _integer("sampling.seed", self.seed, minimum=0)
         if not isinstance(self.chat_template_kwargs, dict) or {"tokenize", "add_generation_prompt"} & self.chat_template_kwargs.keys():

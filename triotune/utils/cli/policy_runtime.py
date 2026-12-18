@@ -15,6 +15,7 @@ import pytrio
 from ...api.tokenizer_api import load_tokenizer
 from ...agentrl.runtime.sampling import PyTRIOAgentSampler, SamplingSnapshot
 from ...api.client_api import call_async
+from ...api.capabilities import validate_operation, validate_sampling_request
 from ..exception_compat import add_exception_note
 
 
@@ -111,6 +112,7 @@ class PolicySession:
         self.sampler = sampler
         self.tokenizer = tokenizer
         self.sampling = sampling
+        self.model_id = getattr(sampler, "_triotune_model_id", None) or "unknown"
         self.snapshot_id = getattr(sampler, "sampling_run_cuid", None) or uuid4().hex
 
     def tokenizer_identity(self):
@@ -128,13 +130,18 @@ class PolicySession:
     async def sample_text(self, prompt_tokens, *, seed):
         """Sample all candidates for one prompt with one request-level seed."""
         sampling = self.sampling
+        params = pytrio.SamplingParams(
+            max_tokens=sampling.max_tokens, temperature=sampling.temperature,
+            top_p=sampling.top_p, seed=seed,
+        )
+        prompt = pytrio.ModelInput.from_ints(prompt_tokens)
+        validate_sampling_request(
+            prompt, params, sampling.num_generations, model_id=self.model_id
+        )
         response = await call_async(
-            self.sampler, "sample", prompt=pytrio.ModelInput.from_ints(prompt_tokens),
+            self.sampler, "sample", prompt=prompt,
             num_samples=sampling.num_generations,
-            sampling_params=pytrio.SamplingParams(
-                max_tokens=sampling.max_tokens, temperature=sampling.temperature,
-                top_p=sampling.top_p, seed=seed,
-            ),
+            sampling_params=params,
         )
         if len(response.sequences) != sampling.num_generations:
             raise ValueError("Sampler returned an unexpected number of generations.")
@@ -179,6 +186,7 @@ async def open_policy(model, sampling, *, service_factory=None, service_session=
     async with owned_resources() as own:
         metadata = service_session.metadata_kwargs() if service_session is not None else {}
         service = own((service_factory or pytrio.ServiceClient)(**metadata))
+        await validate_operation(service, model.base_model, "sampling")
         create_options = {} if model.checkpoint is None else {"model_path": model.checkpoint}
         create_sampler = asyncio.create_task(
             call_async(

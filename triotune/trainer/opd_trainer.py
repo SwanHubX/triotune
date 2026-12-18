@@ -20,6 +20,7 @@ from tqdm import tqdm
 
 from ..api.cli_args import OPDConfig
 from ..api.client_api import call_async, optimizer_params
+from ..api.capabilities import validate_operation_sync
 from ..api.tokenizer_api import load_tokenizer
 from ..dataset import dataset_provenance_metadata, prepare_prompt
 from ..utils.artifacts import RunArtifacts
@@ -488,6 +489,7 @@ class OPDTrainer:
             student_vocab = self._tokenizer.get_vocab()
             self._teacher_clients: dict[str, Any] = {}
             for spec in self.teacher_specs:
+                validate_operation_sync(self._service_client, spec.model, "sampling")
                 client = self._service_client.create_sampling_client(
                     base_model=spec.model,
                     model_path=spec.model_path,

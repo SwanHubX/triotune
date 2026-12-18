@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...api.client_api import call_async, sdk_object
+from ...api.capabilities import validate_sampling_request
 from .contracts import OPDPrompt, OPDRollout
 
 # ---------------------------------------------------------------------------
@@ -73,6 +74,7 @@ class OPDRolloutPhase:
             if model_input_factory is not None
             else prompt.tokens
         )
+        validate_sampling_request(prompt_input, params, config.num_generations)
         response = await call_async(
             sampler,
             "sample",

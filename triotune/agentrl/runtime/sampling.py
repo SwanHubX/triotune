@@ -18,6 +18,7 @@ from typing import Any
 import pytrio as trio
 
 from ...api.client_api import call_async
+from ...api.capabilities import validate_samples_per_prompt
 from ...utils.token_usage import compute_sample_tokens
 from ..types import AgentContractError, AgentSampler, Generation, validate_tokens
 
@@ -128,6 +129,7 @@ class PyTRIOAgentSampler:
         Transport errors are deliberately left for the runner to classify.
         """
         validate_tokens(prompt_tokens, name="prompt_tokens")
+        validate_samples_per_prompt(1)
         result = await call_async(
             self.client,
             "sample",

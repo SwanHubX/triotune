@@ -16,6 +16,8 @@ import asyncio
 import inspect
 from typing import Any
 
+from .capabilities import bind_created_client, validate_client_request
+
 
 async def wait_async(value: Any) -> Any:
     """Resolve any async or compatibility future without blocking the event loop.
@@ -94,7 +96,20 @@ def call(client: Any, method: str, *args: Any, **kwargs: Any) -> Any:
     function = getattr(client, method, None)
     if function is None:
         raise AttributeError(f"PyTRIO client does not expose {method}().")
-    return wait(function(*args, **kwargs))
+    if method == "sample":
+        # Sync public API; this thread-safe capability lookup uses the SDK's
+        # synchronous formal endpoint and remains fail-open when unknown.
+        from .capabilities import validate_samples_per_prompt
+        count = kwargs.get("num_samples", args[1] if len(args) > 1 else 1)
+        validate_samples_per_prompt(count)
+    result = wait(function(*args, **kwargs))
+    if method in {
+        "create_sampling_client",
+        "create_lora_training_client",
+        "save_weights_and_get_sampling_client",
+    }:
+        bind_created_client(client, method, result, kwargs)
+    return result
 
 
 async def call_async(client: Any, method: str, *args: Any, **kwargs: Any) -> Any:
@@ -112,11 +127,21 @@ async def call_async(client: Any, method: str, *args: Any, **kwargs: Any) -> Any
 
     async_function = getattr(client, f"{method}_async", None)
     if async_function is not None:
-        return await wait_async(async_function(*args, **kwargs))
+        await validate_client_request(client, method, args, kwargs)
+        result = await wait_async(async_function(*args, **kwargs))
+        if method in {
+            "create_sampling_client",
+            "create_lora_training_client",
+            "save_weights_and_get_sampling_client",
+        }:
+            bind_created_client(client, method, result, kwargs)
+        return result
 
     sync_function = getattr(client, method, None)
     if sync_function is None:
         raise AttributeError(f"PyTRIO client does not expose {method}() or {method}_async().")
+
+    await validate_client_request(client, method, args, kwargs)
 
     # Compatible clients may omit a public async variant. Run a synchronous
     # fallback in a worker thread so it cannot block the caller's event loop.

@@ -25,6 +25,14 @@ Dataset paths in the file are resolved relative to the file's directory when ide
 
 When training allocates a run directory, --print-config shows the directory rule. An explicit output_dir creates a version directory per run by default. Eval and infer show absolute output paths; infer uses - for standard output.
 
+## Service capabilities and request limits
+
+After creating a service client, TrioTune queries PyTRIO's `get_server_capabilities()` for the current workspace's model visibility, training/sampling availability, context, and published limits, and caches the result briefly. It rejects an operation early only when the service explicitly reports it unavailable. An unlisted model, empty field, denied or unsupported query, and transient query failure remain unknown so PyTRIO's final validation and structured errors stay authoritative. Custom model IDs do not depend on a local model-name table.
+
+The `num_generations`/`num_samples` limit is 32 candidates per prompt; 32 is accepted. Infer, evaluation, PPO/OPD rollouts, and Agent sampling share this check. Request bytes are considered per actual request, separately from the per-prompt candidate cap. Generation budgets use the rendered prompt length and available context; Agent requests recompute the budget on every turn. When the service omits length data, TrioTune does not guess a context value and keeps SDK/service validation as the final check.
+
+LoRA rank must be a positive integer. The versioned deployment manifest currently has exact-ID limits for `Qwen/Qwen3.5-4B`, `Qwen/Qwen3.5-4B:peft:256k`, `Qwen/Qwen3.8-27B` (128), and `qwen4-35b-a3b` (64). Other and customized IDs are not assigned a rank limit from their names; server rejection details are preserved. The service-wide active-run capacity does not become TrioTune's default local concurrency.
+
 ## Save and preview a recipe
 
 Save this as sft-demo.yaml in the repository root after creating the training and validation JSONL files. [Create the sample files](../guides/datasets.md#train-on-your-own-data)
