@@ -541,6 +541,16 @@ class TrainingCheckpoint:
         if train_dataset is None:
             raise ValueError("Complete checkpoints require a training dataset.")
         values = asdict(config)
+        # Preserve existing text-only resume identities after moving template
+        # ownership. Media settings affect identity only when non-default.
+        if values["data"].get("media") == {
+            "enabled": False, "base_dir": None, "allow_remote": False,
+        }:
+            values["data"].pop("media")
+        if algorithm != "sft" and values["data"].get("template_name") is None:
+            values["data"].pop("template_name", None)
+        if algorithm in {"ppo", "opd"}:
+            values["rollout"]["chat_template_kwargs"] = values["data"].pop("chat_template_kwargs")
         # Omitting the unselected conversation adapter preserves SFT identities
         # from before template_name existed; explicit formats affect training.
         if algorithm == "sft" and values["data"].get("template_name") is None:
@@ -979,7 +989,10 @@ class TrainingCheckpoint:
                 if rank is not None:
                     validate_training_rank(model, rank)
                 capability = validate_operation_sync(service, model, "training")
-                validate_trainer_config_capability(self.config, capability, model)
+                validate_trainer_config_capability(
+                    self.config, capability, model,
+                    component={"opd": "student", "dpo": "policy"}.get(getattr(self, "algorithm", None), "actor"),
+                )
             if method == "create_lora_training_client":
                 client = service.create_lora_training_client(**options)
             else:
@@ -1001,7 +1014,7 @@ class TrainingCheckpoint:
                 if rank is not None:
                     validate_training_rank(model, rank)
                 capability = await validate_operation(service, model, "training")
-                validate_trainer_config_capability(self.config, capability, model)
+                validate_trainer_config_capability(self.config, capability, model, component=component)
             client = await call_async(service, method, **options)
             if isinstance(model, str):
                 bind_client(client, service, model, "training")

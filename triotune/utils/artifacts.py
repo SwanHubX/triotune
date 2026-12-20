@@ -968,6 +968,9 @@ class RunArtifacts:
                 else datetime.now().astimezone().isoformat()
             ),
         }
+        image_validation = self.metadata.get("image_validation")
+        if image_validation is not None:
+            payload["image_validation"] = _redact(_jsonable(image_validation))
         write_json_atomic(self._paths.result, payload)
         self._register_local("result", self._paths.result, kind="result")
 

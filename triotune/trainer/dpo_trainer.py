@@ -16,9 +16,12 @@ from typing import Any
 import pytrio as trio
 from tqdm import tqdm
 
-from ..api.cli_args import DPOConfig
+from ..api.cli_args import DPOConfig, _resolve_media_config_context
 from ..api.client_api import call, call_async, optimizer_params
-from ..api.capabilities import partition_sampling_requests, validate_operation_sync
+from ..api.capabilities import (
+    partition_sampling_requests, validate_operation_sync, validate_image_config_capability,
+)
+from ..api.media import inspect_local_media_adapter, require_media_dependencies
 from ..api.tokenizer_api import load_tokenizer
 from ..dataset import (
     PreferenceExample,
@@ -87,7 +90,7 @@ class DPOTrainer:
     ) -> None:
         """Create policy/reference clients and validate their token contract."""
 
-        self.args = args or DPOConfig()
+        self.args = _resolve_media_config_context(args or DPOConfig())
         configured_model = self.args.model
         if model is None and configured_model is not None:
             model = configured_model.name
@@ -123,6 +126,48 @@ class DPOTrainer:
         )
         with self._artifacts.preparing():
             self._service_client = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
+            image_validation = {}
+            if self.args.data.media.enabled:
+                for component, model_id, transport, operations in (
+                    (
+                        "policy",
+                        self.model,
+                        "training",
+                        ("training", "scoring", "sampling"),
+                    ),
+                    ("reference", self.ref_model, "sampling", ("scoring",)),
+                ):
+                    capability = validate_operation_sync(self._service_client, model_id, transport)
+                    image_validation[component] = validate_image_config_capability(
+                        self.args,
+                        capability,
+                        component=component,
+                        operations=operations,
+                    )
+                if any(
+                    "unknown" in operations.values()
+                    for operations in image_validation.values()
+                ):
+                    require_media_dependencies(component="policy")
+                    model_by_component = {
+                        "policy": self.model,
+                        "reference": self.ref_model,
+                    }
+                    image_validation = {
+                        component: {
+                            "operations": operations,
+                            **inspect_local_media_adapter(
+                                model_by_component[component],
+                                component=component,
+                                template_name=self.args.data.template_name,
+                                trust_remote_code=getattr(
+                                    self.args.model, "trust_remote_code", None
+                                ),
+                            ),
+                        }
+                        for component, operations in image_validation.items()
+                        if "unknown" in operations.values()
+                    }
             self._training_client = self._checkpoint.create_client(self._service_client,
                 base_model=self.model, rank=lora_rank, seed=self.args.seed
             )
@@ -132,6 +177,8 @@ class DPOTrainer:
             )
             trust_remote_code = getattr(self.args.model, "trust_remote_code", None)
             self._tokenizer = load_tokenizer(self._training_client, trust_remote_code)
+            if image_validation:
+                self._artifacts.metadata["image_validation"] = image_validation
             reference_tokenizer = (
                 load_tokenizer(self._reference_client, trust_remote_code)
                 if hasattr(self._reference_client, "get_tokenizer") else None

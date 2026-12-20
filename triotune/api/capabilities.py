@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import math
 import re
 import threading
 import time
 import weakref
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, field, replace
+from typing import Any, Literal
 
 
 CAPABILITY_TTL_SECONDS = 60.0
@@ -49,17 +50,80 @@ class OperationCapability:
 
 
 @dataclass(frozen=True)
+class ImageCapability:
+    """Independent image-operation evidence; no service fields are invented.
+
+    PyTRIO 0.2.13 exposes no modality fields. A caller may attach reviewed
+    deployment documentation or a real validation record via the registry.
+    ``expires_at`` is a UTC Unix timestamp, unlike snapshot monotonic time.
+    """
+
+    status: Literal["supported", "unsupported", "unknown"] = "unknown"
+    source: str | None = None
+    source_ref: str | None = None
+    expires_at: float | None = None
+    version: str | None = None
+
+    def __post_init__(self):
+        if self.status not in {"supported", "unsupported", "unknown"}:
+            raise ValueError("Invalid image capability status.")
+        if self.status != "unknown" and (not self.source or not self.source_ref):
+            raise ValueError("Image capability evidence requires source and source_ref.")
+        if self.expires_at is not None and (
+            isinstance(self.expires_at, bool) or not isinstance(self.expires_at, (int, float))
+            or not math.isfinite(self.expires_at)
+        ):
+            raise ValueError("Image capability expires_at must be a finite timestamp.")
+
+    @property
+    def effective_status(self):
+        if self.expires_at is not None and self.expires_at <= time.time():
+            return "unknown"
+        return self.status
+
+
+@dataclass(frozen=True)
+class ImageCapabilityEvidence:
+    """An operation fact bound to one service session and explicit deployment."""
+
+    model_id: str
+    operation: Literal["training", "sampling", "scoring"]
+    capability: ImageCapability
+    workspace_id: str | None = None
+    deployment_id: str | None = None
+    service_version: str | None = None
+
+    def __post_init__(self):
+        if not isinstance(self.model_id, str) or not self.model_id.strip():
+            raise ValueError("Image evidence model_id must be non-empty.")
+        if self.operation not in {"training", "sampling", "scoring"}:
+            raise ValueError("Invalid image evidence operation.")
+        if not isinstance(self.capability, ImageCapability):
+            raise TypeError("Image evidence requires ImageCapability.")
+        if self.capability.source not in {"server", "deployment_doc", "validation"}:
+            raise ValueError("Image evidence source must be server, deployment_doc or validation.")
+        if self.capability.expires_at is None or not self.capability.version:
+            raise ValueError("Image evidence requires expiry and an evidence version.")
+
+
+@dataclass(frozen=True)
 class ModelCapability:
     model_id: str
     max_context_length: int | None = None
     training: OperationCapability | None = None
     sampling: OperationCapability | None = None
+    image_training: ImageCapability = field(default_factory=ImageCapability)
+    image_sampling: ImageCapability = field(default_factory=ImageCapability)
+    image_scoring: ImageCapability = field(default_factory=ImageCapability)
 
 
 @dataclass(frozen=True)
 class CapabilitySnapshot:
     models: dict[str, ModelCapability]
     fetched_at: float
+    workspace_id: str | None = None
+    deployment_id: str | None = None
+    service_version: str | None = None
 
     def model(self, model_id: str) -> ModelCapability | None:
         return self.models.get(normalize_model_id(model_id))
@@ -108,7 +172,55 @@ def normalize_capabilities(response: Any) -> CapabilitySnapshot:
                 training=_operation(_get(item, "training")),
                 sampling=_operation(_get(item, "sampling")),
             )
-    return CapabilitySnapshot(models, time.monotonic())
+    return CapabilitySnapshot(
+        models, time.monotonic(),
+        *(_identity_field(response, name) for name in _SCOPE_FIELDS),
+    )
+
+
+_SCOPE_FIELDS = ("workspace_id", "deployment_id", "service_version")
+
+
+def _identity_field(value, name):
+    result = _get(value, name)
+    return result if isinstance(result, str) and result else None
+
+
+def _service_scope(service):
+    # PyTRIO exposes the workspace identity as ``workspace_cuid``. Keep the
+    # normalized snapshot/evidence name as workspace_id, but read the SDK's
+    # actual field when deciding whether a service cache is still in scope.
+    workspace_id = _identity_field(service, "workspace_cuid") or _identity_field(service, "workspace_id")
+    return (workspace_id, *(_identity_field(service, name) for name in _SCOPE_FIELDS[1:]),
+            _identity_field(service, "base_url"))
+
+
+def _service_scope_field(service, name):
+    if name == "workspace_id":
+        return _identity_field(service, "workspace_cuid") or _identity_field(service, "workspace_id")
+    return _identity_field(service, name)
+
+
+def validate_image_operation(model, operation, *, component):
+    """Reject explicit negatives only; return unknown without trying a request."""
+    if operation not in {"training", "sampling", "scoring"}:
+        raise ValueError(f"Invalid image operation {operation!r}.")
+    capability = getattr(model, "image_" + operation, ImageCapability())
+    status = capability.effective_status
+    if status == "unsupported":
+        raise ValueError(
+            f"{component} model {model.model_id!r} image_{operation}=unsupported; "
+            f"source={capability.source}:{capability.source_ref}."
+        )
+    return status
+
+
+def validate_image_config_capability(args, model, *, component, operations):
+    """Check each actual component operation when image input is enabled."""
+    if not getattr(getattr(getattr(args, "data", None), "media", None), "enabled", False):
+        return {}
+    return {operation: validate_image_operation(model, operation, component=component)
+            for operation in operations}
 
 
 class CapabilityRegistry:
@@ -119,7 +231,63 @@ class CapabilityRegistry:
             raise ValueError("ttl_seconds must be positive.")
         self.ttl_seconds = ttl_seconds
         self._cache: dict[int, tuple[Any, CapabilitySnapshot]] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._scopes = {}
+        self._image_evidence = {}
+
+    def set_image_evidence(self, service, evidence):
+        """Attach reviewed facts to this exact session, never to a global ID.
+
+        Records expire independently of the 60-second discovery cache. Current
+        SDK responses carry no image fields; future explicit service fields
+        must first be converted to records by a verified schema adapter.
+        """
+        records = tuple(evidence)
+        if any(not isinstance(item, ImageCapabilityEvidence) for item in records):
+            raise TypeError("Expected ImageCapabilityEvidence records.")
+        with self._lock:
+            cached = self._cache.get(id(service))
+            response_scope = (
+                tuple(getattr(cached[1], name) for name in _SCOPE_FIELDS)
+                if cached is not None and cached[0]() is service else None
+            )
+            self._image_evidence[id(service)] = (
+                self._ref(service), _service_scope(service), records, response_scope,
+            )
+            self._prune()
+
+    def _with_image_evidence(self, service, snapshot):
+        with self._lock:
+            entry = self._image_evidence.get(id(service))
+            response_scope = tuple(getattr(snapshot, name) for name in _SCOPE_FIELDS)
+            if entry is not None and entry[0]() is service and entry[3] is None:
+                entry = (*entry[:3], response_scope)
+                self._image_evidence[id(service)] = entry
+        if entry is None or entry[0]() is not service or entry[1] != _service_scope(service):
+            return snapshot
+        if entry[3] != response_scope:
+            return snapshot
+        models = dict(snapshot.models)
+        groups = {}
+        for record in entry[2]:
+            if record.capability.effective_status == "unknown":
+                continue
+            if any(getattr(record, name) is not None and getattr(record, name) != (
+                getattr(snapshot, name) or _service_scope_field(service, name)
+            ) for name in _SCOPE_FIELDS):
+                continue
+            key = normalize_model_id(record.model_id)
+            groups.setdefault((key, record.operation), []).append(record.capability)
+        for (key, operation), facts in groups.items():
+            # A current service declaration outranks supplemental records.
+            candidates = [fact for fact in facts if fact.source == "server"] or facts
+            states = {fact.status for fact in candidates}
+            capability = candidates[-1] if len(states) == 1 else ImageCapability(
+                source="conflicting_evidence", source_ref=", ".join(f.source_ref for f in candidates)
+            )
+            model = models.get(key, ModelCapability(key))
+            models[key] = replace(model, **{"image_" + operation: capability})
+        return replace(snapshot, models=models)
 
     @staticmethod
     def _ref(value):
@@ -133,10 +301,11 @@ class CapabilityRegistry:
         now = time.monotonic()
         with self._lock:
             cached = self._cache.get(key)
-            if not refresh and cached is not None and cached[0]() is service:
+            if (not refresh and cached is not None and cached[0]() is service
+                    and self._scopes.get(key) == _service_scope(service)):
                 snapshot = cached[1]
                 if now - snapshot.fetched_at < self.ttl_seconds:
-                    return snapshot
+                    return self._with_image_evidence(service, snapshot)
         method = getattr(service, "get_server_capabilities_async", None)
         is_async = callable(method)
         if not is_async:
@@ -163,14 +332,17 @@ class CapabilityRegistry:
             return None
         with self._lock:
             self._cache[key] = (self._ref(service), snapshot)
+            self._scopes[key] = _service_scope(service)
             self._prune()
-        return snapshot
+        return self._with_image_evidence(service, snapshot)
 
     def invalidate(self, service: Any) -> None:
         with self._lock:
             entry = self._cache.get(id(service))
             if entry is not None and entry[0]() is service:
                 del self._cache[id(service)]
+                self._scopes.pop(id(service), None)
+            self._image_evidence.pop(id(service), None)
 
     def get_sync(self, service: Any, *, refresh: bool = False) -> CapabilitySnapshot | None:
         """Synchronous counterpart for existing synchronous trainer creation."""
@@ -178,9 +350,10 @@ class CapabilityRegistry:
         now = time.monotonic()
         with self._lock:
             cached = self._cache.get(key)
-            if not refresh and cached is not None and cached[0]() is service:
+            if (not refresh and cached is not None and cached[0]() is service
+                    and self._scopes.get(key) == _service_scope(service)):
                 if now - cached[1].fetched_at < self.ttl_seconds:
-                    return cached[1]
+                    return self._with_image_evidence(service, cached[1])
         method = getattr(service, "get_server_capabilities", None)
         if not callable(method):
             return None
@@ -196,14 +369,22 @@ class CapabilityRegistry:
             return None
         with self._lock:
             self._cache[key] = (self._ref(service), snapshot)
+            self._scopes[key] = _service_scope(service)
             self._prune()
-        return snapshot
+        return self._with_image_evidence(service, snapshot)
 
     def _prune(self):
         for key in [key for key, (ref, _) in self._cache.items() if ref() is None]:
             self._cache.pop(key, None)
+            self._scopes.pop(key, None)
         while len(self._cache) > 128:
-            self._cache.pop(next(iter(self._cache)))
+            key = next(iter(self._cache))
+            self._cache.pop(key)
+            self._scopes.pop(key, None)
+        for key in [key for key, (ref, *_) in self._image_evidence.items() if ref() is None]:
+            self._image_evidence.pop(key, None)
+        while len(self._image_evidence) > 128:
+            self._image_evidence.pop(next(iter(self._image_evidence)))
 
 
 CAPABILITIES = CapabilityRegistry()
@@ -359,8 +540,9 @@ async def validate_operation(service: Any, model_id: str, operation: str) -> Mod
     return model
 
 
-def validate_trainer_config_capability(args: Any, model: ModelCapability | None, model_id: str) -> None:
+def validate_trainer_config_capability(args: Any, model: ModelCapability | None, model_id: str, *, component="actor") -> None:
     """Validate configured sequence/generation budgets against live context."""
+    validate_image_config_capability(args, model, component=component, operations=("training",))
     if model is None:
         return
     data = getattr(args, "data", None)
@@ -763,6 +945,8 @@ __all__ = [
     "bind_service",
     "MAX_SAMPLES_PER_PROMPT", "CapabilityRegistry", "CapabilitySnapshot",
     "ModelCapability", "OperationCapability", "normalize_capabilities",
+    "ImageCapability", "ImageCapabilityEvidence", "validate_image_operation",
+    "validate_image_config_capability",
     "normalize_model_id", "sampling_request_bytes", "validate_operation",
     "validate_operation_sync", "validate_samples_per_prompt", "validate_sampling_request",
     "validate_training_rank", "validate_client_request", "bind_created_client",

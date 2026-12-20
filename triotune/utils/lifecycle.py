@@ -449,6 +449,21 @@ class RunReporter:
             self._info("effective_stop", "one training data pass")
         self._info("batch_size", self.args.batch_size)
         self._training_fields()
+        artifact_metadata = getattr(self.artifacts, "metadata", None)
+        image_validation = (
+            artifact_metadata.get("image_validation", {})
+            if isinstance(artifact_metadata, Mapping)
+            else {}
+        )
+        if image_validation:
+            self._info("image_input_validation", "unverified")
+            for component, report in image_validation.items():
+                self._info(
+                    f"image_input_validation.{component}",
+                    f"server={report.get('server', 'unknown')}, "
+                    f"processor={report.get('processor', 'not_checked')}, "
+                    f"template={report.get('template', 'unverified')}",
+                )
 
         if self.agent_config is not None:
             limits = self.agent_config.limits

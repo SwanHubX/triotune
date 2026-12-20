@@ -28,6 +28,13 @@ triotune = "triotune.cli.main:cli_main"
 [project.optional-dependencies]
 dpo = ["torch>=2.3"]
 ppo = ["torch>=2.3"]
+vision = [
+    "Pillow>=10.0.1",
+    "httpx>=0.28.1,<1",
+    "transformers>=4.57.3",
+    "torch>=2.3",
+    "torchvision>=0.18",
+]
 tensorboard = [
     "tensorboard>=2.14,<3",
     "tensorboardX>=2.6,<3",

@@ -19,7 +19,9 @@ from typing import Any
 
 import yaml
 
-from ..api.cli_args import BaseTrainerConfig, SFTConfig
+from ..api.cli_args import (
+    BaseTrainerConfig, SFTConfig, _coerce_media_config, _normalize_template_inputs,
+)
 from ..utils.config import load_yaml_config
 from ..utils.output_paths import (
     run_state_directory, standalone_state_version, versioned_output,
@@ -238,6 +240,10 @@ def _resolve_file_paths(
     data = settings.get("data")
     if not isinstance(data, dict):
         return
+    if "media" in data:
+        # Reuse the public schema before touching paths; preview opens no media.
+        media = data["media"]
+        data["media"] = asdict(_coerce_media_config(media).resolved(directory))
     for path_field in ("dataset_info", "dataset_plugins"):
         paths = data.get(path_field)
         if isinstance(paths, str):
@@ -288,7 +294,13 @@ def load_settings(path: Path) -> dict[str, Any]:
     settings = load_yaml_config(path)
     if not isinstance(settings, dict):
         raise ValueError(f"Config {path} must contain a mapping.")
-    return deepcopy(settings)
+    settings = deepcopy(settings)
+    if any(name in settings for name in ("data", "rollout", "chat_template_kwargs", "template_name")):
+        data, rollout = _normalize_template_inputs(settings.get("data"), settings, settings.get("rollout"))
+        settings["data"] = data
+        if "rollout" in settings:
+            settings["rollout"] = rollout
+    return settings
 
 
 def normalize_pytrio_options(settings: dict[str, Any]) -> None:
@@ -306,9 +318,17 @@ def apply_overrides(settings: dict[str, Any], overrides: Sequence[str]) -> None:
     for override in overrides:
         key, separator, value = override.partition("=")
         route = PYTRIO_OPTION_ROUTES.get(key, key.split("."))
+        if route[0] in {"chat_template_kwargs", "template_name"}:
+            route = ["data", *route]
+        elif route[:2] == ["rollout", "chat_template_kwargs"]:
+            route = ["data", *route[1:]]
         if not separator or any(not part for part in route):
             raise ValueError(f"Expected --set SECTION.KEY=VALUE, got {override!r}.")
         _set_nested(settings, route, yaml.safe_load(value))
+        if route[:2] == ["data", "media"]:
+            settings["data"]["media"] = asdict(
+                _coerce_media_config(settings["data"]["media"]).resolved()
+            )
 
 
 def load_sft_settings(path: Path) -> dict[str, Any]:

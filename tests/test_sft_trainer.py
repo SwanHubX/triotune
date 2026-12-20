@@ -162,6 +162,33 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
     def trainer(self, **kwargs: object) -> SFTTrainer:
         return SFTTrainer("test-model", args=SFTConfig(**kwargs))
 
+    def test_unknown_image_support_preflights_local_adapter_before_client_creation(self) -> None:
+        events = []
+
+        def inspect(*args, **kwargs):
+            events.append("local-preflight")
+            return {
+                "server": "unknown",
+                "dependencies": "available",
+                "processor": "available_local",
+                "template": "unverified",
+                "status": "unverified",
+                "detail": "template check pending",
+            }
+
+        create = self.service.return_value.create_lora_training_client
+        create.side_effect = lambda **kwargs: (events.append("training-client"), self.client)[1]
+        with patch("triotune.trainer.sft_trainer.require_media_dependencies"), patch(
+            "triotune.trainer.sft_trainer.inspect_local_media_adapter", side_effect=inspect
+        ):
+            trainer = self.trainer(data={"media": {"enabled": True}})
+
+        self.assertEqual(events, ["local-preflight", "training-client"])
+        self.assertEqual(
+            trainer._artifacts.metadata["image_validation"]["actor"]["status"],
+            "unverified",
+        )
+
     def test_reporting_uses_configured_logging_interval(self) -> None:
         trainer = self.trainer(logging_steps=3)
         self.assertEqual(trainer._metrics_api._logging_steps, 3)
