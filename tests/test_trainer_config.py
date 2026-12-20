@@ -36,6 +36,80 @@ from triotune.trainer import (
 
 
 class TrainerConfigTests(unittest.TestCase):
+    def test_media_is_shared_strict_and_round_trips(self):
+        from types import MappingProxyType
+        from triotune.api import MediaConfig
+        from triotune.api.cli_args import DatasetSourcesConfig
+
+        source = MediaConfig(enabled=True, base_dir="./images", allow_remote=True)
+        for kind in (SFTConfig, DPOConfig, OPDConfig, PPOConfig):
+            with self.subTest(kind=kind.__name__):
+                config = kind(data={"media": source})
+                self.assertIsInstance(config.data.media, MediaConfig)
+                self.assertIsNot(config.data.media, source)
+                rebuilt = kind.from_modules(asdict(config))
+                self.assertEqual(asdict(rebuilt.data.media), asdict(source))
+                self.assertFalse(kind().data.media.enabled)
+                readonly = kind(data=MappingProxyType({
+                    "media": MappingProxyType({"enabled": True}),
+                }))
+                self.assertTrue(readonly.data.media.enabled)
+                for invalid in (False, [], {"enabled": 1}, {"allow_remote": "false"},
+                                {"base_dir": " "}, {"base_dir": 7}, {"other": 1},
+                                {"other": 1, 4: 2}):
+                    with self.subTest(invalid=invalid), self.assertRaisesRegex((TypeError, ValueError), "data.media"):
+                        kind.from_modules({"data": {"media": invalid}})
+        for algorithm in PPOConfig.ALGORITHMS:
+            config = PPOConfig.for_algorithm(algorithm, data={"media": {"enabled": True}})
+            self.assertIsInstance(config.data, DatasetSourcesConfig)
+            self.assertTrue(config.data.media.enabled)
+        damaged = MediaConfig()
+        damaged.enabled = "true"
+        with self.assertRaisesRegex(ValueError, "data.media.enabled"):
+            SFTConfig(data={"media": damaged})
+
+    def test_python_media_base_is_fixed_when_context_resolves_it(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from triotune.api import MediaConfig
+
+        with TemporaryDirectory() as directory:
+            media = MediaConfig(base_dir="images")
+            fixed = media.resolved(directory)
+            self.assertEqual(fixed.base_dir, str(Path(directory) / "images"))
+            self.assertEqual(media.base_dir, "images")
+            self.assertEqual(fixed.resolved("/tmp/elsewhere").base_dir, fixed.base_dir)
+            self.assertFalse(Path(fixed.base_dir).exists())
+
+    def test_shared_templates_keep_flat_and_typed_rollout_compatibility(self):
+        from triotune.api.cli_args import OPDRolloutConfig
+
+        options = {"enable_thinking": False}
+        for kind in (SFTConfig, DPOConfig, OPDConfig, PPOConfig):
+            with self.subTest(kind=kind.__name__):
+                config = kind(chat_template_kwargs=options)
+                self.assertEqual(config.data.chat_template_kwargs, options)
+                config.chat_template_kwargs = {"enable_thinking": True}
+                self.assertEqual(config.data.chat_template_kwargs, {"enable_thinking": True})
+                with self.assertRaisesRegex(ValueError, "Conflicting"):
+                    kind(data={"chat_template_kwargs": {}}, chat_template_kwargs=options)
+        for kind, rollout_type in ((PPOConfig, PPORolloutConfig), (OPDConfig, OPDRolloutConfig)):
+            rollout = rollout_type(chat_template_kwargs=options)
+            config = kind(rollout=rollout)
+            self.assertEqual(config.chat_template_kwargs, options)
+            self.assertNotIn("chat_template_kwargs", asdict(config)["rollout"])
+            config.rollout.chat_template_kwargs["extra"] = 1
+            self.assertEqual(config.data.chat_template_kwargs["extra"], 1)
+            self.assertEqual(rollout.chat_template_kwargs, options)
+            config.rollout.chat_template_kwargs = {"enable_thinking": True}
+            self.assertEqual(config.chat_template_kwargs, {"enable_thinking": True})
+            rebuilt = kind.from_modules(asdict(config))
+            self.assertEqual(rebuilt.chat_template_kwargs, config.chat_template_kwargs)
+            legacy = kind.from_modules({"rollout": {"chat_template_kwargs": options}})
+            self.assertEqual(legacy.data.chat_template_kwargs, options)
+            with self.assertRaisesRegex(ValueError, "Conflicting"):
+                kind(data={"chat_template_kwargs": {}}, rollout={"chat_template_kwargs": options})
+
     def test_algorithm_configs_inherit_common_controls_and_keep_defaults(self) -> None:
         expected = (
             (PPOConfig, 1, 1e-5, "trio-cookbook"),

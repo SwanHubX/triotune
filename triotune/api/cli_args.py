@@ -31,7 +31,7 @@ import re
 import warnings
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import InitVar, asdict, dataclass, field, fields
 from importlib.metadata import PackageNotFoundError, version
 from string import Formatter
 from typing import Any, ClassVar, Literal
@@ -193,6 +193,8 @@ def _module_values(
     if not isinstance(source, Mapping):
         return {}
     names = {item.name for item in fields(module_type)}
+    if issubclass(module_type, _RolloutTemplateCompatibility):
+        names.add("chat_template_kwargs")
     aliases = aliases or {}
     result = {}
     for key, value in source.items():
@@ -413,6 +415,106 @@ def _coerce_dataset_list(value: Any, *, name: str) -> list[DatasetConfig]:
 
 
 @dataclass(slots=True)
+class MediaConfig:
+    """Shared image-source policy; enabling it does not assert model support.
+
+    CLI file paths are resolved relative to the recipe. Python callers resolve
+    relative paths once with ``resolved`` when establishing a prepare context.
+    No image resources are opened while constructing this configuration.
+    """
+
+    enabled: bool = False
+    base_dir: str | None = None
+    allow_remote: bool = False
+
+    def __post_init__(self) -> None:
+        for name in ("enabled", "allow_remote"):
+            if type(getattr(self, name)) is not bool:
+                raise ValueError(f"data.media.{name} must be boolean.")
+        if self.base_dir is not None and (
+            not isinstance(self.base_dir, str) or not self.base_dir.strip()
+            or "://" in self.base_dir
+        ):
+            raise ValueError("data.media.base_dir must be a non-empty local path or None.")
+
+    def resolved(self, directory=None) -> MediaConfig:
+        """Return a copy with a fixed absolute base, without opening resources."""
+        from pathlib import Path
+
+        result = _coerce_media_config(self)
+        if result.base_dir is not None:
+            path = Path(result.base_dir).expanduser()
+            result.base_dir = str(((Path(directory) if directory is not None else Path.cwd()) / path).resolve())
+        return result
+
+
+def _coerce_media_config(value: Any) -> MediaConfig:
+    if isinstance(value, MediaConfig):
+        return MediaConfig(**asdict(value))
+    if value is None:
+        return MediaConfig()
+    if not isinstance(value, Mapping):
+        raise TypeError("data.media must be a MediaConfig or mapping.")
+    unknown = [key for key in value if key not in {"enabled", "base_dir", "allow_remote"}]
+    if unknown:
+        raise TypeError(f"Unknown data.media field(s): {', '.join(map(repr, unknown))}.")
+    return MediaConfig(**dict(value))
+
+
+class _RolloutTemplateCompatibility:
+    """Keep the old typed rollout argument outside canonical serialization."""
+
+    __slots__ = ("_template_options", "_template_data")
+
+    def _get_template_options(self):
+        owner = getattr(self, "_template_data", None)
+        return owner.chat_template_kwargs if owner is not None else self._template_options
+
+    def _set_template_options(self, value):
+        _chat_template_options(value, {"tokenize", "add_generation_prompt"})
+        owner = getattr(self, "_template_data", None)
+        if owner is None:
+            self._template_options = deepcopy(value)
+        else:
+            owner.chat_template_kwargs = deepcopy(value)
+
+    def _bind_template_data(self, data):
+        self._template_data = data
+
+
+def _normalize_template_inputs(data, legacy, rollout=None):
+    """Migrate old constructor paths before coercion, preserving caller inputs."""
+    if data is not None and not isinstance(data, (Mapping, DatasetSourcesConfig)):
+        raise TypeError("data must be a DatasetSourcesConfig or mapping.")
+    data = dict(data) if isinstance(data, Mapping) else deepcopy(data) if data is not None else {}
+    rollout = dict(rollout) if isinstance(rollout, Mapping) else deepcopy(rollout)
+    for name in ("template_name", "chat_template_kwargs"):
+        default = None if name == "template_name" else {}
+        present = name in data if isinstance(data, Mapping) else getattr(data, name) != default
+        value = data.get(name, default) if isinstance(data, Mapping) else getattr(data, name)
+        candidates = []
+        if name in legacy:
+            candidates.append((name, legacy.pop(name)))
+        if name == "chat_template_kwargs":
+            if isinstance(rollout, Mapping) and name in rollout:
+                candidates.append(("rollout." + name, rollout.pop(name)))
+            elif isinstance(rollout, _RolloutTemplateCompatibility) and rollout.chat_template_kwargs:
+                candidates.append(("rollout." + name, rollout.chat_template_kwargs))
+        source = "data." + name
+        for other_source, other_value in candidates:
+            if present and value != other_value:
+                raise ValueError(f"Conflicting {source} and {other_source}.")
+            present, value, source = True, other_value, other_source
+        if present:
+            if isinstance(data, Mapping):
+                data = dict(data)
+                data[name] = deepcopy(value)
+            else:
+                setattr(data, name, deepcopy(value))
+    return data, rollout
+
+
+@dataclass(slots=True)
 class DatasetSourcesConfig:
     """Describe train, validation and test sources shared by all algorithms."""
 
@@ -426,8 +528,16 @@ class DatasetSourcesConfig:
     dataset_seed: int = 42
     dataset_strict: bool = True
     dataset_columns: dict[str, str] = field(default_factory=dict)
+    media: MediaConfig = field(default_factory=MediaConfig)
+    template_name: str | None = None
+    chat_template_kwargs: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        self.media = _coerce_media_config(self.media)
+        if self.template_name is not None and self.template_name != "qwen4_moe":
+            raise ValueError("template_name must be 'qwen4_moe' or None.")
+        _chat_template_options(self.chat_template_kwargs, {"tokenize", "add_generation_prompt"})
+        self.chat_template_kwargs = deepcopy(self.chat_template_kwargs)
         self.train_dataset = _coerce_dataset_list(self.train_dataset, name="train_dataset")
         self.valid_dataset = _coerce_dataset_list(self.valid_dataset, name="valid_dataset")
         self.test_dataset = _coerce_dataset_list(self.test_dataset, name="test_dataset")
@@ -1476,7 +1586,7 @@ def _common_modules(settings: Mapping[str, Any]) -> dict[str, Any]:
 
 
 @dataclass(slots=True)
-class PPORolloutConfig:
+class PPORolloutConfig(_RolloutTemplateCompatibility):
     """Configure prompt rendering and on-policy completion sampling.
 
     Parameters:
@@ -1518,12 +1628,16 @@ class PPORolloutConfig:
     temperature: float = 1.0
     top_p: float = 1.0
     prompt_key: str = "messages"
-    chat_template_kwargs: dict[str, Any] = field(default_factory=dict)
+    chat_template_kwargs: InitVar[dict[str, Any] | None] = None
     async_rollouts: bool | None = None
     rollout_prefetch_capacity: int | None = None
     max_policy_staleness: int | None = None
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, chat_template_kwargs=None) -> None:
+        if chat_template_kwargs is not None:
+            self._set_template_options(chat_template_kwargs)
+        elif not hasattr(self, "_template_options"):
+            self._set_template_options({})
         _integer("num_generations", self.num_generations, minimum=1)
         validate_samples_per_prompt(self.num_generations)
         _integer("max_tokens", self.max_tokens, minimum=1)
@@ -1552,6 +1666,13 @@ class PPORolloutConfig:
             _integer(
                 "rollout.max_policy_staleness", self.max_policy_staleness, minimum=0
             )
+
+
+# Installed after dataclass generation so the InitVar default remains None.
+PPORolloutConfig.chat_template_kwargs = property(
+    _RolloutTemplateCompatibility._get_template_options,
+    _RolloutTemplateCompatibility._set_template_options,
+)
 
 
 @dataclass(slots=True)
@@ -1911,7 +2032,6 @@ class PPOConfig(BaseTrainerConfig):
         "temperature": ("rollout", "temperature"),
         "top_p": ("rollout", "top_p"),
         "prompt_key": ("rollout", "prompt_key"),
-        "chat_template_kwargs": ("rollout", "chat_template_kwargs"),
         "async_rollouts": ("rollout", "async_rollouts"),
         "rollout_prefetch_capacity": ("rollout", "rollout_prefetch_capacity"),
         "max_policy_staleness": ("rollout", "max_policy_staleness"),
@@ -1925,6 +2045,8 @@ class PPOConfig(BaseTrainerConfig):
         "critic_eps_clip": ("critic", "eps_clip"),
         "critic_n_minibatches": ("critic", "n_minibatches"),
         "critic_update_epochs": ("critic", "update_epochs"),
+        "chat_template_kwargs": ("data", "chat_template_kwargs"),
+        "template_name": ("data", "template_name"),
     }
 
     def __init__(
@@ -1949,6 +2071,7 @@ class PPOConfig(BaseTrainerConfig):
         algorithm_name="ppo-family",
         **legacy: Any,
     ) -> None:
+        data, rollout = _normalize_template_inputs(data, legacy, rollout)
         data = _coerce_data_config(
             data,
             DatasetSourcesConfig,
@@ -1980,6 +2103,7 @@ class PPOConfig(BaseTrainerConfig):
         self._apply_legacy(common_legacy)
         object.__setattr__(self, "data", data)
         object.__setattr__(self, "rollout", _coerce_module(rollout, PPORolloutConfig))
+        self.rollout._bind_template_data(self.data)
         object.__setattr__(self, "actor", _coerce_module(actor, PPOActorConfig))
         object.__setattr__(
             self,
@@ -2247,7 +2371,6 @@ class DPODataConfig(DatasetSourcesConfig):
     max_length: int | None = 1024
     prompt_key: str = "messages"
     add_eos_token: bool = True
-    chat_template_kwargs: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         DatasetSourcesConfig.__post_init__(self)
@@ -2310,6 +2433,8 @@ class DPOConfig(BaseTrainerConfig):
             if item.name not in _DATASET_SOURCE_FIELD_NAMES
         },
         **{item.name: ("objective", item.name) for item in fields(DPOObjectiveConfig)},
+        "chat_template_kwargs": ("data", "chat_template_kwargs"),
+        "template_name": ("data", "template_name"),
     }
 
     def __init__(
@@ -2317,6 +2442,7 @@ class DPOConfig(BaseTrainerConfig):
         data=None, objective=None, training=None, optimizer=None, checkpoint=None,
         evaluation=None, reporting=None, output=None, pytrio=None, **legacy
     ):
+        data, _ = _normalize_template_inputs(data, legacy)
         data = _coerce_data_config(
             data,
             DPODataConfig,
@@ -2416,8 +2542,6 @@ class SFTDataConfig(DatasetSourcesConfig):
     completion_only_loss: bool | None = None
     assistant_only_loss: bool = False
     add_eos_token: bool = True
-    chat_template_kwargs: dict[str, Any] = field(default_factory=dict)
-    template_name: str | None = None
 
     def __post_init__(self) -> None:
         DatasetSourcesConfig.__post_init__(self)
@@ -2490,6 +2614,8 @@ class SFTConfig(BaseTrainerConfig):
             if item.name not in _DATASET_SOURCE_FIELD_NAMES
         },
         **{item.name: ("execution", item.name) for item in fields(SFTExecutionConfig)},
+        "chat_template_kwargs": ("data", "chat_template_kwargs"),
+        "template_name": ("data", "template_name"),
     }
 
     def __init__(
@@ -2497,6 +2623,7 @@ class SFTConfig(BaseTrainerConfig):
         execution=None, training=None, optimizer=None, checkpoint=None,
         evaluation=None, reporting=None, output=None, pytrio=None, **legacy
     ):
+        data, _ = _normalize_template_inputs(data, legacy)
         data = _coerce_data_config(
             data,
             SFTDataConfig,
@@ -2551,7 +2678,7 @@ class SFTConfig(BaseTrainerConfig):
 
 
 @dataclass(slots=True)
-class OPDRolloutConfig:
+class OPDRolloutConfig(_RolloutTemplateCompatibility):
     """Configure student sampling, sequence limits and prompt rendering.
 
     Parameters:
@@ -2579,10 +2706,14 @@ class OPDRolloutConfig:
     max_length: int | None = 2048
     prompt_key: str = "messages"
     add_generation_prompt: bool = True
-    chat_template_kwargs: dict[str, Any] = field(default_factory=dict)
+    chat_template_kwargs: InitVar[dict[str, Any] | None] = None
     stop: list[str] | None = None
 
-    def __post_init__(self) -> None:
+    def __post_init__(self, chat_template_kwargs=None) -> None:
+        if chat_template_kwargs is not None:
+            self._set_template_options(chat_template_kwargs)
+        elif not hasattr(self, "_template_options"):
+            self._set_template_options({})
         _integer("num_generations", self.num_generations, minimum=1)
         validate_samples_per_prompt(self.num_generations)
         _integer("max_completion_length", self.max_completion_length, minimum=1)
@@ -2600,6 +2731,13 @@ class OPDRolloutConfig:
             or any(not isinstance(value, str) or not value for value in self.stop)
         ):
             raise ValueError("stop must be a non-empty list of non-empty strings or None.")
+
+
+# Installed after dataclass generation so the InitVar default remains None.
+OPDRolloutConfig.chat_template_kwargs = property(
+    _RolloutTemplateCompatibility._get_template_options,
+    _RolloutTemplateCompatibility._set_template_options,
+)
 
 
 @dataclass(slots=True)
@@ -2685,6 +2823,8 @@ class OPDConfig(BaseTrainerConfig):
         **{item.name: ("rollout", item.name) for item in fields(OPDRolloutConfig)},
         **{item.name: ("execution", item.name) for item in fields(OPDExecutionConfig)},
         **{item.name: ("objective", item.name) for item in fields(OPDObjectiveConfig)},
+        "chat_template_kwargs": ("data", "chat_template_kwargs"),
+        "template_name": ("data", "template_name"),
     }
 
     def __init__(
@@ -2692,6 +2832,7 @@ class OPDConfig(BaseTrainerConfig):
         data=None, rollout=None, execution=None, objective=None, training=None, optimizer=None,
         checkpoint=None, evaluation=None, reporting=None, output=None, pytrio=None, **legacy
     ):
+        data, rollout = _normalize_template_inputs(data, legacy, rollout)
         data = _coerce_data_config(
             data,
             DatasetSourcesConfig,
@@ -2713,6 +2854,7 @@ class OPDConfig(BaseTrainerConfig):
         )
         object.__setattr__(self, "data", data)
         object.__setattr__(self, "rollout", _coerce_module(rollout, OPDRolloutConfig))
+        self.rollout._bind_template_data(self.data)
         object.__setattr__(self, "execution", _coerce_module(execution, OPDExecutionConfig))
         object.__setattr__(self, "objective", _coerce_module(objective, OPDObjectiveConfig))
         self._apply_legacy(legacy)
@@ -2774,6 +2916,7 @@ __all__ = [
     "DatasetSourcesConfig",
     "EvaluationConfig",
     "ModelConfig",
+    "MediaConfig",
     "NormConfig",
     "OPDConfig",
     "OPDExecutionConfig",

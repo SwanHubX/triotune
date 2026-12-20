@@ -4173,6 +4173,25 @@ wheels = [
 ]
 
 [[package]]
+name = "torchvision"
+version = "0.29.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy", version = "2.2.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "numpy", version = "2.4.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.11.*'" },
+    { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "torch" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/60/ec/ce97c46e5322b588b95be388f2c21878d014ca20838478e7aab59edd128a/torchvision-0.29.2-py3-none-macosx_14_0_arm64.whl", hash = "sha256:d412494ff011f24c884a3cffd33eba1cb45a0299d4e26c1e175113f9d3b3ebc7", size = 1823414, upload-time = "2026-10-28T15:21:31.892Z" },
+    { url = "https://files.pythonhosted.org/packages/30/7a/414f8188d01925491f74d8d125fe00e9c2354b6f0ede21c07737c2619ea4/torchvision-0.29.2-py3-none-manylinux_2_28_aarch64.whl", hash = "sha256:a47f8f586df22d9e8e436854f9f613448e36788af8fb2e0eba91516034df2189", size = 7739265, upload-time = "2026-10-28T15:21:33.018Z" },
+    { url = "https://files.pythonhosted.org/packages/92/74/699d28bed7453dbe40b09d37aab8f6cd75f19a77a77d5ab4588a4f3239e7/torchvision-0.29.2-py3-none-manylinux_2_28_x86_64.whl", hash = "sha256:0875f7a23bd298813240f716c56df44ce72ddb45146589442a38edd0e1f59637", size = 7585493, upload-time = "2026-10-28T15:21:34.372Z" },
+    { url = "https://files.pythonhosted.org/packages/cf/9a/a728c3af061bff5e0c8a8389b6dfe99646f8290a2f6a5f8fb624a0c15b92/torchvision-0.29.2-py3-none-win_amd64.whl", hash = "sha256:5812c312d4401c3587a045fa4c6228d982ebc4faa9b472275d11afe5852e24f9", size = 1379121, upload-time = "2026-10-28T15:21:30.558Z" },
+]
+
+[[package]]
 name = "tqdm"
 version = "4.70.1"
 source = { registry = "https://pypi.org/simple" }
@@ -4256,6 +4275,14 @@ tensorboard = [
     { name = "tensorboard" },
     { name = "tensorboardx" },
 ]
+vision = [
+    { name = "httpx" },
+    { name = "pillow", version = "12.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "pillow", version = "13.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "torch" },
+    { name = "torchvision" },
+    { name = "transformers" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -4263,6 +4290,7 @@ requires-dist = [
     { name = "datasets", specifier = "==5.0.1" },
     { name = "exceptiongroup", marker = "python_full_version < '3.11'", specifier = "==1.3.2" },
     { name = "fastapi", marker = "extra == 'openai-proxy'", specifier = ">=0.100" },
+    { name = "httpx", marker = "extra == 'vision'", specifier = ">=0.28.1,<1" },
     { name = "lark", marker = "extra == 'revisql'" },
     { name = "mo-sql-parsing", marker = "extra == 'revisql'", specifier = "==8.205.22260" },
     { name = "modelscope-hub", specifier = ">=0.4.2,<0.5" },
@@ -4274,6 +4302,7 @@ requires-dist = [
     { name = "openai", marker = "extra == 'openai-proxy'", specifier = ">=1.66,<3" },
     { name = "ordered-set", marker = "extra == 'revisql'" },
     { name = "packaging", specifier = ">=20" },
+    { name = "pillow", marker = "extra == 'vision'", specifier = ">=10.0.1" },
     { name = "prettytable", marker = "extra == 'revisql'" },
     { name = "pytrio", specifier = ">=0.2.9" },
     { name = "pyyaml", specifier = "==6.0.3" },
@@ -4285,12 +4314,15 @@ requires-dist = [
     { name = "tomli", marker = "python_full_version < '3.11'", specifier = "==2.3.0" },
     { name = "torch", marker = "extra == 'dpo'", specifier = ">=2.3" },
     { name = "torch", marker = "extra == 'ppo'", specifier = ">=2.3" },
+    { name = "torch", marker = "extra == 'vision'", specifier = ">=2.3" },
+    { name = "torchvision", marker = "extra == 'vision'", specifier = ">=0.18" },
     { name = "tqdm", specifier = "==4.70.1" },
+    { name = "transformers", marker = "extra == 'vision'", specifier = ">=4.57.3" },
     { name = "ujson", marker = "extra == 'revisql'" },
     { name = "xgrammar", specifier = ">=0.2.9" },
     { name = "z3-solver", marker = "extra == 'revisql'", specifier = "==4.13.0.0" },
 ]
-provides-extras = ["dpo", "ppo", "tensorboard", "openai", "openai-proxy", "revisql"]
+provides-extras = ["dpo", "ppo", "vision", "tensorboard", "openai", "openai-proxy", "revisql"]
 
 [[package]]
 name = "triton"

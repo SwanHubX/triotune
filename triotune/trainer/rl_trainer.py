@@ -26,6 +26,7 @@ from tqdm import tqdm
 from ..api.cli_args import PPOConfig
 from ..api.client_api import call_async
 from ..api.tokenizer_api import cache_tokenizer_size, load_tokenizer
+from ..api.capabilities import validate_operation, validate_image_config_capability
 from ..dataset import dataset_provenance_metadata
 from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, training_limit
@@ -293,6 +294,18 @@ class PPOTrainer:
         self.args.validate_minibatches()
         if self._actor is not None:
             return
+
+        if self.args.data.media.enabled:
+            if self._service is None:
+                self._service = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
+            roles = [("actor", self.model, "training", ("training", "sampling"))]
+            if self._owns_critic:
+                roles.append(("critic", self.model, "training", ("training", "scoring")))
+            if self.args.kl_ctl or self.args.reference_kl_coef:
+                roles.append(("reference", self.reference_model or self.model, "sampling", ("scoring",)))
+            for component, model_id, transport, operations in roles:
+                capability = await validate_operation(self._service, model_id, transport)
+                validate_image_config_capability(self.args, capability, component=component, operations=operations)
 
         # Create the actor client and tokenizer lazily so construction remains
         # side-effect free for configuration and dependency-injection tests.

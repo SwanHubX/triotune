@@ -25,6 +25,107 @@ from triotune.utils.cli.policy_config import SamplingConfig
 
 
 class CapabilityNormalizationTests(unittest.TestCase):
+    def test_image_support_is_unknown_for_current_sdk_and_custom_models(self):
+        from triotune.api.capabilities import validate_image_operation
+
+        for model_id in ("Qwen/Qwen3.5-4B", "custom/private-vision:256k"):
+            snapshot = normalize_capabilities({"supported_models": [{
+                "model_name": model_id, "training": {"available": True},
+                "sampling": {"available": True},
+                # Unverified field names must not be interpreted as SDK facts.
+                "modalities": {"training": True},
+            }]})
+            model = snapshot.model(model_id)
+            for operation in ("training", "sampling", "scoring"):
+                self.assertEqual(validate_image_operation(model, operation, component="actor"), "unknown")
+            self.assertEqual(validate_image_operation(None, "training", component="student"), "unknown")
+
+    def test_image_evidence_is_operation_and_session_scoped_and_expires(self):
+        from unittest.mock import patch
+        from triotune.api import ImageCapability, ImageCapabilityEvidence
+        from triotune.api.capabilities import validate_image_operation
+
+        class Service:
+            workspace_id = "workspace-A"
+            deployment_id = "deployment-64k"
+            service_version = "v1"
+            calls = 0
+
+            def get_server_capabilities(self):
+                self.calls += 1
+                return {"supported_models": [{"model_name": "custom/model"}]}
+
+        registry = CapabilityRegistry()
+        service, other_service = Service(), Service()
+        evidence = ImageCapabilityEvidence(
+            "custom/model", "training",
+            ImageCapability("unsupported", "deployment_doc", "deployment-report", 110, "report-v1"),
+            workspace_id="workspace-A", deployment_id="deployment-64k", service_version="v1",
+        )
+        registry.set_image_evidence(service, [evidence])
+        with patch("triotune.api.capabilities.time.time", return_value=100):
+            model = registry.get_sync(service).model("custom/model")
+            self.assertEqual(validate_image_operation(model, "sampling", component="actor"), "unknown")
+            with self.assertRaisesRegex(ValueError, "teacher.*image_training=unsupported.*deployment-report"):
+                validate_image_operation(model, "training", component="teacher")
+            self.assertEqual(registry.get_sync(other_service).model("custom/model").image_training.status, "unknown")
+            service.workspace_id = "workspace-B"
+            self.assertEqual(registry.get_sync(service).model("custom/model").image_training.status, "unknown")
+            self.assertEqual(service.calls, 2)
+            service.workspace_id = "workspace-A"
+            service.deployment_id = "deployment-256k"
+            self.assertEqual(registry.get_sync(service).model("custom/model").image_training.status, "unknown")
+        service.deployment_id = "deployment-64k"
+        with patch("triotune.api.capabilities.time.time", return_value=111):
+            self.assertEqual(registry.get_sync(service).model("custom/model").image_training.status, "unknown")
+            # A previously returned snapshot cannot keep expired facts live.
+            self.assertEqual(validate_image_operation(model, "training", component="actor"), "unknown")
+
+    def test_image_conflicts_and_unknown_roles_do_not_trigger_paid_probes(self):
+        import asyncio
+        from unittest.mock import patch
+        from triotune.api import ImageCapability, ImageCapabilityEvidence
+        from triotune.api.capabilities import validate_image_config_capability
+
+        class Service:
+            def get_server_capabilities(self):
+                return {"supported_models": [{"model_name": "m", "training": {"available": True}}]}
+
+        registry, service = CapabilityRegistry(), Service()
+        records = [ImageCapabilityEvidence("m", "scoring", ImageCapability(
+            status, "validation", source, 200, "v1"
+        )) for status, source in (("supported", "report-1"), ("unsupported", "report-2"))]
+        registry.set_image_evidence(service, records)
+        with patch("triotune.api.capabilities.time.time", return_value=100):
+            model = asyncio.run(registry.get(service)).model("m")
+            self.assertEqual(model.image_scoring.status, "unknown")
+            self.assertEqual(model.image_scoring.source, "conflicting_evidence")
+            registry.set_image_evidence(service, records[1:])
+            model = registry.get_sync(service).model("m")
+            for component in ("actor", "student", "teacher:one", "teacher:two", "reference", "critic"):
+                with self.subTest(component=component):
+                    self.assertEqual(validate_image_config_capability(
+                        SFTConfig(), model, component=component, operations=("scoring",)), {})
+                    with self.assertRaisesRegex(ValueError, component + ".*image_scoring"):
+                        validate_image_config_capability(SFTConfig(data={"media": {"enabled": True}}),
+                                                        model, component=component, operations=("scoring",))
+                    self.assertEqual(validate_image_config_capability(
+                        SFTConfig(data={"media": {"enabled": True}}), model,
+                        component=component, operations=("training",)), {"training": "unknown"})
+
+    def test_image_enabled_trainer_rejects_only_explicit_training_denial(self):
+        from triotune.api import ImageCapability
+        from triotune.api.capabilities import ModelCapability
+
+        model = ModelCapability("custom/vision", image_training=ImageCapability(
+            "unsupported", "validation", "real-training-report"
+        ))
+        validate_trainer_config_capability(SFTConfig(), model, model.model_id)
+        with self.assertRaisesRegex(ValueError, "critic.*image_training=unsupported"):
+            validate_trainer_config_capability(SFTConfig(data={"media": {"enabled": True}}),
+                                              model, model.model_id, component="critic")
+        validate_trainer_config_capability(SFTConfig(data={"media": {"enabled": True}}), None, "unlisted/custom")
+
     def test_normalizes_models_and_keeps_empty_fields_unknown(self):
         snapshot = normalize_capabilities({
             "supported_models": [{

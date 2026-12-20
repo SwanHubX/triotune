@@ -15,6 +15,64 @@ from triotune.cli.main import build_parser, main
 
 
 class CLIConfigTests(unittest.TestCase):
+    def test_media_preview_resolves_paths_without_resources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "vision.yaml"
+            config.write_text(
+                "model: {name: custom/vision-deployment}\n"
+                "teacher: {name: custom/teacher}\n"
+                "data: {media: {enabled: true, base_dir: ./images}}\n",
+                encoding="utf-8",
+            )
+            # SFT has no teacher section; OPD requires it. Write per-entry files.
+            for command in (["sft"], ["rl", "train", "--algorithm", "dpo"],
+                            ["rl", "train", "--algorithm", "opd"],
+                            ["rl", "train", "--algorithm", "grpo"],
+                            ["agent", "train", "--algorithm", "grpo"]):
+                recipe = yaml.safe_load(config.read_text())
+                if "opd" not in command:
+                    recipe.pop("teacher")
+                if command[0] == "agent":
+                    recipe["workflow"] = {"factory": "tests.vision_fixture:workflow"}
+                elif "grpo" in command:
+                    recipe["reward"] = {"factory": "tests.vision_fixture:reward"}
+                recipe_file = root / "entry.yaml"
+                recipe_file.write_text(yaml.safe_dump(recipe), encoding="utf-8")
+                stdout = io.StringIO()
+                with self.subTest(command=command), patch("pytrio.ServiceClient") as service, \
+                     patch("triotune.cli.sft.SFTTrainer") as trainer, \
+                     patch("httpx.Client.request") as http, \
+                     patch("pytrio.TrainingClient.get_image_processor") as processor, \
+                     contextlib.redirect_stdout(stdout):
+                    self.assertEqual(main([*command, "--config", str(recipe_file), "--print-config"]), 0)
+                rendered = yaml.safe_load(stdout.getvalue())
+                self.assertEqual(rendered["data"]["media"], {
+                    "enabled": True, "base_dir": str(root / "images"), "allow_remote": False,
+                })
+                service.assert_not_called()
+                trainer.assert_not_called()
+                http.assert_not_called()
+                processor.assert_not_called()
+            self.assertFalse((root / "images").exists())
+
+    def test_media_and_template_overrides_keep_source_precedence(self):
+        from triotune.cli.config import apply_overrides, load_sft_settings
+
+        with tempfile.TemporaryDirectory() as directory:
+            recipe = Path(directory) / "recipe.yaml"
+            recipe.write_text(
+                "data: {media: {base_dir: ./file-images}}\n"
+                "rollout: {chat_template_kwargs: {enable_thinking: false}}\n",
+                encoding="utf-8",
+            )
+            settings = load_sft_settings(recipe)
+            apply_overrides(settings, ["data.media.base_dir=./cli-images",
+                                      "rollout.chat_template_kwargs.enable_thinking=true"])
+            self.assertEqual(settings["data"]["media"]["base_dir"], str(Path.cwd() / "cli-images"))
+            self.assertTrue(settings["data"]["chat_template_kwargs"]["enable_thinking"])
+            self.assertNotIn("chat_template_kwargs", settings["rollout"])
+
     def test_sft_yaml_output_and_state_paths_follow_config_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

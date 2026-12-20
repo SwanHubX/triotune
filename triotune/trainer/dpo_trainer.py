@@ -18,7 +18,9 @@ from tqdm import tqdm
 
 from ..api.cli_args import DPOConfig
 from ..api.client_api import call, call_async, optimizer_params
-from ..api.capabilities import partition_sampling_requests, validate_operation_sync
+from ..api.capabilities import (
+    partition_sampling_requests, validate_operation_sync, validate_image_config_capability,
+)
 from ..api.tokenizer_api import load_tokenizer
 from ..dataset import (
     PreferenceExample,
@@ -123,6 +125,13 @@ class DPOTrainer:
         )
         with self._artifacts.preparing():
             self._service_client = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
+            if self.args.data.media.enabled:
+                for component, model_id, transport, operations in (
+                    ("policy", self.model, "training", ("training",)),
+                    ("reference", self.ref_model, "sampling", ("scoring",)),
+                ):
+                    capability = validate_operation_sync(self._service_client, model_id, transport)
+                    validate_image_config_capability(self.args, capability, component=component, operations=operations)
             self._training_client = self._checkpoint.create_client(self._service_client,
                 base_model=self.model, rank=lora_rank, seed=self.args.seed
             )
