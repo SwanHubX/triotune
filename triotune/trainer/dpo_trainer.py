@@ -127,11 +127,21 @@ class DPOTrainer:
             self._service_client = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
             if self.args.data.media.enabled:
                 for component, model_id, transport, operations in (
-                    ("policy", self.model, "training", ("training",)),
+                    (
+                        "policy",
+                        self.model,
+                        "training",
+                        ("training", "scoring", "sampling"),
+                    ),
                     ("reference", self.ref_model, "sampling", ("scoring",)),
                 ):
                     capability = validate_operation_sync(self._service_client, model_id, transport)
-                    validate_image_config_capability(self.args, capability, component=component, operations=operations)
+                    validate_image_config_capability(
+                        self.args,
+                        capability,
+                        component=component,
+                        operations=operations,
+                    )
             self._training_client = self._checkpoint.create_client(self._service_client,
                 base_model=self.model, rank=lora_rank, seed=self.args.seed
             )

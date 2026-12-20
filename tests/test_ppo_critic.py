@@ -8,7 +8,7 @@ import threading
 import unittest
 from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import numpy as np
 import swanlab
@@ -194,6 +194,40 @@ class CriticLossTests(unittest.TestCase):
 
 
 class PPOCriticTests(unittest.IsolatedAsyncioTestCase):
+    async def test_injected_critic_image_scoring_is_checked_before_actor_creation(self):
+        from triotune.api.capabilities import ImageCapability, ModelCapability
+
+        class ExternalCritic:
+            async def compute_values(self, trajectories):
+                return []
+
+            async def update(self, trajectories, returns, masks, *, partitions):
+                return {}
+
+        config = PPOConfig(
+            data={"media": {"enabled": True}},
+            use_critic=True,
+        )
+        trainer = PPOTrainer(
+            "test-model", config, critic=ExternalCritic(), service_client=Service()
+        )
+        trainer._checkpoint.create_client_async = AsyncMock()
+        capability = ModelCapability(
+            "test-model",
+            image_scoring=ImageCapability(
+                "unsupported", "validation", "critic-scoring-report"
+            ),
+        )
+        with patch(
+            "triotune.trainer.rl_trainer.validate_operation",
+            new=AsyncMock(return_value=capability),
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "critic.*image_scoring=unsupported.*critic-scoring-report"
+            ):
+                await trainer.initialize()
+        trainer._checkpoint.create_client_async.assert_not_awaited()
+
     async def test_actor_reporter_finishes_on_main_thread(self):
         run = Mock()
 

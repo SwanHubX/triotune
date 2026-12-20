@@ -299,7 +299,7 @@ class PPOTrainer:
             if self._service is None:
                 self._service = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
             roles = [("actor", self.model, "training", ("training", "sampling"))]
-            if self._owns_critic:
+            if self.args.use_critic:
                 roles.append(("critic", self.model, "training", ("training", "scoring")))
             if self.args.kl_ctl or self.args.reference_kl_coef:
                 roles.append(("reference", self.reference_model or self.model, "sampling", ("scoring",)))

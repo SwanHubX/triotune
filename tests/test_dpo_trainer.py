@@ -213,6 +213,41 @@ class DPOTrainerTests(unittest.TestCase):
         config.setdefault("report_to", "swanlab")
         return DPOTrainer("test-model", args=DPOConfig(**config))
 
+    def test_policy_image_scoring_and_sampling_are_checked_before_client_creation(
+        self,
+    ) -> None:
+        from triotune.api.capabilities import ImageCapability, ModelCapability
+
+        for operation in ("scoring", "sampling"):
+            with self.subTest(operation=operation):
+                capability = ModelCapability(
+                    "test-model",
+                    **{
+                        "image_" + operation: ImageCapability(
+                            "unsupported", "validation", operation + "-report"
+                        )
+                    },
+                )
+                with patch(
+                    "triotune.trainer.dpo_trainer.validate_operation_sync",
+                    return_value=capability,
+                ), patch.object(
+                    self.service,
+                    "create_lora_training_client",
+                    wraps=self.service.create_lora_training_client,
+                ) as create_training:
+                    with self.assertRaisesRegex(
+                        ValueError, "policy.*image_" + operation + "=unsupported"
+                    ):
+                        DPOTrainer(
+                            "test-model",
+                            args=DPOConfig(
+                                data={"media": {"enabled": True}},
+                                report_to=None,
+                            ),
+                        )
+                create_training.assert_not_called()
+
     def test_epoch_target_replays_preference_pairs_in_sync_and_async_paths(self) -> None:
         rows = [
             {"messages": "P", "chosen": "A", "rejected": "B"},
