@@ -21,6 +21,7 @@ from tqdm import tqdm
 from ..api.cli_args import OPDConfig
 from ..api.client_api import call_async, optimizer_params
 from ..api.capabilities import validate_operation_sync, validate_image_config_capability
+from ..api.media import inspect_local_media_adapter, require_media_dependencies
 from ..api.tokenizer_api import load_tokenizer
 from ..dataset import dataset_provenance_metadata, prepare_prompt
 from ..utils.artifacts import RunArtifacts
@@ -478,12 +479,45 @@ class OPDTrainer:
         )
         with self._artifacts.preparing():
             self._service_client = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
+            image_validation = {}
             if self.args.data.media.enabled:
                 capability = validate_operation_sync(self._service_client, self.model, "training")
-                validate_image_config_capability(self.args, capability, component="student", operations=("training", "sampling"))
+                image_validation["student"] = validate_image_config_capability(
+                    self.args,
+                    capability,
+                    component="student",
+                    operations=("training", "sampling"),
+                )
                 for spec in self.teacher_specs:
                     capability = validate_operation_sync(self._service_client, spec.model, "sampling")
-                    validate_image_config_capability(self.args, capability, component=f"teacher:{spec.teacher_id}", operations=("scoring",))
+                    image_validation[f"teacher:{spec.teacher_id}"] = validate_image_config_capability(
+                        self.args,
+                        capability,
+                        component=f"teacher:{spec.teacher_id}",
+                        operations=("scoring",),
+                    )
+                if any("unknown" in operations.values() for operations in image_validation.values()):
+                    require_media_dependencies(component="student")
+                    model_by_component = {"student": self.model}
+                    model_by_component.update({
+                        f"teacher:{spec.teacher_id}": spec.model
+                        for spec in self.teacher_specs
+                    })
+                    image_validation = {
+                        component: {
+                            "operations": operations,
+                            **inspect_local_media_adapter(
+                                model_by_component[component],
+                                component=component,
+                                template_name=self.args.data.template_name,
+                                trust_remote_code=getattr(
+                                    self.args.model, "trust_remote_code", None
+                                ),
+                            ),
+                        }
+                        for component, operations in image_validation.items()
+                        if "unknown" in operations.values()
+                    }
             self._training_client = self._checkpoint.create_client(
                 self._service_client,
                 base_model=self.model,
@@ -492,8 +526,10 @@ class OPDTrainer:
             )
             trust_remote_code = getattr(self.args.model, "trust_remote_code", None)
             self._tokenizer = load_tokenizer(self._training_client, trust_remote_code)
-            student_vocab = self._tokenizer.get_vocab()
+            if image_validation:
+                self._artifacts.metadata["image_validation"] = image_validation
             self._teacher_clients: dict[str, Any] = {}
+            student_vocab = self._tokenizer.get_vocab()
             for spec in self.teacher_specs:
                 validate_operation_sync(self._service_client, spec.model, "sampling")
                 client = self._service_client.create_sampling_client(

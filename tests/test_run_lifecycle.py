@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import json
 import tempfile
 import time
 import unittest
@@ -42,6 +43,16 @@ class RunLifecycleTests(unittest.TestCase):
                 lora_rank=8,
                 train_dataset=[],
                 eval_dataset=None,
+                metadata={
+                    "image_validation": {
+                        "actor": {
+                            "server": "unknown",
+                            "processor": "available_local",
+                            "template": "unverified",
+                            "status": "unverified",
+                        }
+                    }
+                },
             )
             paths = artifacts.start()
             reporter = RunReporter(
@@ -75,6 +86,10 @@ class RunLifecycleTests(unittest.TestCase):
                 "STEP loss=0.5000 step=1 step_tokens=42 total=2", log
             )
             self.assertIn("INFO status=success", log)
+            self.assertIn("image_input_validation: unverified", reporter.stream.getvalue())
+            self.assertIn('"image_validation"', paths.run.read_text(encoding="utf-8"))
+            result = json.loads(paths.result.read_text(encoding="utf-8"))
+            self.assertEqual(result["image_validation"]["actor"]["status"], "unverified")
             self.assertNotIn("private", log)
             self.assertIn(
                 "step 1/2 {'loss': 0.5000, 'step_tokens': 42}",

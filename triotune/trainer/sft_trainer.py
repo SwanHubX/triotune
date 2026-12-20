@@ -15,6 +15,8 @@ from tqdm import tqdm
 
 from ..api.cli_args import SFTConfig
 from ..api.client_api import optimizer_params, submit_async, wait_async
+from ..api.capabilities import validate_image_config_capability, validate_operation_sync
+from ..api.media import inspect_local_media_adapter, require_media_dependencies
 from ..api.loss_api import BuiltinPyTrioObjective, LossSpec, SupervisedLossInput
 from ..api.tokenizer_api import load_tokenizer
 from ..dataset import SupervisedExample, dataset_provenance_metadata, prepare_sft
@@ -134,8 +136,30 @@ class SFTTrainer:
             eval_dataset=self.eval_dataset,
         )
         with self._artifacts.preparing():
+            service = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
+            image_statuses = {}
+            if self.args.data.media.enabled:
+                capability = validate_operation_sync(service, self.model, "training")
+                image_statuses = validate_image_config_capability(
+                    self.args, capability, component="actor", operations=("training",)
+                )
+                if "unknown" in image_statuses.values():
+                    require_media_dependencies(component="actor")
+                    self._artifacts.metadata["image_validation"] = {
+                        "actor": {
+                            "operations": image_statuses,
+                            **inspect_local_media_adapter(
+                                self.model,
+                                component="actor",
+                                template_name=self.args.data.template_name,
+                                trust_remote_code=getattr(
+                                    self.args.model, "trust_remote_code", None
+                                ),
+                            ),
+                        }
+                    }
             self._client = self._checkpoint.create_client(
-                trio.ServiceClient(**self._checkpoint.config.session_kwargs()),
+                service,
                 base_model=self.model, rank=lora_rank, seed=self.args.seed,
             )
             trust_remote_code = getattr(self.args.model, "trust_remote_code", None)

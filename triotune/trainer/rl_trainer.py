@@ -27,6 +27,7 @@ from ..api.cli_args import PPOConfig
 from ..api.client_api import call_async
 from ..api.tokenizer_api import cache_tokenizer_size, load_tokenizer
 from ..api.capabilities import validate_operation, validate_image_config_capability
+from ..api.media import inspect_local_media_adapter, require_media_dependencies
 from ..dataset import dataset_provenance_metadata
 from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import TrainingCheckpoint, save_checkpoint_async, training_limit
@@ -295,6 +296,7 @@ class PPOTrainer:
         if self._actor is not None:
             return
 
+        image_validation = {}
         if self.args.data.media.enabled:
             if self._service is None:
                 self._service = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
@@ -305,7 +307,33 @@ class PPOTrainer:
                 roles.append(("reference", self.reference_model or self.model, "sampling", ("scoring",)))
             for component, model_id, transport, operations in roles:
                 capability = await validate_operation(self._service, model_id, transport)
-                validate_image_config_capability(self.args, capability, component=component, operations=operations)
+                image_validation[component] = validate_image_config_capability(
+                    self.args,
+                    capability,
+                    component=component,
+                    operations=operations,
+                )
+            if any("unknown" in operations.values() for operations in image_validation.values()):
+                require_media_dependencies(component="actor")
+                unknown_validation = {}
+                for component, model_id, _, _ in roles:
+                    operations = image_validation[component]
+                    if "unknown" not in operations.values():
+                        continue
+                    report = await asyncio.to_thread(
+                        inspect_local_media_adapter,
+                        model_id,
+                        component=component,
+                        template_name=self.args.data.template_name,
+                        trust_remote_code=getattr(
+                            self.args.model, "trust_remote_code", None
+                        ),
+                    )
+                    unknown_validation[component] = {
+                        "operations": operations,
+                        **report,
+                    }
+                image_validation = unknown_validation
 
         # Create the actor client and tokenizer lazily so construction remains
         # side-effect free for configuration and dependency-injection tests.
@@ -326,6 +354,8 @@ class PPOTrainer:
                 self._tokenizer = await asyncio.to_thread(
                     load_tokenizer, self._client, trust_remote_code
                 )
+            if image_validation:
+                self._artifacts.metadata["image_validation"] = image_validation
             if trust_remote_code is not None:
                 cache_tokenizer_size(self._client, self._tokenizer)
 
