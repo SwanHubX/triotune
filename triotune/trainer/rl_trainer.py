@@ -23,7 +23,7 @@ import numpy as np
 import pytrio as trio
 from tqdm import tqdm
 
-from ..api.cli_args import PPOConfig
+from ..api.cli_args import PPOConfig, _resolve_media_config_context
 from ..api.client_api import call_async
 from ..api.tokenizer_api import cache_tokenizer_size, load_tokenizer
 from ..api.capabilities import validate_operation, validate_image_config_capability
@@ -149,7 +149,7 @@ class PPOTrainer:
         Clients are accepted as dependencies for tests and custom workflows;
         missing clients are created during :meth:`initialize`.
         """
-        self.args = args or PPOConfig()
+        self.args = _resolve_media_config_context(args or PPOConfig())
         self.args.validate_minibatches()
         configured_model = self.args.model
         if model is None and configured_model is not None:

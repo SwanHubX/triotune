@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import unittest
 import warnings
 from dataclasses import asdict
@@ -72,14 +73,36 @@ class TrainerConfigTests(unittest.TestCase):
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from triotune.api import MediaConfig
+        from triotune.api.cli_args import _resolve_media_config_context
 
         with TemporaryDirectory() as directory:
+            old_cwd = Path.cwd()
+            os.chdir(directory)
+            self.addCleanup(os.chdir, old_cwd)
             media = MediaConfig(base_dir="images")
             fixed = media.resolved(directory)
             self.assertEqual(fixed.base_dir, str(Path(directory) / "images"))
             self.assertEqual(media.base_dir, "images")
             self.assertEqual(fixed.resolved("/tmp/elsewhere").base_dir, fixed.base_dir)
             self.assertFalse(Path(fixed.base_dir).exists())
+            for kind in (SFTConfig, DPOConfig, OPDConfig, PPOConfig):
+                with self.subTest(kind=kind.__name__):
+                    options = {"enable_thinking": False}
+                    original = kind(data={
+                        "media": {"base_dir": "images"},
+                        "chat_template_kwargs": options,
+                    })
+                    context = _resolve_media_config_context(original)
+                    self.assertIsNot(context, original)
+                    self.assertEqual(
+                        context.data.media.base_dir,
+                        str(Path(directory) / "images"),
+                    )
+                    self.assertEqual(original.data.media.base_dir, "images")
+                    self.assertEqual(context.chat_template_kwargs, options)
+                    if hasattr(context, "rollout"):
+                        self.assertEqual(context.rollout.chat_template_kwargs, options)
+                    self.assertIs(_resolve_media_config_context(context), context)
 
     def test_shared_templates_keep_flat_and_typed_rollout_compatibility(self):
         from triotune.api.cli_args import OPDRolloutConfig

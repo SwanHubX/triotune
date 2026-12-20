@@ -30,8 +30,8 @@ import math
 import re
 import warnings
 from collections.abc import Mapping
-from copy import deepcopy
-from dataclasses import InitVar, asdict, dataclass, field, fields
+from copy import copy, deepcopy
+from dataclasses import InitVar, asdict, dataclass, field, fields, replace
 from importlib.metadata import PackageNotFoundError, version
 from string import Formatter
 from typing import Any, ClassVar, Literal
@@ -459,6 +459,24 @@ def _coerce_media_config(value: Any) -> MediaConfig:
     if unknown:
         raise TypeError(f"Unknown data.media field(s): {', '.join(map(repr, unknown))}.")
     return MediaConfig(**dict(value))
+
+
+def _resolve_media_config_context(config: Any):
+    """Resolve a Python trainer's media base once without mutating caller config."""
+
+    data = getattr(config, "data", None)
+    media = getattr(data, "media", None)
+    if not isinstance(media, MediaConfig):
+        return config
+    resolved = media.resolved()
+    if resolved.base_dir == media.base_dir:
+        return config
+    result = copy(config)
+    result.data = replace(data, media=resolved)
+    bind_template_data = getattr(getattr(result, "rollout", None), "_bind_template_data", None)
+    if callable(bind_template_data):
+        bind_template_data(result.data)
+    return result
 
 
 class _RolloutTemplateCompatibility:

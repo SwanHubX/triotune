@@ -13,7 +13,7 @@ from typing import Any
 import pytrio as trio
 from tqdm import tqdm
 
-from ..api.cli_args import SFTConfig
+from ..api.cli_args import SFTConfig, _resolve_media_config_context
 from ..api.client_api import optimizer_params, submit_async, wait_async
 from ..api.capabilities import validate_image_config_capability, validate_operation_sync
 from ..api.media import inspect_local_media_adapter, require_media_dependencies
@@ -104,7 +104,7 @@ class SFTTrainer:
     ) -> None:
         """Create the remote training client and local pipeline state."""
 
-        self.args = args or SFTConfig()
+        self.args = _resolve_media_config_context(args or SFTConfig())
         if template_name is not None:
             # Record overrides in run/checkpoint configuration without changing
             # a caller's reusable config or its original data module.

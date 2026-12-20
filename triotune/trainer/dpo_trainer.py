@@ -16,7 +16,7 @@ from typing import Any
 import pytrio as trio
 from tqdm import tqdm
 
-from ..api.cli_args import DPOConfig
+from ..api.cli_args import DPOConfig, _resolve_media_config_context
 from ..api.client_api import call, call_async, optimizer_params
 from ..api.capabilities import (
     partition_sampling_requests, validate_operation_sync, validate_image_config_capability,
@@ -90,7 +90,7 @@ class DPOTrainer:
     ) -> None:
         """Create policy/reference clients and validate their token contract."""
 
-        self.args = args or DPOConfig()
+        self.args = _resolve_media_config_context(args or DPOConfig())
         configured_model = self.args.model
         if model is None and configured_model is not None:
             model = configured_model.name

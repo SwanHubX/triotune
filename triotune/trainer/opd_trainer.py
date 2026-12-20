@@ -18,7 +18,7 @@ import numpy as np
 import pytrio as trio
 from tqdm import tqdm
 
-from ..api.cli_args import OPDConfig
+from ..api.cli_args import OPDConfig, _resolve_media_config_context
 from ..api.client_api import call_async, optimizer_params
 from ..api.capabilities import validate_operation_sync, validate_image_config_capability
 from ..api.media import inspect_local_media_adapter, require_media_dependencies
@@ -379,7 +379,7 @@ class OPDTrainer:
     ) -> None:
         """Create clients and bind an immutable OPD algorithm execution plan."""
 
-        self.args = args or OPDConfig()
+        self.args = _resolve_media_config_context(args or OPDConfig())
         configured_model = self.args.model
         if model is None and configured_model is not None:
             model = configured_model.name
