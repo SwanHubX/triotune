@@ -46,7 +46,9 @@ class CapabilityNormalizationTests(unittest.TestCase):
         from triotune.api.capabilities import validate_image_operation
 
         class Service:
-            workspace_id = "workspace-A"
+            # Match the current PyTRIO SDK field. Deliberately do not expose
+            # workspace_id, which used to make this scope change invisible.
+            workspace_cuid = "workspace-A"
             deployment_id = "deployment-64k"
             service_version = "v1"
             calls = 0
@@ -69,10 +71,10 @@ class CapabilityNormalizationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "teacher.*image_training=unsupported.*deployment-report"):
                 validate_image_operation(model, "training", component="teacher")
             self.assertEqual(registry.get_sync(other_service).model("custom/model").image_training.status, "unknown")
-            service.workspace_id = "workspace-B"
+            service.workspace_cuid = "workspace-B"
             self.assertEqual(registry.get_sync(service).model("custom/model").image_training.status, "unknown")
             self.assertEqual(service.calls, 2)
-            service.workspace_id = "workspace-A"
+            service.workspace_cuid = "workspace-A"
             service.deployment_id = "deployment-256k"
             self.assertEqual(registry.get_sync(service).model("custom/model").image_training.status, "unknown")
         service.deployment_id = "deployment-64k"

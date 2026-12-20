@@ -187,7 +187,18 @@ def _identity_field(value, name):
 
 
 def _service_scope(service):
-    return tuple(_identity_field(service, name) for name in (*_SCOPE_FIELDS, "base_url"))
+    # PyTRIO exposes the workspace identity as ``workspace_cuid``. Keep the
+    # normalized snapshot/evidence name as workspace_id, but read the SDK's
+    # actual field when deciding whether a service cache is still in scope.
+    workspace_id = _identity_field(service, "workspace_cuid") or _identity_field(service, "workspace_id")
+    return (workspace_id, *(_identity_field(service, name) for name in _SCOPE_FIELDS[1:]),
+            _identity_field(service, "base_url"))
+
+
+def _service_scope_field(service, name):
+    if name == "workspace_id":
+        return _identity_field(service, "workspace_cuid") or _identity_field(service, "workspace_id")
+    return _identity_field(service, name)
 
 
 def validate_image_operation(model, operation, *, component):
@@ -262,7 +273,7 @@ class CapabilityRegistry:
             if record.capability.effective_status == "unknown":
                 continue
             if any(getattr(record, name) is not None and getattr(record, name) != (
-                getattr(snapshot, name) or _identity_field(service, name)
+                getattr(snapshot, name) or _service_scope_field(service, name)
             ) for name in _SCOPE_FIELDS):
                 continue
             key = normalize_model_id(record.model_id)
