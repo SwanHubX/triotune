@@ -248,6 +248,11 @@ image 字段指定图片来源。本地 JSON/JSONL 数据集中的相对图片�
 设置 data.media.enabled: true 启用图像输入。图片在 prepare 时读取，
 加载数据或预览配置不会下载图片。
 
+图像模式目前不支持 checkpoint.state_dir 或 checkpoint.resume_from；
+恢复时尚不能校验路径/URL 对应的图片内容，初始化会明确拒绝这两项设置。
+远端模型保存、sampler 导出和 weights_from 新运行初始化仍可使用。
+详见[图像 SFT 的恢复限制](checkpoint-resume.md)。
+
 ```yaml
 model:
   name: your/image-training-model
@@ -270,6 +275,30 @@ triotune sft --config vision.yaml
 ```
 
 train.jsonl 使用上面的 messages 图文格式；也支持会话形式的 prompt/completion。
+例如，只监督答案的单轮样本可以写成：
+
+```json
+{
+  "prompt": [{"role": "user", "content": [
+    {"type": "image", "image": "images/cat.jpg"},
+    {"type": "text", "text": "What is in this image?"}
+  ]}],
+  "completion": [{"role": "assistant", "content": "A cat."}]
+}
+```
+
+SFTTrainer 通过共享 prepare_sft 准备图文样本，沿用文本监督规则：
+completion_only_loss 为 null 时，prompt/completion 默认屏蔽 prompt；
+显式设为 false 时监督所有可用文本目标。messages 默认监督所有可用文本目标，
+若只监督各轮 assistant 回答，需设置 assistant_only_loss: true 并使用支持
+assistant mask 的原生 processor/模板。两项同时开启时只监督 completion 内的
+assistant 区域。图片目标始终为 -100，不参与 loss。
+
+构造 Datum 时保留真实 ImageChunk，只移除完整输入的最后一个文本位置，
+target 使用 labels[1:]；因此首个答案 token 和模板提供的 EOS/结束 token
+各监督一次。图文聊天的结束 token 由模板负责，add_eos_token 不额外追加。
+图文样本超过 max_length 时会报错，不自动截断图片或回答。
+
 每个本地数据文件独立解析相对图片路径。内存数据需提供 media.base_dir 或绝对路径。
 图片块支持路径、bytes、PIL、HF path/bytes 对象、data URL 和显式启用的 HTTP(S)。
 Trainer 默认使用 PyTRIO Control 解析的 tokenizer 资源 ID（其次读取 tokenizer 的
@@ -322,6 +351,51 @@ def prepare_one(row, tokenizer, processor_model_id):
 
 这些状态区分代码适配与部署验收，不表示上述服务模型不可用；只有完成目标部署的原生 processor/template 与服务计量核对后，才记录为已验证图像训练配置。
 
+
+### SFT 的预处理输入与混合 batch
+
+Python 内存行支持显式传入 `model_input`（PreparedInput 或 SDK ModelInput），
+配合以下两种监督字段之一：
+
+| 字段 | 长度与含义 |
+| --- | --- |
+| labels | 与完整输入展开长度相等，尚未右移；图片和不监督的位置为 -100。 |
+| target_tokens | 完整输入展开长度减一，已经是 labels[1:]。 |
+
+两种形式都必须传入**包含最后一个文本目标的完整输入**。共享 Datum 构造器
+会去掉输入最后一个文本位置，不再右移 target_tokens。
+使用 prepare_sft 的图文返回值时，应传 `example.input` 或
+`example.input.model_input`；`example.model_input` 已移除了最后一个位置，
+不能作为这里的完整输入。输入最后一个位置必须是文本，每个有效标签须与原位置
+的文本 token 一致，并至少保留一个有效 next-token 目标。
+
+预处理输入不补 EOS；传入的标签决定监督范围，completion_only_loss 不再重新推断
+prompt 边界。assistant_only_loss 需要原始对话，不能对预处理行再次开启。
+labels 与 target_tokens 不能同时填写，也不能与 input_ids、messages、
+prompt/completion 或 loss_mask 混用。图文输入需启用 media，超过 max_length
+会报错；纯文本输入仍按原规则将输入和标签一起右截断。
+
+```python
+from triotune.dataset import MediaContext, prepare_sft
+from triotune.api import MediaConfig
+
+def prepare_sft_batch(image_row, tokenizer, processor):
+    media = MediaContext(MediaConfig(enabled=True), processor=processor)
+    example = prepare_sft(image_row, tokenizer, media=media)
+    return [
+        {"text": "A plain text example."},
+        {"model_input": example.input, "labels": example.labels},
+        {"model_input": example.input.model_input,
+         "target_tokens": example.target_tokens},
+        {"input_ids": [10, 11, 12], "labels": [-100, 11, 12]},
+    ]
+```
+
+上例 image_row 使用图文 messages 或会话 prompt/completion 格式；
+返回值可直接作为 SFTTrainer 的内存数据。PreparedInput/ModelInput 是运行时对象，
+不作为 JSONL 行中的序列化输入。旧 input_ids 文本格式保持可用。
+训练和验证共用相同准备逻辑，支持文本与图片混合 batch；验证只 forward，
+训练保持 forward_backward → optim → save 顺序。
 
 ### Alpaca
 

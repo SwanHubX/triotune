@@ -1,4 +1,4 @@
-"""Minimal text-only SFT trainer using PyTRIO's remote cross-entropy loss."""
+"""Text and image SFT trainer using PyTRIO's remote cross-entropy loss."""
 
 from __future__ import annotations
 
@@ -19,7 +19,12 @@ from ..api.capabilities import validate_image_config_capability, validate_operat
 from ..api.media import inspect_local_media_adapter, require_media_dependencies
 from ..api.loss_api import BuiltinPyTrioObjective, LossSpec
 from ..api.tokenizer_api import load_tokenizer, tokenizer_resource_id
-from ..dataset import SupervisedExample, dataset_provenance_metadata, prepare_sft
+from ..dataset import (
+    ImageSupervisedExample,
+    SupervisedExample,
+    dataset_provenance_metadata,
+    prepare_sft,
+)
 from ..template import select_template
 from ..utils.artifacts import RunArtifacts
 from ..utils.checkpoint import (
@@ -58,8 +63,10 @@ class SFTTrainer:
     Prompt-completion rows train on the completion by default; other rows train
     on all next tokens. Input rows may contain text, messages, a
     prompt/completion pair, or pre-tokenized IDs. ``assistant_only_loss``
-    requires a chat template that returns assistant token masks. Packing and
-    multimodal inputs are unsupported. Public training methods are coroutines.
+    requires a chat template that returns assistant token masks. Image rows
+    require media.enabled and a compatible native processor; real image chunks
+    are retained and image targets are masked. Packing is unsupported. Public
+    training methods are coroutines.
 
     eval_dataset contains held-out rows in the same format as train_dataset.
     It must be replayable for periodic evaluation. SFTConfig.eval_steps counts
@@ -121,6 +128,20 @@ class SFTTrainer:
             raise ValueError("model must be a PyTRIO base-model ID.")
         self.model = model.strip()
         self.lora_rank = lora_rank
+        if self.args.data.media.enabled and (
+            self.args.checkpoint.state_dir or self.args.checkpoint.resume_from
+        ):
+            # Row JSON identity cannot detect changed files/URL content, and
+            # runtime bytes/PIL/ModelInput objects have no resumable identity.
+            # Reject before reading a manifest, serializing rows or allocating
+            # remote resources; ordinary remote saves remain available.
+            raise ValueError(
+                "Image SFT checkpoint recovery is not supported: media.enabled=True "
+                "cannot be combined with checkpoint.state_dir or checkpoint.resume_from "
+                "(manifest or Train URI). Image source content is not verified on resume. "
+                "Remote checkpoint saves and checkpoint.weights_from initialization "
+                "remain available; weights_from starts a new run."
+            )
         from ..dataset.load import load_rows
         # Establish source indices before batching so Python and file-backed
         # rows retain useful locations even in later batches and epochs.
@@ -146,6 +167,11 @@ class SFTTrainer:
             train_dataset=self.train_dataset,
             eval_dataset=self.eval_dataset,
         )
+        if self.args.data.media.enabled:
+            self._artifacts.metadata["image_checkpoint_resume"] = {
+                "status": "unsupported",
+                "reason": "Image source content is not verified on resume.",
+            }
         with self._artifacts.preparing():
             service = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
             image_statuses = {}
@@ -263,8 +289,15 @@ class SFTTrainer:
         """
         return self._tokenizer
 
-    def _prepare_example(self, row: Mapping[str, Any], *, row_index: int = 0) -> SupervisedExample:
-        """Convert one supported input row through the shared dataset contract."""
+    def _prepare_example(
+        self, row: Mapping[str, Any], *, row_index: int = 0
+    ) -> SupervisedExample | ImageSupervisedExample:
+        """Prepare raw rows or explicit full model_input + labels/target_tokens.
+
+        Training and validation share this path. Prepared inputs carry their
+        own supervision; prepare_sft checks expanded lengths and shift rules
+        before any remote batch is submitted.
+        """
 
         return prepare_sft(
             row,
@@ -281,13 +314,18 @@ class SFTTrainer:
 
     def _prepare_datums(
         self, rows: Sequence[Mapping[str, Any]]
-    ) -> tuple[list[SupervisedExample], list[Any]]:
-        """Prepare canonical examples and their PyTRIO cross-entropy datums."""
+    ) -> tuple[list[SupervisedExample | ImageSupervisedExample], list[Any]]:
+        """Keep full mixed inputs and shift only once through causal_datum.
+
+        Image examples expose expanded labels, never fabricated image IDs.
+        Targets are already labels[1:]; the shared builder removes the final
+        text input position while preserving every real ImageChunk.
+        """
 
         examples = [self._prepare_example(row, row_index=index) for index, row in enumerate(rows)]
         datums = [
             causal_datum(
-                example.input if hasattr(example, "input") else example.input_ids,
+                example.input if isinstance(example, ImageSupervisedExample) else example.input_ids,
                 example.target_tokens,
             )
             for example in examples

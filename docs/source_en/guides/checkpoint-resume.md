@@ -5,6 +5,23 @@
 
 PyTRIO saves training checkpoints and sampler weights in the cloud. checkpoint.resume_from accepts either a local JSON manifest or a PyTRIO Train checkpoint URI such as trio://run-id/weights/ppo-trainer-step-00000020. A manifest restores the complete local runtime state. A Train URI restores model and optimizer state and derives the step and data cursor from the URI and batch size. Use checkpoint.weights_from to initialize from sampler weights without restoring optimizer state.
 
+**Image SFT limitation:** image source content is not yet verified on resume.
+SFT runs with `data.media.enabled: true` reject `checkpoint.state_dir` and
+`checkpoint.resume_from` (both local manifests and Train URIs) during
+initialization, before reading manifests, serializing rows, or creating remote
+clients. This restriction follows the media setting, including image-enabled
+runs currently containing only text rows. Comparing paths or URLs alone cannot
+prove that resumed training uses the same image. Bytes, PIL objects, and
+PreparedInput/ModelInput objects are not written into local checkpoint JSON.
+
+Image SFT retains forward_backward → optim → save ordering, periodic
+`checkpoint.save_every` and final remote model/optimizer saves, and sampler
+exports. A successful save does not imply image resume support.
+`checkpoint.weights_from` can initialize a **new run** from sampler weights,
+starting with fresh steps, data cursor, and optimizer state. The run.json record
+stores an unsupported status under `metadata.image_checkpoint_resume`.
+Text-only mode retains its existing checkpoint behavior.
+
 ## 1. Prepare the environment and data
 
 Install the dependencies and log in to PyTRIO from the repository root:

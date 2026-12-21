@@ -259,6 +259,11 @@ image block:
 Set data.media.enabled: true to enable image input. Images are read during
 preparation; loading datasets or previewing configuration does not fetch them.
 
+Image mode currently rejects checkpoint.state_dir and checkpoint.resume_from:
+image content behind a path or URL is not yet verified on resume.
+Remote saves, sampler exports, and weights_from initialization of new runs
+remain available. See [image SFT resume limitations](checkpoint-resume.md).
+
 ```yaml
 model:
   name: your/image-training-model
@@ -281,7 +286,34 @@ triotune sft --config vision.yaml
 ```
 
 Use the messages example above in train.jsonl, or conversational prompt/completion
-pairs. Each local data file supplies its own image directory. Memory rows require
+pairs. For example, a single-turn row that supervises only the answer is:
+
+```json
+{
+  "prompt": [{"role": "user", "content": [
+    {"type": "image", "image": "images/cat.jpg"},
+    {"type": "text", "text": "What is in this image?"}
+  ]}],
+  "completion": [{"role": "assistant", "content": "A cat."}]
+}
+```
+
+SFTTrainer uses shared prepare_sft preparation and the same supervision policies
+as text SFT. With completion_only_loss set to null, prompt/completion pairs mask
+the prompt by default; false supervises all available text targets. Messages
+supervise all available text targets by default. To supervise assistant replies
+across turns, set assistant_only_loss: true and use a native processor/template
+that supports assistant masks. Combining both options supervises only assistant
+spans within the completion. Image targets always use -100 and contribute no loss.
+
+Datum construction preserves real ImageChunk objects, removes only the final
+text input position, and uses labels[1:] as targets. The first answer token and
+the template-provided EOS/end token are each supervised once. The chat template
+owns terminators; add_eos_token does not append another one to image chats.
+Image rows exceeding max_length raise an error rather than truncating images
+or answers automatically.
+
+Each local data file supplies its own image directory. Memory rows require
 media.base_dir or absolute paths. Sources include paths, bytes, PIL, HF path/bytes
 objects, data URLs, and explicitly enabled HTTP(S).
 The trainer resolves a local Transformers-compatible processor from the tokenizer
@@ -334,6 +366,55 @@ This entry point does not filter model names with an allowlist. Each target depl
 
 These states distinguish code adaptation from deployment acceptance; they do not indicate that the service models are unavailable. Record an image-training configuration as verified only after checking its target deployment's native processor/template and service token counts.
 
+
+### Prepared SFT inputs and mixed batches
+
+Python in-memory rows accept an explicit `model_input` (PreparedInput or SDK
+ModelInput) with exactly one supervision field:
+
+| Field | Length and meaning |
+| --- | --- |
+| labels | Full expanded input length, unshifted; image and ignored positions use -100. |
+| target_tokens | Full expanded input length minus one, already labels[1:]. |
+
+Both forms require the **complete input including its final text target**.
+The shared Datum builder removes the last text input position without shifting
+target_tokens again. For image results from prepare_sft, pass `example.input`
+or `example.input.model_input`. The `example.model_input` property has already
+removed the final position and must not be used as the complete input here.
+The final position must be text. Every active label must match the text token
+at its full-input position, with at least one active next-token target.
+
+Prepared rows do not append EOS. Their labels define supervision, so
+completion_only_loss does not infer prompt boundaries again. assistant_only_loss
+requires raw conversations and cannot be enabled for prepared rows. Do not
+combine labels and target_tokens, or combine model_input with input_ids,
+messages, prompt/completion, or loss_mask. Image inputs require media to be
+enabled and reject lengths above max_length. Text inputs retain joint right
+truncation of inputs and labels.
+
+```python
+from triotune.dataset import MediaContext, prepare_sft
+from triotune.api import MediaConfig
+
+def prepare_sft_batch(image_row, tokenizer, processor):
+    media = MediaContext(MediaConfig(enabled=True), processor=processor)
+    example = prepare_sft(image_row, tokenizer, media=media)
+    return [
+        {"text": "A plain text example."},
+        {"model_input": example.input, "labels": example.labels},
+        {"model_input": example.input.model_input,
+         "target_tokens": example.target_tokens},
+        {"input_ids": [10, 11, 12], "labels": [-100, 11, 12]},
+    ]
+```
+
+Here image_row uses image messages or conversational prompt/completion pairs.
+Pass the returned rows directly as in-memory SFTTrainer data.
+PreparedInput/ModelInput are runtime objects rather than serialized JSONL row
+values. Legacy text input_ids remain supported. Training and validation use
+the same preparation logic and accept mixed text/image batches. Validation
+only calls forward; training retains forward_backward → optim → save ordering.
 
 ### Alpaca
 
