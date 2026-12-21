@@ -637,6 +637,16 @@ class ImagePreparePipelineTests(unittest.TestCase):
 
 @unittest.skipIf(Image is None, "Install triotune[vision].")
 class SFTImageEntryTests(unittest.TestCase):
+    def assert_matches_public_api(self, datum, tokenizer, processor):
+        from triotune.api import causal_datum, prepare_sft
+
+        prepared = prepare_sft(
+            {"messages": messages(png())}, tokenizer,
+            media=MediaContext(MediaConfig(enabled=True), processor=processor),
+        )
+        expected = causal_datum(prepared.input, prepared.target_tokens)
+        self.assertEqual(datum.model_dump(), expected.model_dump())
+
     def test_python_trainer_submits_real_image_datums(self):
         from test_sft_trainer import _Client, _Run
         from triotune.trainer import SFTTrainer
@@ -662,6 +672,7 @@ class SFTImageEntryTests(unittest.TestCase):
             asyncio.run(run())
         self.assertEqual(client.optim_calls, 1)
         self.assertEqual(client.eval_calls, 1)
+        self.assert_matches_public_api(client.datums[0], tokenizer, processor)
         self.assertTrue(client.datums[0].model_input.has_images)
         self.assertEqual(next(c.data for c in client.datums[0].model_input.chunks if c.type == "image"), png())
 
@@ -698,6 +709,7 @@ class SFTImageEntryTests(unittest.TestCase):
             self.assertEqual(load.call_args.args[0], "test-model-assets")
             self.assertTrue(load.call_args.kwargs["local_files_only"])
             self.assertIs(load.call_args.kwargs["tokenizer"], tokenizer)
+        self.assert_matches_public_api(client.datums[0], tokenizer, processor)
         self.assertTrue(client.datums[0].model_input.has_images)
         self.assertEqual(next(c.data for c in client.datums[0].model_input.chunks if c.type == "image"), png())
 

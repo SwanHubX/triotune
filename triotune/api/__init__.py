@@ -1,4 +1,8 @@
-"""Public configuration and client contracts for trainer algorithms."""
+"""Public configuration, preparation, Datum, and client APIs.
+
+Preparation and runtime helpers are re-exported from their shared modules;
+Python callers, CLI runs, and trainers use the same implementations.
+"""
 
 from .cli_args import (
     BaseTrainerConfig,
@@ -74,8 +78,62 @@ from .loss_api import (
     PPOObjective,
     SupervisedLossInput,
 )
+from ..dataset import (
+    IGNORE_INDEX,
+    ImagePreferenceExample,
+    ImagePromptExample,
+    ImageSupervisedExample,
+    MediaContext,
+    PreferenceExample,
+    PreparedInput,
+    PromptExample,
+    SupervisedExample,
+    get_prepared_input,
+    prepare_preference,
+    prepare_prompt,
+    prepare_rows,
+    prepare_sft,
+)
+from ..utils.datums import (
+    causal_datum,
+    completion_datum,
+    materialize_datum,
+    materialize_model_input,
+)
+from ..utils.scoring import completion_logprobs, score_completion, score_completion_async
+from ..utils.token_usage import (
+    SampleTokens,
+    compute_sample_tokens,
+    compute_target_tokens,
+    compute_train_tokens,
+)
 
 __all__ = [
+    "IGNORE_INDEX",
+    "ImagePreferenceExample",
+    "ImagePromptExample",
+    "ImageSupervisedExample",
+    "MediaContext",
+    "PreferenceExample",
+    "PreparedInput",
+    "PromptExample",
+    "SampleTokens",
+    "SupervisedExample",
+    "causal_datum",
+    "completion_datum",
+    "completion_logprobs",
+    "compute_sample_tokens",
+    "compute_target_tokens",
+    "compute_train_tokens",
+    "get_prepared_input",
+    "materialize_datum",
+    "materialize_model_input",
+    "prepare_preference",
+    "prepare_prompt",
+    "prepare_rows",
+    "prepare_sft",
+    "score_completion",
+    "score_completion_async",
     "BUILTIN_LOSS_FNS",
     "CE_LOSS_FNS",
     "POLICY_LOSS_FNS",

@@ -48,15 +48,41 @@ uv run python train_sft.py
 
 两条训练样本组成一批，单独的验证样本在更新后计算验证损失。成功导出后，返回状态还包含 sampler URI，可配合原基础模型[从 checkpoint 生成回答](../get-started/quickstart.md#使用导出的-checkpoint-生成文本)。需要读取文件或 Hub 数据时，按[Python 数据集指南](../guides/datasets.md#python-api-用法)在 data 配置中声明数据源，再用 SFTTrainer.from_config 创建训练器。
 
-## 构造 completion Datum
+## 统一公开入口
 
-`triotune.utils.datums.completion_datum` 接受原整数序列、`PreparedInput` 或 SDK `ModelInput` 作为 prompt，completion 始终是文本 token ID。它保留图像 chunks，按视觉展开后的长度构造右移目标、条件掩码和辅助字段。已有完整序列及右移目标时，使用同模块的 `causal_datum(full_input, target_tokens)`；它也接受图文输入。
+图文准备、Datum 构造、采样适配、评分和 token 统计均可从 triotune.api 导入。triotune.dataset 继续导出 PreparedInput、MediaContext、文本/图文 example 类型以及 prepare_prompt、prepare_sft、prepare_preference、prepare_rows。triotune.utils 导出共享 Datum、评分和统计函数，原子模块的导入路径保持可用；这些入口引用同一对象。
 
-`causal_datum` 要求完整序列的最后一个展开位置为文本；图片即使只有一个展开位置，也不能作为可移除的末尾 token，图片后的空文本 chunk 不改变这一限制。以图片结尾的 prompt 可交给 `completion_datum(prompt, completion_tokens)`，由它追加非空文本 completion 后完成右移构造。
+下面使用调用者已有的 tokenizer 和对应的原生 processor，将含图片的 messages 转为 Datum；图片展开长度由 processor 确定。
 
 ```python
-from triotune.dataset import PreparedInput
-from triotune.utils.datums import completion_datum
+from triotune.api import (
+    MediaConfig, MediaContext, SupervisedLossInput, prepare_sft,
+)
+
+
+def prepare_image_datum(messages, tokenizer, processor):
+    prepared = prepare_sft(
+        {"messages": messages}, tokenizer,
+        media=MediaContext(MediaConfig(enabled=True), processor=processor),
+        assistant_only_loss=True,
+    )
+    return SupervisedLossInput(
+        prepared.model_input, target_tokens=prepared.target_tokens,
+    ).to_datum()
+```
+
+prepared.model_input 和 prepared.target_tokens 已右移对齐；后续仍通过 PyTRIO TrainingClient.forward_backward（auto_shift=False）和 optim_step 执行。示例使用现有位置参数，不改变 loss input 的关键字契约。
+
+CLI 将训练交给同一个 Trainer：SFT 使用 prepare_sft 和 causal_datum；DPO、OPD、PPO 的 Datum 构造使用 completion_datum。直接调用 Python API 使用相同的准备和对齐实现。公共函数支持图文输入不代表各 Trainer 的完整 rollout 均已支持图片，仍以能力检查为准。
+
+## 构造 completion Datum
+
+triotune.api.completion_datum 接受原整数序列、PreparedInput 或 SDK ModelInput 作为 prompt，completion 始终是文本 token ID。它保留图像 chunks，按视觉展开后的长度构造右移目标、条件掩码和辅助字段。已有完整序列及右移目标时，使用同一公开入口的 causal_datum(full_input, target_tokens)；它也接受图文输入。
+
+causal_datum 要求完整序列的最后一个展开位置为文本；图片即使只有一个展开位置，也不能作为可移除的末尾 token，图片后的空文本 chunk 不改变这一限制。以图片结尾的 prompt 可交给 completion_datum(prompt, completion_tokens)，由它追加非空文本 completion 后完成右移构造。
+
+```python
+from triotune.api import PreparedInput, completion_datum
 
 prompt = PreparedInput.from_tokens([10, 11])
 datum = completion_datum(prompt, [12, 13])
@@ -71,21 +97,21 @@ policy_datum = completion_datum(
 # target_tokens: [-100, 12, -100]；advantages: [0.0, 1.0, 0.0]
 ```
 
-实际图文 prompt 使用统一 prepare 流程返回的 `PreparedInput`，图像位置数量由处理器确定。如果 prompt 含 5 个展开位置，两个 completion token 的目标为 `[-100, -100, -100, -100, 12, 13]`。图片末尾输出预测的首个文本目标保留有效；图片本身的目标为 `-100`。
+实际图文 prompt 使用统一 prepare 流程返回的 PreparedInput，图像位置数量由处理器确定。如果 prompt 含 5 个展开位置，两个 completion token 的目标为 [-100, -100, -100, -100, 12, 13]。图片末尾输出预测的首个文本目标保留有效；图片本身的目标为 -100。
 
-`weights` 只用于监督损失；`logprobs` 和 `advantages` 必须一起提供，不能与 `weights` 混用。这些参数及可选布尔 `completion_mask` 的长度均为 completion 长度。共享构造会为条件位置补零，并将被 mask 的 completion 辅助字段置零；全 False mask 可以构造零有效目标 Datum。提交 PyTRIO 时使用 `auto_shift=False`。
+weights 只用于监督损失；logprobs 和 advantages 必须一起提供，不能与 weights 混用。这些参数及可选布尔 completion_mask 的长度均为 completion 长度。共享构造会为条件位置补零，并将被 mask 的 completion 辅助字段置零；全 False mask 可以构造零有效目标 Datum。提交 PyTRIO 时使用 auto_shift=False。
 
-直接构造 loss input 或调用 `LossSpec.validate_datum` 时，各 loss 字段长度必须等于模型展开位置数；图像目标必须为 `-100`，被忽略目标的显式 `weights` 和 `advantages` 必须为零。错误长度、非零忽略权重及非有限数值会明确报错。共享构造不会用零乘 NaN 来清理无效值，调用者应只提供有效的文本数值。SFT、DPO、OPD 和 PPO 的 Datum 构造复用上述实现；其他训练阶段的多模态支持以对应 Trainer 的能力检查为准。
+直接构造 loss input 或调用 LossSpec.validate_datum 时，各 loss 字段长度必须等于模型展开位置数；图像目标必须为 -100，被忽略目标的显式 weights 和 advantages 必须为零。错误长度、非零忽略权重及非有限数值会明确报错。共享构造不会用零乘 NaN 来清理无效值，调用者应只提供有效的文本数值。SFT、DPO、OPD 和 PPO 的 Datum 构造复用上述实现；其他训练阶段的多模态支持以对应 Trainer 的能力检查为准。
 
 ## 按展开位置评分 completion
 
-`score_completion(sampling_client, prompt_tokens, completion_tokens)` 和异步版本 `score_completion_async` 接受 `PreparedInput`、SDK `ModelInput` 或原整数序列作为 prompt。completion 始终是非空文本 token ID 序列。函数保留图像 chunks，追加完整 completion 后调用 SDK `compute_logprobs`，返回与 completion 一一对应的文本分数。`model_input_factory` 仍只转换原整数序列。
+score_completion(sampling_client, prompt_tokens, completion_tokens) 和异步版本 score_completion_async 接受 PreparedInput、SDK ModelInput 或原整数序列作为 prompt。completion 始终是非空文本 token ID 序列。函数保留图像 chunks，追加完整 completion 后调用 SDK compute_logprobs，返回与 completion 一一对应的文本分数。model_input_factory 仍只转换原整数序列。
 
-已经持有完整序列的采样评分时，可用 `completion_logprobs` 提取答案。推荐传 `prompt=prepared`，由输入中的实际展开位置确定偏移；旧参数 `prompt_length` 仍可用，但必须是展开长度，不能与 `prompt` 同时传入。
+已经持有完整序列的采样评分时，可用 completion_logprobs 提取答案。推荐传 prompt=prepared，由输入中的实际展开位置确定偏移；旧参数 prompt_length 仍可用，但必须是展开长度，不能与 prompt 同时传入。
 
 ```python
-from triotune.dataset import PreparedInput
-from triotune.utils.scoring import (
+from triotune.api import (
+    PreparedInput,
     completion_logprobs,
     score_completion,
     score_completion_async,
@@ -106,24 +132,24 @@ async def score_with_client_async(sampling_client):
     return await score_completion_async(sampling_client, prompt, [12, 13])
 ```
 
-图文场景将示例中的 prompt 替换为统一 prepare 流程得到的 `PreparedInput`。例如 prompt 由 1 个文本位置和 3 个图像位置组成，SDK 返回 `[None, None, None, None, -0.5, -0.25]` 时，两个 completion 分数仍为 `[-0.5, -0.25]`，图片后的首个文本分数不会丢失。
+图文场景将示例中的 prompt 替换为统一 prepare 流程得到的 PreparedInput。例如 prompt 由 1 个文本位置和 3 个图像位置组成，SDK 返回 [None, None, None, None, -0.5, -0.25] 时，两个 completion 分数仍为 [-0.5, -0.25]，图片后的首个文本分数不会丢失。
 
-SDK 0.2.13 的首位置和图像 prompt logprob 可以为 `None`。客户端适配层保留原始位置；提取函数先保留位置及有效性，再选择 completion。不要预先把 `None` 替换为零或删除它们。每个 completion 文本目标都必须有有限、非正的分数；缺失、NaN、无穷或正值会报错，并标明展开位置与 completion 内偏移。此契约适用于采样侧完整序列评分；训练 forward/custom loss 的右移输出应按其独立契约处理。
+SDK 0.2.13 的首位置和图像 prompt logprob 可以为 None。客户端适配层保留原始位置；提取函数先保留位置及有效性，再选择 completion。不要预先把 None 替换为零或删除它们。每个 completion 文本目标都必须有有限、非正的分数；缺失、NaN、无穷或正值会报错，并标明展开位置与 completion 内偏移。此契约适用于采样侧完整序列评分；训练 forward/custom loss 的右移输出应按其独立契约处理。
 
 ## 训练评分契约与 token 统计
 
-训练 `forward(auto_shift=False)` 的 logprob 按 Datum 的 `target_tokens` 位置对齐，长度必须等于模型展开长度；custom loss 接收 SDK 构造的一维 PyTorch 张量。它们不包含采样评分的额外首位置，不能传给完整序列采样提取函数。SDK 在进入 custom loss 前即将结果转换为张量，因此回调不能恢复 SDK 已拒绝的 `None`。对于已交付回调的 NaN/无穷，Triotune 先按 target mask 排除图片和条件位置，再计算 loss；有效文本目标的非有限分数会明确失败。全掩码行保留零梯度；整个 PPO 批次没有有效 action 时仍报错。
+训练 forward(auto_shift=False) 的 logprob 按 Datum 的 target_tokens 位置对齐，长度必须等于模型展开长度；custom loss 接收 SDK 构造的一维 PyTorch 张量。它们不包含采样评分的额外首位置，不能传给完整序列采样提取函数。SDK 在进入 custom loss 前即将结果转换为张量，因此回调不能恢复 SDK 已拒绝的 None。对于已交付回调的 NaN/无穷，Triotune 先按 target mask 排除图片和条件位置，再计算 loss；有效文本目标的非有限分数会明确失败。全掩码行保留零梯度；整个 PPO 批次没有有效 action 时仍报错。
 
 PPO proximal/native、OPD ratio 诊断与 critic marker 读数也按各自训练目标校验。PPO masked 工具文本不参与有效策略评分。可选诊断输出整体省略时不生成该指标；提供输出后，错长度或有效目标缺分会明确失败。
 
-输入计算量和有效文本目标分别统计：`compute_train_tokens` 包含图像展开位置及每次提交的重复计算；`compute_target_tokens` 只统计非 `-100` 且显式权重大于零的文本目标。advantage 为零仍是有效 action，不能作为掩码。preference 的 chosen/rejected 长度及 advantage 向量按 completion 文本计数，不包含图片 padding。采样统计优先使用 SDK usage，缺失时可传 `prompt=prepared`，从视觉展开长度计算输入，输出只数生成文本。
+输入计算量和有效文本目标分别统计：compute_train_tokens 包含图像展开位置及每次提交的重复计算；compute_target_tokens 只统计非 -100 且显式权重大于零的文本目标。advantage 为零仍是有效 action，不能作为掩码。preference 的 chosen/rejected 长度及 advantage 向量按 completion 文本计数，不包含图片 padding。采样统计优先使用 SDK usage，缺失时可传 prompt=prepared，从视觉展开长度计算输入，输出只数生成文本。
 
-SDK 的 `output_tokens` 默认值为零。有返回序列且输出 usage 缺失或为零时，统计会回退到所有序列的生成文本 token 数；正数 usage 仍优先采用。空生成返回零；显式零且无序列详情也保留零。负数、布尔值等无效 usage 会报错。
+SDK 的 output_tokens 默认值为零。有返回序列且输出 usage 缺失或为零时，统计会回退到所有序列的生成文本 token 数；正数 usage 仍优先采用。空生成返回零；显式零且无序列详情也保留零。负数、布尔值等无效 usage 会报错。
 
 ```python
-from triotune.dataset import PreparedInput
-from triotune.utils.datums import completion_datum
-from triotune.utils.token_usage import (
+from triotune.api import (
+    PreparedInput,
+    completion_datum,
     compute_sample_tokens,
     compute_target_tokens,
     compute_train_tokens,

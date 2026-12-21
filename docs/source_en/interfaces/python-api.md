@@ -48,15 +48,41 @@ uv run python train_sft.py
 
 The two training rows are one batch. The separate evaluation row supplies a validation loss after the update. The returned state also contains the sampler URI on successful export. Use this URI with the original base model to [generate from the checkpoint](../get-started/quickstart.md#generate-with-the-exported-checkpoint). For local files or Hub data, follow the [Python dataset guide](../guides/datasets.md#python-api-usage) and construct the trainer with SFTTrainer.from_config.
 
-## Build a completion Datum
+## Shared public entry point
 
-`triotune.utils.datums.completion_datum` accepts integer tokens, `PreparedInput`, or an SDK `ModelInput` as the prompt, followed by text completion token IDs. It preserves image chunks and uses expanded model positions for the next-token shift, condition masks, and auxiliary padding. For a full sequence with already shifted targets, use `causal_datum(full_input, target_tokens)` from the same module; it also accepts mixed image/text inputs.
+Import preparation, Datum builders, sampling adapters, scoring, and token accounting from triotune.api. triotune.dataset continues to export PreparedInput, MediaContext, text/image example types, and prepare_prompt, prepare_sft, prepare_preference, and prepare_rows. triotune.utils exports the shared Datum, scoring, and accounting helpers. Existing submodule imports remain supported; these paths refer to the same objects.
 
-`causal_datum` requires the final expanded position of the full sequence to be text. An image occupying even one position cannot be removed as the final token, and an empty text chunk after the image does not change this rule. Pass an image-final prompt to `completion_datum(prompt, completion_tokens)` to append a nonempty text completion before constructing the shifted input.
+This function uses the caller's tokenizer and matching native processor to prepare image messages as a Datum. The processor determines expanded image lengths.
 
 ```python
-from triotune.dataset import PreparedInput
-from triotune.utils.datums import completion_datum
+from triotune.api import (
+    MediaConfig, MediaContext, SupervisedLossInput, prepare_sft,
+)
+
+
+def prepare_image_datum(messages, tokenizer, processor):
+    prepared = prepare_sft(
+        {"messages": messages}, tokenizer,
+        media=MediaContext(MediaConfig(enabled=True), processor=processor),
+        assistant_only_loss=True,
+    )
+    return SupervisedLossInput(
+        prepared.model_input, target_tokens=prepared.target_tokens,
+    ).to_datum()
+```
+
+prepared.model_input and prepared.target_tokens are already shifted and aligned. Submit through PyTRIO TrainingClient.forward_backward with auto_shift=False, then optim_step. The example uses the existing positional input argument without changing the loss input keyword contract.
+
+The CLI delegates training to the same Trainer: SFT uses prepare_sft and causal_datum; DPO, OPD, and PPO Datum construction uses completion_datum. Direct Python API calls share these preparation and alignment implementations. Public helper support for image inputs does not imply image support throughout every Trainer rollout; capability checks still apply.
+
+## Build a completion Datum
+
+triotune.api.completion_datum accepts integer tokens, PreparedInput, or an SDK ModelInput as the prompt, followed by text completion token IDs. It preserves image chunks and uses expanded model positions for the next-token shift, condition masks, and auxiliary padding. For a full sequence with already shifted targets, use causal_datum(full_input, target_tokens) from the same public entry point; it also accepts mixed image/text inputs.
+
+causal_datum requires the final expanded position of the full sequence to be text. An image occupying even one position cannot be removed as the final token, and an empty text chunk after the image does not change this rule. Pass an image-final prompt to completion_datum(prompt, completion_tokens) to append a nonempty text completion before constructing the shifted input.
+
+```python
+from triotune.api import PreparedInput, completion_datum
 
 prompt = PreparedInput.from_tokens([10, 11])
 datum = completion_datum(prompt, [12, 13])
@@ -71,21 +97,21 @@ policy_datum = completion_datum(
 # target_tokens: [-100, 12, -100]; advantages: [0.0, 1.0, 0.0]
 ```
 
-For image prompts, pass the `PreparedInput` returned by the shared preparation flow, with image position counts supplied by the processor. A prompt with five expanded positions and a two-token completion produces targets `[-100, -100, -100, -100, 12, 13]`. The first text target predicted from the last image position stays active; image targets use `-100`.
+For image prompts, pass the PreparedInput returned by the shared preparation flow, with image position counts supplied by the processor. A prompt with five expanded positions and a two-token completion produces targets [-100, -100, -100, -100, 12, 13]. The first text target predicted from the last image position stays active; image targets use -100.
 
-Use optional `weights` for supervised loss, or supply both `logprobs` and `advantages` for policy loss. These families cannot be combined. Each field and the optional boolean `completion_mask` must match the completion length. The builder pads condition fields with zero and zeroes masked completion fields. An all-false mask can produce a Datum with no active targets. Submit it to PyTRIO with `auto_shift=False`.
+Use optional weights for supervised loss, or supply both logprobs and advantages for policy loss. These families cannot be combined. Each field and the optional boolean completion_mask must match the completion length. The builder pads condition fields with zero and zeroes masked completion fields. An all-false mask can produce a Datum with no active targets. Submit it to PyTRIO with auto_shift=False.
 
-When constructing loss inputs directly or calling `LossSpec.validate_datum`, all loss fields must match the expanded model length. Image targets must be `-100`; explicit `weights` and `advantages` at ignored targets must be zero. Invalid lengths, nonzero ignored weights, and nonfinite numbers raise errors. The shared builder validates text numbers before masking them. SFT, DPO, OPD, and PPO Datum construction reuse these helpers; support for multimodal inputs in other training stages depends on the corresponding Trainer capability checks.
+When constructing loss inputs directly or calling LossSpec.validate_datum, all loss fields must match the expanded model length. Image targets must be -100; explicit weights and advantages at ignored targets must be zero. Invalid lengths, nonzero ignored weights, and nonfinite numbers raise errors. The shared builder validates text numbers before masking them. SFT, DPO, OPD, and PPO Datum construction reuse these helpers; support for multimodal inputs in other training stages depends on the corresponding Trainer capability checks.
 
 ## Score completion tokens at expanded positions
 
-`score_completion(sampling_client, prompt_tokens, completion_tokens)` and its async counterpart `score_completion_async` accept a `PreparedInput`, SDK `ModelInput`, or integer sequence as the prompt. Completion tokens must be a nonempty text token sequence. Both helpers preserve image chunks, append the full completion, call SDK `compute_logprobs`, and return one score per completion token. An optional `model_input_factory` still converts raw integer sequences only.
+score_completion(sampling_client, prompt_tokens, completion_tokens) and its async counterpart score_completion_async accept a PreparedInput, SDK ModelInput, or integer sequence as the prompt. Completion tokens must be a nonempty text token sequence. Both helpers preserve image chunks, append the full completion, call SDK compute_logprobs, and return one score per completion token. An optional model_input_factory still converts raw integer sequences only.
 
-Use `completion_logprobs` when you already have the full-sequence sampling scores. Pass `prompt=prepared` to derive the completion offset from the actual expanded input. The legacy `prompt_length` parameter remains supported but must count expanded positions and cannot be supplied alongside `prompt`.
+Use completion_logprobs when you already have the full-sequence sampling scores. Pass prompt=prepared to derive the completion offset from the actual expanded input. The legacy prompt_length parameter remains supported but must count expanded positions and cannot be supplied alongside prompt.
 
 ```python
-from triotune.dataset import PreparedInput
-from triotune.utils.scoring import (
+from triotune.api import (
+    PreparedInput,
     completion_logprobs,
     score_completion,
     score_completion_async,
@@ -106,24 +132,24 @@ async def score_with_client_async(sampling_client):
     return await score_completion_async(sampling_client, prompt, [12, 13])
 ```
 
-For image prompts, replace the example prompt with the `PreparedInput` from the shared preparation flow. If a prompt contains one text position and three image positions, SDK scores `[None, None, None, None, -0.5, -0.25]` yield completion scores `[-0.5, -0.25]`. The first text score after the image is retained.
+For image prompts, replace the example prompt with the PreparedInput from the shared preparation flow. If a prompt contains one text position and three image positions, SDK scores [None, None, None, None, -0.5, -0.25] yield completion scores [-0.5, -0.25]. The first text score after the image is retained.
 
-SDK 0.2.13 permits `None` at the first and image prompt positions. The client adapter preserves the response; extraction keeps positions and their validity before selecting the completion. Do not replace `None` with zero or remove it beforehand. Each completion text target needs a finite, nonpositive score. Missing scores, NaN, infinity, and positive values raise errors identifying the expanded position and completion offset. This contract applies to full-sequence sampling scores; shifted training forward/custom loss outputs have a separate contract.
+SDK 0.2.13 permits None at the first and image prompt positions. The client adapter preserves the response; extraction keeps positions and their validity before selecting the completion. Do not replace None with zero or remove it beforehand. Each completion text target needs a finite, nonpositive score. Missing scores, NaN, infinity, and positive values raise errors identifying the expanded position and completion offset. This contract applies to full-sequence sampling scores; shifted training forward/custom loss outputs have a separate contract.
 
 ## Training scores and token accounting
 
-Training `forward(auto_shift=False)` logprobs align with Datum `target_tokens` and must match the expanded model length. Custom loss receives one-dimensional PyTorch tensors built by the SDK. These outputs omit sampling's extra initial position and must not use the full-sequence sampling extractor. The SDK converts scores to tensors before invoking custom loss, so callbacks cannot recover `None` rejected by the SDK. For NaN/infinity delivered to a callback, Triotune excludes image and condition targets by their mask before loss arithmetic; nonfinite active text scores fail explicitly. Fully masked rows keep zero gradients; a PPO batch with no active actions still fails.
+Training forward(auto_shift=False) logprobs align with Datum target_tokens and must match the expanded model length. Custom loss receives one-dimensional PyTorch tensors built by the SDK. These outputs omit sampling's extra initial position and must not use the full-sequence sampling extractor. The SDK converts scores to tensors before invoking custom loss, so callbacks cannot recover None rejected by the SDK. For NaN/infinity delivered to a callback, Triotune excludes image and condition targets by their mask before loss arithmetic; nonfinite active text scores fail explicitly. Fully masked rows keep zero gradients; a PPO batch with no active actions still fails.
 
 PPO proximal/native scoring, OPD ratio diagnostics, and critic marker readouts validate their own training targets. Masked tool text does not contribute to active policy scores. Optional diagnostics may be omitted entirely; supplied outputs must have aligned lengths and finite scores at active targets.
 
-Count input compute and active text targets separately. `compute_train_tokens` includes expanded image positions and repeated submitted compute. `compute_target_tokens` counts text targets other than `-100`, excluding explicit zero weights. A zero advantage remains a valid action and does not define a mask. Chosen/rejected preference lengths and advantage vectors count completion text, excluding image padding. Sampling accounting prefers SDK usage; its fallback accepts `prompt=prepared` for expanded input positions and counts only generated text as output.
+Count input compute and active text targets separately. compute_train_tokens includes expanded image positions and repeated submitted compute. compute_target_tokens counts text targets other than -100, excluding explicit zero weights. A zero advantage remains a valid action and does not define a mask. Chosen/rejected preference lengths and advantage vectors count completion text, excluding image padding. Sampling accounting prefers SDK usage; its fallback accepts prompt=prepared for expanded input positions and counts only generated text as output.
 
-SDK `output_tokens` defaults to zero. When sequences are available and output usage is missing or zero, accounting falls back to the generated text token count across all sequences. Positive usage retains precedence. Empty generation counts as zero; an explicit zero without sequence details also remains zero. Invalid usage such as negative numbers or booleans raises an error.
+SDK output_tokens defaults to zero. When sequences are available and output usage is missing or zero, accounting falls back to the generated text token count across all sequences. Positive usage retains precedence. Empty generation counts as zero; an explicit zero without sequence details also remains zero. Invalid usage such as negative numbers or booleans raises an error.
 
 ```python
-from triotune.dataset import PreparedInput
-from triotune.utils.datums import completion_datum
-from triotune.utils.token_usage import (
+from triotune.api import (
+    PreparedInput,
+    completion_datum,
     compute_sample_tokens,
     compute_target_tokens,
     compute_train_tokens,
