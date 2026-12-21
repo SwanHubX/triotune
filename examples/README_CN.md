@@ -9,6 +9,7 @@
 | 任务 | 配方 | 指南 |
 | --- | --- | --- |
 | 首次运行 SFT | [小数据集与 CLI](./sft/README.md) | [SFT 快速开始](../docs/source_cn/get-started/quickstart.md) |
+| 本地图片 SFT | [数据生成与 CLI/Python 示例](./vision/README.md) | [最小配方](./vision/sft.yaml) |
 | GSM8K PPO | [脚本与 YAML](./ppo/gsm8k_ppo.py) | [PPO 系列算法](../docs/source_cn/algorithms/ppo-family.md) |
 | GSM8K GRPO | [脚本与 YAML](./grpo/gsm8k_grpo.py) | [GRPO 指南](../docs/source_cn/algorithms/grpo.md) |
 | GSM8K DPO | [脚本与 YAML](./dpo/gsm8k_dpo.py) | [DPO 指南](../docs/source_cn/algorithms/dpo.md) |

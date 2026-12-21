@@ -1,0 +1,35 @@
+# Candidate model ID; verify image training support on your deployment.
+model:
+  name: Qwen/Qwen3.5-4B
+  lora_rank: 8
+training:
+  batch_size: 1
+  max_steps: 1
+  seed: 42
+optimizer:
+  learning_rate: 0.0001
+data:
+  train_dataset: [./generated/train.jsonl]
+  valid_dataset: [./generated/valid.jsonl]
+  max_length: 8192
+  completion_only_loss: true
+  chat_template_kwargs: {enable_thinking: false}
+  media:
+    enabled: true
+    allow_remote: false
+execution:
+  max_in_flight: 1
+evaluation:
+  before_train: false
+  after_train: true
+  batch_size: 1
+  max_batches: 1
+checkpoint:
+  save_every: 0
+  sampler:
+    enabled: false
+reporting:
+  report_to: null
+  logging_steps: 1
+output:
+  output_dir: ../../output/vision-sft
