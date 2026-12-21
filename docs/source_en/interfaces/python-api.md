@@ -75,6 +75,39 @@ Use optional `weights` for supervised loss, or supply both `logprobs` and `advan
 
 When constructing loss inputs directly or calling `LossSpec.validate_datum`, all loss fields must match the expanded model length. Image targets must be `-100`; explicit `weights` and `advantages` at ignored targets must be zero. Invalid lengths, nonzero ignored weights, and nonfinite numbers raise errors. The shared builder validates text numbers before masking them. SFT, DPO, OPD, and PPO Datum construction reuse these helpers; support for multimodal inputs in other training stages depends on the corresponding Trainer capability checks.
 
+## Score completion tokens at expanded positions
+
+`score_completion(sampling_client, prompt_tokens, completion_tokens)` and its async counterpart `score_completion_async` accept a `PreparedInput`, SDK `ModelInput`, or integer sequence as the prompt. Completion tokens must be a nonempty text token sequence. Both helpers preserve image chunks, append the full completion, call SDK `compute_logprobs`, and return one score per completion token. An optional `model_input_factory` still converts raw integer sequences only.
+
+Use `completion_logprobs` when you already have the full-sequence sampling scores. Pass `prompt=prepared` to derive the completion offset from the actual expanded input. The legacy `prompt_length` parameter remains supported but must count expanded positions and cannot be supplied alongside `prompt`.
+
+```python
+from triotune.dataset import PreparedInput
+from triotune.utils.scoring import (
+    completion_logprobs,
+    score_completion,
+    score_completion_async,
+)
+
+prompt = PreparedInput.from_tokens([10, 11])
+scores = completion_logprobs(
+    [None, -0.1, -0.5, -0.25], prompt=prompt, completion_length=2,
+)
+assert scores == [-0.5, -0.25]
+
+
+def score_with_client(sampling_client):
+    return score_completion(sampling_client, prompt, [12, 13])
+
+
+async def score_with_client_async(sampling_client):
+    return await score_completion_async(sampling_client, prompt, [12, 13])
+```
+
+For image prompts, replace the example prompt with the `PreparedInput` from the shared preparation flow. If a prompt contains one text position and three image positions, SDK scores `[None, None, None, None, -0.5, -0.25]` yield completion scores `[-0.5, -0.25]`. The first text score after the image is retained.
+
+SDK 0.2.13 permits `None` at the first and image prompt positions. The client adapter preserves the response; extraction keeps positions and their validity before selecting the completion. Do not replace `None` with zero or remove it beforehand. Each completion text target needs a finite, nonpositive score. Missing scores, NaN, infinity, and positive values raise errors identifying the expanded position and completion offset. This contract applies to full-sequence sampling scores; shifted training forward/custom loss outputs have a separate contract.
+
 ## Choose how to connect
 
 Python trainer classes use the PyTRIO service and the active PyTRIO credentials. Use the AgentRL OpenAI integration when your goal is to call Chat Completions or Responses through an external provider and run local tools. The integration also documents how to use a PyTRIO sampling snapshot for training and how to pass an existing SDK client. [Connect an OpenAI-compatible client](../services/agentrl/openai-integration.md#supply-your-own-provider-client)

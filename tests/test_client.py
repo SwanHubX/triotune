@@ -6,16 +6,64 @@ import importlib
 import threading
 import time
 import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
+from pytrio import SamplingParams
+from pytrio.types import EncodedTextChunk, ImageChunk, ModelInput, SampleResponse, SampleSequence
 from pytrio.types.future.api_future import APIFuture
 
-from triotune.api.client_api import call_async, wait_async
+from triotune.api.client_api import call, call_async, wait_async
 
 
 class _BlockingFuture:
     def result(self) -> str:
         time.sleep(0.05)
         return "blocking-result"
+
+
+class SamplingResponseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_sampling_retains_none_positions_and_generated_text_scores(self):
+        prompt = ModelInput(chunks=[
+            EncodedTextChunk(tokens=[10]),
+            ImageChunk(data=b"image", format="png", expected_tokens=3),
+            EncodedTextChunk(tokens=[11]),
+        ])
+        for scores in ([None, None, None, None, -0.5], [None] * 5):
+            with self.subTest(scores=scores):
+                response = SampleResponse(
+                    sequences=[SampleSequence(tokens=[12], logprobs=[-0.25], stop_reason="stop")],
+                    prompt_logprobs=scores,
+                    topk_prompt_logprobs=[None, None, None, None, [(11, -0.5)]],
+                )
+                client = SimpleNamespace(
+                    sample=Mock(return_value=response),
+                    sample_async=AsyncMock(return_value=response),
+                )
+                params = SamplingParams(max_tokens=1)
+                sync = call(client, "sample", prompt=prompt, num_samples=1, sampling_params=params)
+                async_ = await call_async(
+                    client, "sample", prompt=prompt, num_samples=1, sampling_params=params,
+                )
+                for result in (sync, async_):
+                    self.assertIs(result, response)
+                    self.assertEqual(result.prompt_logprobs, scores)
+                    self.assertEqual(len(result.prompt_logprobs), len(prompt))
+                    self.assertEqual(result.topk_prompt_logprobs[:4], [None] * 4)
+                    self.assertEqual(result.sequences[0].tokens, [12])
+                    self.assertEqual(result.sequences[0].logprobs, [-0.25])
+                self.assertIs(client.sample.call_args.kwargs["prompt"], prompt)
+                self.assertIs(client.sample_async.call_args.kwargs["prompt"], prompt)
+
+    async def test_compute_logprobs_keeps_raw_positions_until_scoring(self):
+        values = [None, None, None, -0.5, -0.25]
+        client = SimpleNamespace(
+            compute_logprobs=Mock(return_value=values),
+            compute_logprobs_async=AsyncMock(return_value=values),
+        )
+        self.assertIs(call(client, "compute_logprobs", "input"), values)
+        self.assertIs(await call_async(client, "compute_logprobs", "input"), values)
+        self.assertEqual(values, [None, None, None, -0.5, -0.25])
 
 
 class WaitAsyncTests(unittest.IsolatedAsyncioTestCase):

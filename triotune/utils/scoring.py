@@ -37,6 +37,7 @@ from numbers import Integral, Real
 from typing import Any
 
 from ..api.client_api import call, call_async
+from ..dataset.model_input import PreparedInput
 from .datums import materialize_model_input
 
 
@@ -68,22 +69,60 @@ def _tokens(values: Sequence[int], *, source: str) -> list[int]:
     return [int(token) for token in tokens]
 
 
+def _prompt(values: Any) -> PreparedInput | list[int]:
+    """Validate a prompt while keeping image chunks and expanded positions."""
+
+    if hasattr(values, "chunks"):
+        values = PreparedInput(values)
+    if isinstance(values, PreparedInput):
+        if not len(values):
+            raise ValueError("Prompt must contain at least one model position.")
+        return values
+    return _tokens(values, source="Prompt")
+
+
+def _scoring_input(
+    prompt_tokens: Any,
+    completion_tokens: Sequence[int],
+    model_input_factory: Callable[[Sequence[int]], Any] | None,
+) -> tuple[Any, PreparedInput | list[int], int]:
+    """Build the exact full scoring context shared by sync and async calls."""
+
+    prompt = _prompt(prompt_tokens)
+    completion = _tokens(completion_tokens, source="Completion")
+    full = (
+        prompt.append_text(completion)
+        if isinstance(prompt, PreparedInput) else prompt + completion
+    )
+    return (
+        materialize_model_input(full, model_input_factory=model_input_factory),
+        prompt,
+        len(completion),
+    )
+
+
 def completion_logprobs(
     values: Sequence[float | None],
     *,
-    prompt_length: int,
+    prompt: PreparedInput | Sequence[int] | Any | None = None,
+    prompt_length: int | None = None,
     completion_length: int,
     source: str = "Scored",
 ) -> list[float]:
     """Extract finite completion scores from a full-sequence SDK response.
 
-    PyTRIO returns one position for every input token and may use ``None`` for
-    the first, unscored token.  Prompt positions are intentionally ignored;
-    every completion position must contain a finite, nonpositive logprob.
+    PyTRIO returns one score per expanded input position and may use ``None``
+    for the first and image positions. Their indices and validity are retained
+    before selecting completion positions. Every completion text position must
+    contain a finite, nonpositive logprob; missing scores are never zero-filled
+    or dropped. This contract is distinct from shifted training forward output.
 
     Args:
         values: Full-sequence scores returned by ``compute_logprobs``.
-        prompt_length: Number of prompt tokens at the start of the sequence.
+        prompt: PreparedInput, SDK ModelInput, or raw prompt tokens. Its expanded
+            length determines the completion boundary. Pass this or prompt_length.
+        prompt_length: Legacy explicit expanded prompt length. For image inputs,
+            prefer passing prompt to avoid guessing offsets from text tokens.
         completion_length: Number of completion tokens following the prompt.
         source: Policy/model label used in validation errors.
 
@@ -95,6 +134,13 @@ def completion_logprobs(
         ValueError: If lengths do not align or a completion score is missing,
             non-finite, or positive.
     """
+
+    if prompt is not None:
+        if prompt_length is not None:
+            raise TypeError("pass either prompt or prompt_length, not both.")
+        prompt_length = len(_prompt(prompt))
+    elif prompt_length is None:
+        raise TypeError("prompt or prompt_length is required.")
 
     # Lengths define the only valid boundary between prompt and completion.
     # Validate them before slicing so malformed callers cannot silently shift
@@ -121,26 +167,30 @@ def completion_logprobs(
             f"{source} logprobs must align with the full prompt plus completion."
         )
 
-    # Prompt scores are conditioning context, not training targets. Only the
-    # suffix associated with generated completion tokens is returned.
-    completion = scores[int(prompt_length) :]
-    if any(
-        value is None
-        or not isinstance(value, Real)
-        or isinstance(value, bool)
-        or not math.isfinite(float(value))
-        or float(value) > 0
-        for value in completion
-    ):
+    # Keep validity at each original position. In particular, neither filling
+    # None with zero nor removing it before slicing preserves this contract.
+    valid = [
+        isinstance(value, Real)
+        and not isinstance(value, bool)
+        and math.isfinite(float(value))
+        and float(value) <= 0
+        for value in scores
+    ]
+    start = int(prompt_length)
+    for position in range(start, expected):
+        if valid[position]:
+            continue
         raise ValueError(
-            f"{source} completion must contain finite, nonpositive logprobs."
+            f"{source} completion must contain finite, nonpositive logprobs; "
+            f"missing or invalid score at expanded position {position} "
+            f"(completion token {position - start})."
         )
-    return [float(value) for value in completion if value is not None]
+    return [float(value) for value in scores[start:]]
 
 
 def score_completion(
     client: Any,
-    prompt_tokens: Sequence[int],
+    prompt_tokens: PreparedInput | Sequence[int] | Any,
     completion_tokens: Sequence[int],
     *,
     model_input_factory: Callable[[Sequence[int]], Any] | None = None,
@@ -150,27 +200,18 @@ def score_completion(
 
     Args:
         client: Sampling client exposing ``compute_logprobs``.
-        prompt_tokens: Conditioning token IDs.
+        prompt_tokens: PreparedInput, SDK ModelInput, or conditioning token IDs.
         completion_tokens: Existing completion token IDs to evaluate.
-        model_input_factory: Optional ``ModelInput`` constructor. The default
-            lazily imports PyTRIO; tests can inject a lightweight factory.
+        model_input_factory: Optional constructor for raw token sequences only.
+            Prepared/SDK prompts preserve image chunks without using the factory.
         source: Policy/model label used in response-validation errors.
 
     Returns:
         One logprob for each completion token.
     """
 
-    # Validate both segments independently so an empty or malformed completion
-    # is rejected before any remote request is submitted.
-    prompt = _tokens(prompt_tokens, source="Prompt")
-    completion = _tokens(completion_tokens, source="Completion")
-
-    # The scoring API requires the exact full causal context. Keeping prompt
-    # and completion separate until here makes the later slicing boundary
-    # explicit and prevents off-by-one alignment errors.
-    model_input = materialize_model_input(
-        prompt + completion,
-        model_input_factory=model_input_factory,
+    model_input, prompt, completion_length = _scoring_input(
+        prompt_tokens, completion_tokens, model_input_factory,
     )
     values = call(client, "compute_logprobs", model_input)
 
@@ -178,15 +219,15 @@ def score_completion(
     # the returned scores and ``completion_tokens``.
     return completion_logprobs(
         values,
-        prompt_length=len(prompt),
-        completion_length=len(completion),
+        prompt=prompt,
+        completion_length=completion_length,
         source=source,
     )
 
 
 async def score_completion_async(
     client: Any,
-    prompt_tokens: Sequence[int],
+    prompt_tokens: PreparedInput | Sequence[int] | Any,
     completion_tokens: Sequence[int],
     *,
     model_input_factory: Callable[[Sequence[int]], Any] | None = None,
@@ -200,31 +241,25 @@ async def score_completion_async(
     Args:
         client: Sampling client exposing ``compute_logprobs_async`` or a
             compatible synchronous fallback.
-        prompt_tokens: Conditioning token IDs.
+        prompt_tokens: PreparedInput, SDK ModelInput, or conditioning token IDs.
         completion_tokens: Existing completion token IDs to evaluate.
-        model_input_factory: Optional ``ModelInput`` constructor.
+        model_input_factory: Optional constructor for raw token sequences only.
         source: Policy/model label used in response-validation errors.
 
     Returns:
         One logprob for each completion token.
     """
 
-    # Perform local validation before yielding control to a remote request.
-    prompt = _tokens(prompt_tokens, source="Prompt")
-    completion = _tokens(completion_tokens, source="Completion")
-
-    # Score exactly the same causal sequence as the synchronous path.
-    model_input = materialize_model_input(
-        prompt + completion,
-        model_input_factory=model_input_factory,
+    model_input, prompt, completion_length = _scoring_input(
+        prompt_tokens, completion_tokens, model_input_factory,
     )
     values = await call_async(client, "compute_logprobs", model_input)
 
     # Apply the shared alignment checks after resolving the remote response.
     return completion_logprobs(
         values,
-        prompt_length=len(prompt),
-        completion_length=len(completion),
+        prompt=prompt,
+        completion_length=completion_length,
         source=source,
     )
 

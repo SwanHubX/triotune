@@ -75,6 +75,39 @@ policy_datum = completion_datum(
 
 直接构造 loss input 或调用 `LossSpec.validate_datum` 时，各 loss 字段长度必须等于模型展开位置数；图像目标必须为 `-100`，被忽略目标的显式 `weights` 和 `advantages` 必须为零。错误长度、非零忽略权重及非有限数值会明确报错。共享构造不会用零乘 NaN 来清理无效值，调用者应只提供有效的文本数值。SFT、DPO、OPD 和 PPO 的 Datum 构造复用上述实现；其他训练阶段的多模态支持以对应 Trainer 的能力检查为准。
 
+## 按展开位置评分 completion
+
+`score_completion(sampling_client, prompt_tokens, completion_tokens)` 和异步版本 `score_completion_async` 接受 `PreparedInput`、SDK `ModelInput` 或原整数序列作为 prompt。completion 始终是非空文本 token ID 序列。函数保留图像 chunks，追加完整 completion 后调用 SDK `compute_logprobs`，返回与 completion 一一对应的文本分数。`model_input_factory` 仍只转换原整数序列。
+
+已经持有完整序列的采样评分时，可用 `completion_logprobs` 提取答案。推荐传 `prompt=prepared`，由输入中的实际展开位置确定偏移；旧参数 `prompt_length` 仍可用，但必须是展开长度，不能与 `prompt` 同时传入。
+
+```python
+from triotune.dataset import PreparedInput
+from triotune.utils.scoring import (
+    completion_logprobs,
+    score_completion,
+    score_completion_async,
+)
+
+prompt = PreparedInput.from_tokens([10, 11])
+scores = completion_logprobs(
+    [None, -0.1, -0.5, -0.25], prompt=prompt, completion_length=2,
+)
+assert scores == [-0.5, -0.25]
+
+
+def score_with_client(sampling_client):
+    return score_completion(sampling_client, prompt, [12, 13])
+
+
+async def score_with_client_async(sampling_client):
+    return await score_completion_async(sampling_client, prompt, [12, 13])
+```
+
+图文场景将示例中的 prompt 替换为统一 prepare 流程得到的 `PreparedInput`。例如 prompt 由 1 个文本位置和 3 个图像位置组成，SDK 返回 `[None, None, None, None, -0.5, -0.25]` 时，两个 completion 分数仍为 `[-0.5, -0.25]`，图片后的首个文本分数不会丢失。
+
+SDK 0.2.13 的首位置和图像 prompt logprob 可以为 `None`。客户端适配层保留原始位置；提取函数先保留位置及有效性，再选择 completion。不要预先把 `None` 替换为零或删除它们。每个 completion 文本目标都必须有有限、非正的分数；缺失、NaN、无穷或正值会报错，并标明展开位置与 completion 内偏移。此契约适用于采样侧完整序列评分；训练 forward/custom loss 的右移输出应按其独立契约处理。
+
 ## 选择 API 接入方式
 
 Python 训练器使用 PyTRIO 服务和当前 PyTRIO 凭据。若应用要通过外部服务调用 Chat Completions 或 Responses 并执行本地工具，可以使用 AgentRL 的 OpenAI 接入。接入指南还介绍如何复用已有 SDK client，以及如何将 PyTRIO 采样快照用于训练。[接入 OpenAI 兼容客户端](../services/agentrl/openai-integration.md#注入自己的服务客户端)
