@@ -108,6 +108,33 @@ async def score_with_client_async(sampling_client):
 
 SDK 0.2.13 的首位置和图像 prompt logprob 可以为 `None`。客户端适配层保留原始位置；提取函数先保留位置及有效性，再选择 completion。不要预先把 `None` 替换为零或删除它们。每个 completion 文本目标都必须有有限、非正的分数；缺失、NaN、无穷或正值会报错，并标明展开位置与 completion 内偏移。此契约适用于采样侧完整序列评分；训练 forward/custom loss 的右移输出应按其独立契约处理。
 
+## 训练评分契约与 token 统计
+
+训练 `forward(auto_shift=False)` 的 logprob 按 Datum 的 `target_tokens` 位置对齐，长度必须等于模型展开长度；custom loss 接收 SDK 构造的一维 PyTorch 张量。它们不包含采样评分的额外首位置，不能传给完整序列采样提取函数。SDK 在进入 custom loss 前即将结果转换为张量，因此回调不能恢复 SDK 已拒绝的 `None`。对于已交付回调的 NaN/无穷，Triotune 先按 target mask 排除图片和条件位置，再计算 loss；有效文本目标的非有限分数会明确失败。全掩码行保留零梯度；整个 PPO 批次没有有效 action 时仍报错。
+
+PPO proximal/native、OPD ratio 诊断与 critic marker 读数也按各自训练目标校验。PPO masked 工具文本不参与有效策略评分。可选诊断输出整体省略时不生成该指标；提供输出后，错长度或有效目标缺分会明确失败。
+
+输入计算量和有效文本目标分别统计：`compute_train_tokens` 包含图像展开位置及每次提交的重复计算；`compute_target_tokens` 只统计非 `-100` 且显式权重大于零的文本目标。advantage 为零仍是有效 action，不能作为掩码。preference 的 chosen/rejected 长度及 advantage 向量按 completion 文本计数，不包含图片 padding。采样统计优先使用 SDK usage，缺失时可传 `prompt=prepared`，从视觉展开长度计算输入，输出只数生成文本。
+
+```python
+from triotune.dataset import PreparedInput
+from triotune.utils.datums import completion_datum
+from triotune.utils.token_usage import (
+    compute_sample_tokens,
+    compute_target_tokens,
+    compute_train_tokens,
+)
+
+prompt = PreparedInput.from_tokens([10, 11])
+datum = completion_datum(prompt, [12, 13], completion_mask=[True, False])
+assert compute_train_tokens([datum]) == 3
+assert compute_target_tokens([datum]) == 1
+usage = compute_sample_tokens({"sequences": [{"tokens": [12, 13]}]}, prompt=prompt)
+assert (usage.input_tokens, usage.output_tokens) == (2, 2)
+```
+
+图文 prompt 可直接替换上例中的 prompt。若含 1 个文本位置、3 个图像位置及 2 个 completion token，对应训练输入为 5 个位置，有效目标仍由文本 completion mask 决定。
+
 ## 选择 API 接入方式
 
 Python 训练器使用 PyTRIO 服务和当前 PyTRIO 凭据。若应用要通过外部服务调用 Chat Completions 或 Responses 并执行本地工具，可以使用 AgentRL 的 OpenAI 接入。接入指南还介绍如何复用已有 SDK client，以及如何将 PyTRIO 采样快照用于训练。[接入 OpenAI 兼容客户端](../services/agentrl/openai-integration.md#注入自己的服务客户端)

@@ -1,14 +1,77 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
+
+from pytrio.types import EncodedTextChunk, ImageChunk, ModelInput
+
+from triotune.dataset import ImagePreferenceExample, PreparedInput
+from triotune.utils.datums import completion_datum
 
 from triotune.utils.token_usage import (
     SampleTokens,
     compute_sample_tokens,
     compute_train_tokens,
+    compute_target_tokens,
 )
 
 
 class TokenUsageTests(unittest.TestCase):
+    def image_prompt(self):
+        return PreparedInput(ModelInput(chunks=[
+            EncodedTextChunk(tokens=[10]),
+            ImageChunk(data=b"image", format="png", expected_tokens=3),
+        ]))
+
+    def test_visual_compute_and_effective_text_targets_are_separate(self):
+        prompt = self.image_prompt()
+        supervised = completion_datum(prompt, [11, 12], weights=[1.0, 0.0])
+        policy = completion_datum(
+            prompt, [11, 12], completion_mask=[False, True],
+            logprobs=[-0.5, -0.5], advantages=[2.0, 0.0],
+        )
+        with patch.object(ModelInput, "to_ints", side_effect=AssertionError):
+            self.assertEqual(compute_train_tokens([supervised, policy]), 10)
+            self.assertEqual(compute_target_tokens([supervised, policy]), 2)
+            # Zero advantage is still a valid text action; it is not a mask.
+            self.assertEqual(compute_target_tokens([policy]), 1)
+            self.assertEqual(compute_train_tokens([
+                SimpleNamespace(model_input=prompt), SimpleNamespace(model_input=prompt.model_input)
+            ]), 8)
+
+    def test_sampling_fallback_counts_visual_input_and_only_generated_text(self):
+        prompt = self.image_prompt()
+        response = SimpleNamespace(sequences=[
+            SimpleNamespace(tokens=[11, 12]), SimpleNamespace(tokens=[13]),
+        ])
+        self.assertEqual(compute_sample_tokens(response, prompt=prompt), SampleTokens(4, 3))
+        self.assertEqual(compute_sample_tokens(response, prompt=prompt.model_input), SampleTokens(4, 3))
+        response.input_tokens = 8
+        response.output_tokens = 3
+        self.assertEqual(compute_sample_tokens(response, prompt=prompt), SampleTokens(8, 3))
+        with self.assertRaisesRegex(TypeError, "either prompt or prompt_tokens"):
+            compute_sample_tokens(response, prompt=prompt, prompt_tokens=4)
+
+    def test_preference_counts_exclude_images_and_condition_positions(self):
+        pair = ImagePreferenceExample(self.image_prompt(), [11, 12], [13])
+        datums = [completion_datum(pair.prompt, tokens) for tokens in (pair.chosen, pair.rejected)]
+        self.assertEqual(compute_train_tokens(datums), 9)
+        self.assertEqual(compute_target_tokens(datums), 3)
+        self.assertEqual(sum(pair.chosen_loss_mask), 2)
+        self.assertEqual(sum(pair.rejected_loss_mask), 1)
+
+    def test_no_active_text_targets_and_invalid_alignment(self):
+        datum = completion_datum(self.image_prompt(), [11], completion_mask=[False])
+        self.assertEqual(compute_train_tokens([datum]), 4)
+        self.assertEqual(compute_target_tokens([datum]), 0)
+        self.assertEqual(compute_target_tokens([]), 0)
+        for fields in (
+            {"target_tokens": [-100]},
+            {"target_tokens": [-100, -100, -100, 11], "weights": [1.0]},
+            {"target_tokens": [11, -100, -100, 11]},
+        ):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                compute_target_tokens([SimpleNamespace(model_input=datum.model_input, loss_fn_inputs=fields)])
+
     def test_compute_train_tokens_counts_model_inputs(self) -> None:
         datums = [
             SimpleNamespace(model_input=SimpleNamespace(length=3)),

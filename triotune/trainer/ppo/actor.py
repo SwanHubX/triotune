@@ -14,6 +14,7 @@ from ...api.cli_args import PPOConfig
 from ...api.client_api import call_async, optimizer_params
 from ...utils.scheduler import optimizer_horizons
 from ...utils.token_usage import compute_train_tokens
+from ...utils.training_scores import training_logprobs
 from .advantages import PPOAlgorithmPlan, prepare_advantages
 from .datum import batch_datums, build_datum, completion_logprobs
 from .loss import make_loss_fn
@@ -25,8 +26,10 @@ def _native_policy_metrics(result, batch: PreparedBatch, config: PPOConfig):
     """Recover policy-drift diagnostics from a built-in PPO response."""
 
     outputs = getattr(result, "loss_fn_outputs", None)
-    if not isinstance(outputs, list) or len(outputs) != len(batch.trajectories):
+    if outputs is None or outputs == []:
         return {}
+    if not isinstance(outputs, list) or len(outputs) != len(batch.trajectories):
+        raise ValueError("PPO native forward output count must match trajectories.")
     deltas = []
     for output, trajectory, proximal, mask in zip(
         outputs,
@@ -36,11 +39,15 @@ def _native_policy_metrics(result, batch: PreparedBatch, config: PPOConfig):
         strict=True,
     ):
         if not isinstance(output, Mapping):
-            return {}
-        values = getattr(output.get("logprobs"), "data", None)
-        if not isinstance(values, list):
-            return {}
+            raise ValueError("PPO native forward output requires training logprobs.")
+        if "logprobs" not in output:
+            raise ValueError("PPO native forward output requires training logprobs.")
         start = len(trajectory.prompt_tokens) - 1
+        targets = [-100] * start + [
+            token if active else -100
+            for token, active in zip(trajectory.completion_tokens, mask, strict=True)
+        ]
+        values = training_logprobs(output["logprobs"], targets, source="PPO native forward")
         current = values[start:]
         if len(current) != len(mask):
             return {}

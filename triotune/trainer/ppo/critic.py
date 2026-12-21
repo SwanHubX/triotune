@@ -18,6 +18,7 @@ from ...utils.checkpoint import save_checkpoint_async
 from ...utils.datums import materialize_datum
 from ...utils.scheduler import optimizer_horizons
 from ...utils.token_usage import compute_train_tokens
+from ...utils.training_scores import masked_training_logprobs, training_logprobs
 from .datum import IGNORE_INDEX, TrainingDatums
 from .minibatch import MinibatchPlan, plan_minibatches
 from .trajectory import Trajectory
@@ -68,8 +69,16 @@ def values_from_logprobs(logprobs, trajectories, config):
                 "Critic logprobs must align with full prompt+completion inputs."
             )
         start = len(trajectory.prompt_tokens) - 1
+        targets = [-100] * start + [0] * (expected - start)
+
+        def validated(row):
+            if hasattr(row, "detach"):
+                return masked_training_logprobs(row, targets, source="Critic marker")[start:]
+            return np.asarray(training_logprobs(row, targets, source="Critic marker"))[start:]
+
+        positive, negative = validated(positive), validated(negative)
         values.append(
-            config.critic_value_scale * (positive[start:] - negative[start:])
+            config.critic_value_scale * (positive - negative)
             + config.critic_value_bias
         )
     return values
@@ -93,13 +102,16 @@ def value_loss(values, old_values, returns, mask, *, clip: float = 0.2, weights=
     valid = mask.bool()
     if not valid.any():
         raise ValueError("Value loss requires active tokens.")
+    values, old_values, returns = values[valid], old_values[valid], returns[valid]
+    if not all(torch.isfinite(row).all() for row in (values, old_values, returns)):
+        raise ValueError("Active value predictions and targets must be finite.")
     bounded = old_values.detach() + (values - old_values.detach()).clamp(-clip, clip)
     losses = (
         0.5
         * torch.maximum(
             (values - returns.detach()).square(),
             (bounded - returns.detach()).square(),
-        )[valid]
+        )
     )
     if weights is None:
         return losses.mean()
@@ -175,7 +187,7 @@ def make_value_loss_fn(trajectories, returns, masks, config, token_ids):
         )
         # Keep a differentiable dependency for every marker datum, including
         # rows whose action positions are fully masked by the rollout.
-        objective = objective + sum(lp.sum() * 0 for lp in logprobs)
+        objective = objective + sum(lp.reshape(-1)[:0].sum() for lp in logprobs)
         if not torch.isfinite(objective):
             raise FloatingPointError("Critic loss is nonfinite.")
         with torch.no_grad():
@@ -279,11 +291,12 @@ class PyTRIOCritic:
         )
         self.train_tokens += compute_train_tokens(data)
         logprobs = [
-            np.asarray(output["logprobs"].tolist(), dtype=np.float64)
-            for output in result.loss_fn_outputs
+            np.asarray(training_logprobs(
+                output.get("logprobs"), datum.loss_fn_inputs["target_tokens"].data,
+                source="Critic forward",
+            ), dtype=np.float64)
+            for output, datum in zip(result.loss_fn_outputs, data, strict=True)
         ]
-        if any(not np.isfinite(row).all() for row in logprobs):
-            raise FloatingPointError("Critic logprobs are nonfinite.")
         return [
             row.tolist()
             for row in values_from_logprobs(logprobs, trajectories, self.config)

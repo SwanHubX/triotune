@@ -48,7 +48,7 @@ from ..utils.terminal import (
     write_progress_metrics,
     write_step_progress,
 )
-from ..utils.token_usage import compute_train_tokens
+from ..utils.token_usage import compute_target_tokens, compute_train_tokens
 from .sft.state import SFTState
 
 
@@ -345,16 +345,9 @@ class SFTTrainer:
             examples, datums = self._prepare_datums(rows)
             response = await self._objective.forward_async(self._client, datums)
             raw = getattr(response, "metrics", {})
-            active_tokens = int(
-                raw.get(
-                    "token_count",
-                    sum(
-                        target != -100
-                        for example in examples
-                        for target in example.target_tokens
-                    ),
-                )
-            )
+            active_tokens = compute_target_tokens(datums)
+            if "token_count" in raw and raw["token_count"] != active_tokens:
+                raise ValueError("PyTRIO token_count must match effective text targets.")
             mean_loss = float(raw.get("loss_mean", raw.get("loss", math.nan)))
             if active_tokens < 1 or not math.isfinite(mean_loss):
                 raise ValueError("PyTRIO forward() returned invalid validation metrics.")
@@ -446,11 +439,7 @@ class SFTTrainer:
                 # A rejected export submission must not discard the already
                 # submitted optimizer and Train-save acknowledgements.
                 sampler_error = error
-        token_count = sum(
-            target != -100
-            for example in examples
-            for target in example.target_tokens
-        )
+        token_count = compute_target_tokens(datums)
         histograms = None
         if self.args.report_to == "tensorboard" and self.args.record_histograms:
             histograms = {

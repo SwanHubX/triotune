@@ -12,6 +12,8 @@ from pytrio.types import EncodedTextChunk, ImageChunk, ModelInput
 
 from triotune.dataset import PreparedInput
 from triotune.trainer.ppo.rollout import score_reference
+from triotune.trainer.ppo.datum import completion_logprobs as forward_completion_logprobs
+from triotune.utils.training_scores import training_logprobs
 from triotune.utils.scoring import (
     completion_logprobs,
     score_completion,
@@ -120,6 +122,52 @@ class CompletionLogprobTests(unittest.TestCase):
         ):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 completion_logprobs([None, -0.5], **kwargs)
+
+
+class TrainingScoreTests(unittest.TestCase):
+    def test_forward_contract_uses_shifted_targets_and_ignores_invalid_image_scores(self):
+        # A three-position image prompt predicts text from its last position.
+        targets = [-100, -100, 12, -100, 14]
+        raw = SimpleNamespace(data=[None, float("nan"), -0.5, None, -0.25])
+        self.assertEqual(training_logprobs(raw, targets, source="Forward"),
+                         [0.0, 0.0, -0.5, 0.0, -0.25])
+        for invalid in (None, float("nan"), float("inf")):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(ValueError, "text target 2"):
+                    training_logprobs([None, None, invalid, None, -0.25], targets, source="Forward")
+        for raw in ([None] * 6, [[-0.5]] * 5):
+            with self.assertRaises(ValueError):
+                training_logprobs(raw, targets, source="Forward")
+        self.assertEqual(training_logprobs([None, float("nan")], [-100, -100], source="Forward"),
+                         [0.0, 0.0])
+
+    def test_ppo_forward_and_native_metrics_only_consume_active_text(self):
+        from triotune.api.cli_args import PPOConfig
+        from triotune.trainer.ppo.actor import _native_policy_metrics
+
+        trajectory = SimpleNamespace(prompt_tokens=prompts()[1], completion_tokens=[12, 13], loss_mask=[True, False])
+        output = {"logprobs": SimpleNamespace(data=[None, float("nan"), -0.5, None])}
+        result = SimpleNamespace(loss_fn_outputs=[output])
+        self.assertEqual(forward_completion_logprobs(result, [trajectory]), [[-0.5, 0.0]])
+        batch = SimpleNamespace(trajectories=[trajectory], proximal_logprobs=[[-0.5, -1]], masks=[[True, False]])
+        self.assertEqual(_native_policy_metrics(result, batch, PPOConfig())["policy/ratio"], 1.0)
+        output["logprobs"].data[2] = None
+        with self.assertRaisesRegex(ValueError, "text target 2"):
+            forward_completion_logprobs(result, [trajectory])
+        with self.assertRaisesRegex(ValueError, "text target 2"):
+            _native_policy_metrics(result, batch, PPOConfig())
+
+    def test_opd_forward_diagnostics_reject_missing_active_scores(self):
+        from triotune.trainer.opd_trainer import _importance_metrics
+        from triotune.utils.datums import completion_datum
+
+        datum = completion_datum(prompts()[1], [12], logprobs=[-0.5], advantages=[1.0])
+        output = {"logprobs": SimpleNamespace(data=[None, float("nan"), -0.5])}
+        result = SimpleNamespace(loss_fn_outputs=[output])
+        self.assertEqual(_importance_metrics(result, [datum], None)["policy/importance_ratio_mean"], 1.0)
+        output["logprobs"].data[2] = None
+        with self.assertRaisesRegex(ValueError, "text target 2"):
+            _importance_metrics(result, [datum], None)
 
 
 class ScoreCompletionTests(unittest.IsolatedAsyncioTestCase):

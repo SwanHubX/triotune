@@ -8,6 +8,7 @@ No model parameters or full vocabulary logits are downloaded.
 from collections import defaultdict
 
 from ...api.cli_args import PPOConfig
+from ...utils.training_scores import masked_training_logprobs
 from .datum import IGNORE_INDEX
 from .trajectory import PreparedBatch
 
@@ -32,6 +33,10 @@ def make_loss_fn(
 
         if len(datums) != len(batch.trajectories) or len(logprobs) != len(datums):
             raise ValueError("Custom loss needs one logprob tensor per trajectory.")
+        logprobs = [
+            masked_training_logprobs(lp, datum.loss_fn_inputs["target_tokens"].data, source="PPO custom loss")
+            for datum, lp in zip(datums, logprobs, strict=True)
+        ]
         sequence_targets = {}
         if config.importance_sampling_level == "sequence":
             pooled_delta, pooled_advantage, pooled_weight = (
@@ -113,7 +118,7 @@ def make_loss_fn(
             # Keep zero dependencies for fully masked rows: the SDK requires a
             # gradient tensor for every datum, including deliberately ignored rows.
             if n == 0:
-                sums.append(lp.sum() * 0)
+                sums.append(lp[:0].sum())
                 continue
             current, previous = lp[valid], lp.new_tensor(prox)[valid]
             advantage = lp.new_tensor(adv)[valid]
@@ -189,7 +194,7 @@ def make_loss_fn(
                     terms = torch.minimum(terms, config.c_clip * advantage.abs())
             # Filter the numerator only; all reductions retain original counts.
             terms = (terms * correction * token_weight).masked_fill(~keep, 0)
-            sums.append(row_weights[row_index] * terms.sum() + lp.sum() * 0)
+            sums.append(row_weights[row_index] * terms.sum() + lp[:0].sum())
             deltas.append(delta.detach())
             ratios.append(ratio.detach())
             clipped.append(clip.detach())

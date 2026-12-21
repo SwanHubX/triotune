@@ -45,6 +45,7 @@ from ..utils.terminal import (
     write_step_progress,
 )
 from ..utils.token_usage import compute_train_tokens
+from ..utils.training_scores import training_logprobs
 from ..utils.updates import run_update_async
 from .opd.contracts import (
     OPDPrompt,
@@ -88,20 +89,21 @@ def _importance_metrics(forward: Any, datums: Sequence[Any], cap: float | None):
     """Measure current/behavior ratios returned by the policy forward pass."""
 
     outputs = getattr(forward, "loss_fn_outputs", None)
-    if not isinstance(outputs, list) or len(outputs) != len(datums):
+    if outputs is None or outputs == []:
         return {}
+    if not isinstance(outputs, list) or len(outputs) != len(datums):
+        raise ValueError("OPD forward output count must match datums.")
     ratios = []
     for datum, output in zip(datums, outputs, strict=True):
         if not isinstance(output, Mapping) or "logprobs" not in output:
-            return {}
+            raise ValueError("OPD forward output requires training logprobs.")
         fields = getattr(datum, "loss_fn_inputs", {})
         labels = getattr(fields.get("target_tokens"), "data", None)
         behavior = getattr(fields.get("logprobs"), "data", None)
-        current = getattr(output["logprobs"], "data", None)
-        if not all(isinstance(values, list) for values in (labels, behavior, current)):
+        if not all(isinstance(values, list) for values in (labels, behavior)):
             return {}
-        if not len(labels) == len(behavior) == len(current):
-            return {}
+        current = training_logprobs(output["logprobs"], labels, source="OPD forward")
+        behavior = training_logprobs(behavior, labels, source="OPD behavior")
         ratios.extend(
             math.exp(min(700.0, float(now) - float(old)))
             for label, old, now in zip(labels, behavior, current, strict=True)

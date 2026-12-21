@@ -21,6 +21,16 @@ def _nonnegative_int(value: Any, *, name: str) -> int:
 
 def _model_input_length(datum: Any) -> int:
     model_input = getattr(datum, "model_input", None)
+    return _input_length(model_input)
+
+
+def _input_length(model_input: Any) -> int:
+    from ..dataset.model_input import PreparedInput
+
+    if isinstance(model_input, PreparedInput):
+        return len(model_input)
+    if hasattr(model_input, "chunks"):
+        return len(PreparedInput(model_input))
     length = getattr(model_input, "length", None)
     if length is None:
         try:
@@ -31,9 +41,44 @@ def _model_input_length(datum: Any) -> int:
 
 
 def compute_train_tokens(datums: Iterable[Any]) -> int:
-    """Count model-input tokens submitted in one training compute request."""
+    """Count all submitted model positions, including expanded image positions."""
 
     return sum(_model_input_length(datum) for datum in datums)
+
+
+def compute_target_tokens(datums: Iterable[Any]) -> int:
+    """Count effective text targets, excluding ignored or zero-weight targets.
+
+    Preference/advantage fields have the same aligned target mask; image and
+    conditioning positions never become text targets. This is separate from
+    compute usage, which includes all input positions and repeated forwards.
+    """
+
+    from ..api.loss_api import (
+        _finite_sequence,
+        _token_sequence,
+        _validate_target_masks,
+    )
+
+    count = 0
+    for datum in datums:
+        fields = datum.loss_fn_inputs
+        targets = _token_sequence(
+            fields["target_tokens"], field_name="target_tokens", allow_ignore=True,
+        )
+        if len(targets) != _model_input_length(datum):
+            raise ValueError("target_tokens must align with expanded model positions.")
+        weights = fields.get("weights")
+        if weights is not None:
+            weights = _finite_sequence(weights, field_name="weights", nonnegative=True)
+            if len(weights) != len(targets):
+                raise ValueError("weights must align with target_tokens.")
+        _validate_target_masks(datum.model_input, targets, weights=weights)
+        count += sum(
+            target != -100 and (weights is None or weights[index] > 0)
+            for index, target in enumerate(targets)
+        )
+    return count
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,14 +99,19 @@ def compute_sample_tokens(
     response: Any,
     *,
     prompt_tokens: int | None = None,
+    prompt: Any = None,
 ) -> SampleTokens:
-    """Read sampling usage, with tokenized-text fallbacks for compatible clients.
+    """Read sampling usage, with expanded-input and generated-text fallbacks.
 
     PyTRIO 0.2.9 returns ``input_tokens`` and ``output_tokens`` directly.  The
     fallback keeps injected clients and older compatible response shapes
     measurable without inspecting a model name or maintaining a price table.
     """
 
+    if prompt is not None:
+        if prompt_tokens is not None:
+            raise TypeError("pass either prompt or prompt_tokens, not both.")
+        prompt_tokens = _input_length(prompt)
     fallback_input = (
         None
         if prompt_tokens is None
@@ -106,4 +156,5 @@ __all__ = [
     "SampleUsageCallback",
     "compute_sample_tokens",
     "compute_train_tokens",
+    "compute_target_tokens",
 ]

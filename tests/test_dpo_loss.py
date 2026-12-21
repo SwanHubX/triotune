@@ -6,9 +6,28 @@ import torch
 
 from triotune.trainer.dpo.datum import build_dpo_datum
 from triotune.trainer.dpo.loss import dpo_evaluation_metrics, make_loss_fn
+from triotune.dataset import PreparedInput
+from pytrio.types import ImageChunk, ModelInput
 
 
 class DPOLossTests(unittest.TestCase):
+    def test_image_invalid_scores_are_excluded_before_loss_and_backward(self):
+        prompt = PreparedInput(ModelInput(chunks=[ImageChunk(
+            data=b"image", format="png", expected_tokens=3,
+        )]))
+        datums = [build_dpo_datum(prompt, [11]), build_dpo_datum(prompt, [12])]
+        tensors = [torch.tensor([float("nan"), float("inf"), lp], requires_grad=True)
+                   for lp in (-0.5, -1.0)]
+        loss, _ = make_loss_fn([-1.0, -1.0], 0.1)(datums, tensors)
+        self.assertTrue(torch.isfinite(loss))
+        loss.backward()
+        for tensor in tensors:
+            self.assertTrue(torch.isfinite(tensor.grad).all())
+            self.assertEqual(tensor.grad[:2].tolist(), [0.0, 0.0])
+        tensors[0] = torch.tensor([0.0, 0.0, float("nan")], requires_grad=True)
+        with self.assertRaisesRegex(ValueError, "text targets require finite"):
+            make_loss_fn([-1.0, -1.0], 0.1)(datums, tensors)
+
     def test_pair_and_reference_counts_must_align(self):
         datum = build_dpo_datum([10], [11])
         logprob = torch.tensor([-0.5], requires_grad=True)

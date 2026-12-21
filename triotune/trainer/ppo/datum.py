@@ -12,6 +12,7 @@ from collections.abc import Sequence
 import numpy as np
 
 from ...utils.datums import completion_datum
+from ...utils.training_scores import training_logprobs
 from .trajectory import PreparedBatch, Trajectory
 
 IGNORE_INDEX = -100
@@ -140,12 +141,10 @@ def completion_logprobs(
         raise ValueError("Forward output count must match trajectories.")
     rows = []
     for output, t in zip(result.loss_fn_outputs, trajectories, strict=True):
-        raw = output["logprobs"]
-        values = np.asarray(raw.tolist(), dtype=np.float64).reshape(-1)
-        if (
-            values.size != len(t.prompt_tokens) + len(t.completion_tokens) - 1
-            or not np.isfinite(values).all()
-        ):
-            raise ValueError("Forward logprobs must be finite and causally aligned.")
-        rows.append(values[len(t.prompt_tokens) - 1 :].tolist())
+        targets = [-100] * (len(t.prompt_tokens) - 1) + [
+            token if active else -100
+            for token, active in zip(t.completion_tokens, t.loss_mask, strict=True)
+        ]
+        values = training_logprobs(output.get("logprobs"), targets, source="PPO forward")
+        rows.append(values[len(t.prompt_tokens) - 1 :])
     return rows

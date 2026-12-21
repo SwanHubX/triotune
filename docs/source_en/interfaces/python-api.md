@@ -108,6 +108,33 @@ For image prompts, replace the example prompt with the `PreparedInput` from the 
 
 SDK 0.2.13 permits `None` at the first and image prompt positions. The client adapter preserves the response; extraction keeps positions and their validity before selecting the completion. Do not replace `None` with zero or remove it beforehand. Each completion text target needs a finite, nonpositive score. Missing scores, NaN, infinity, and positive values raise errors identifying the expanded position and completion offset. This contract applies to full-sequence sampling scores; shifted training forward/custom loss outputs have a separate contract.
 
+## Training scores and token accounting
+
+Training `forward(auto_shift=False)` logprobs align with Datum `target_tokens` and must match the expanded model length. Custom loss receives one-dimensional PyTorch tensors built by the SDK. These outputs omit sampling's extra initial position and must not use the full-sequence sampling extractor. The SDK converts scores to tensors before invoking custom loss, so callbacks cannot recover `None` rejected by the SDK. For NaN/infinity delivered to a callback, Triotune excludes image and condition targets by their mask before loss arithmetic; nonfinite active text scores fail explicitly. Fully masked rows keep zero gradients; a PPO batch with no active actions still fails.
+
+PPO proximal/native scoring, OPD ratio diagnostics, and critic marker readouts validate their own training targets. Masked tool text does not contribute to active policy scores. Optional diagnostics may be omitted entirely; supplied outputs must have aligned lengths and finite scores at active targets.
+
+Count input compute and active text targets separately. `compute_train_tokens` includes expanded image positions and repeated submitted compute. `compute_target_tokens` counts text targets other than `-100`, excluding explicit zero weights. A zero advantage remains a valid action and does not define a mask. Chosen/rejected preference lengths and advantage vectors count completion text, excluding image padding. Sampling accounting prefers SDK usage; its fallback accepts `prompt=prepared` for expanded input positions and counts only generated text as output.
+
+```python
+from triotune.dataset import PreparedInput
+from triotune.utils.datums import completion_datum
+from triotune.utils.token_usage import (
+    compute_sample_tokens,
+    compute_target_tokens,
+    compute_train_tokens,
+)
+
+prompt = PreparedInput.from_tokens([10, 11])
+datum = completion_datum(prompt, [12, 13], completion_mask=[True, False])
+assert compute_train_tokens([datum]) == 3
+assert compute_target_tokens([datum]) == 1
+usage = compute_sample_tokens({"sequences": [{"tokens": [12, 13]}]}, prompt=prompt)
+assert (usage.input_tokens, usage.output_tokens) == (2, 2)
+```
+
+Use a prepared image prompt in the same calls. A prompt with one text and three image positions plus two completion tokens produces five training input positions; active targets still depend on the text completion mask.
+
 ## Choose how to connect
 
 Python trainer classes use the PyTRIO service and the active PyTRIO credentials. Use the AgentRL OpenAI integration when your goal is to call Chat Completions or Responses through an external provider and run local tools. The integration also documents how to use a PyTRIO sampling snapshot for training and how to pass an existing SDK client. [Connect an OpenAI-compatible client](../services/agentrl/openai-integration.md#supply-your-own-provider-client)
