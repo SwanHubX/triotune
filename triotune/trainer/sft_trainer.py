@@ -273,7 +273,12 @@ class SFTTrainer:
     def _prepare_example(
         self, row: Mapping[str, Any], *, row_index: int = 0
     ) -> SupervisedExample | ImageSupervisedExample:
-        """Convert one supported input row through the shared dataset contract."""
+        """Prepare raw rows or explicit full model_input + labels/target_tokens.
+
+        Training and validation share this path. Prepared inputs carry their
+        own supervision; prepare_sft checks expanded lengths and shift rules
+        before any remote batch is submitted.
+        """
 
         return prepare_sft(
             row,

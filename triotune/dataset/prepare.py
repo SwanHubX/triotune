@@ -18,12 +18,13 @@ from typing import Any
 from .examples import (
     IGNORE_INDEX, PreferenceExample, PromptExample, SupervisedExample,
     ImagePromptExample, ImageSupervisedExample, ImagePreferenceExample,
-    get_prepared_input,
+    get_prepared_input, _labels,
 )
 from .images import resolve_image_paths
 from .vision import has_images, media_context, render_images
 from .load import load_rows
 from .prompt import _token_list, render_prompt
+from .model_input import PreparedInput
 
 # ------------------------------------------------------------------
 # Shared row, mask, sequence-length, and EOS validation
@@ -328,6 +329,66 @@ def prepare_preference(
 # ------------------------------------------------------------------
 
 
+def _prepare_sft_input(row, *, context, location, max_length, assistant_only_loss):
+    """Validate an explicit full input and its unshifted or shifted labels."""
+    from pytrio.types import ModelInput
+
+    conflicts = {"input_ids", "messages", "prompt", "completion", "loss_mask"} & row.keys()
+    if conflicts:
+        raise ValueError(
+            f"{location}: model_input cannot be combined with {', '.join(sorted(conflicts))}."
+        )
+    if ("labels" in row) == ("target_tokens" in row):
+        raise ValueError(f"{location}: model_input requires exactly one of labels or target_tokens.")
+    if assistant_only_loss:
+        raise ValueError(
+            f"{location}: assistant_only_loss requires raw conversational data; "
+            "prepared labels already define supervision."
+        )
+    value = row["model_input"]
+    if isinstance(value, ModelInput):
+        value = PreparedInput(value)
+    if not isinstance(value, PreparedInput):
+        raise TypeError(
+            f"{location}: model_input must be a PreparedInput or SDK ModelInput, "
+            "not serialized data or token IDs."
+        )
+    if value.image_spans and not context.config.enabled:
+        raise ValueError(f"{location}: image model_input requires media.enabled=True.")
+    if len(value) < 2:
+        raise ValueError(f"{location}: full model_input must contain at least two positions.")
+    if any(end == len(value) for _, end in value.image_spans):
+        raise ValueError(f"{location}: full model_input must end with a text position.")
+    field = "labels" if "labels" in row else "target_tokens"
+    # Reuse canonical label validation before inspecting positional alignment.
+    labels = _labels(row[field], field=field)
+    expected_length = len(value) if field == "labels" else len(value) - 1
+    if len(labels) != expected_length:
+        raise ValueError(
+            f"{location}: {field} must contain {expected_length} values for the full "
+            "model_input (labels are unshifted; target_tokens are labels[1:])."
+        )
+    if field == "target_tokens":
+        labels = [IGNORE_INDEX, *labels]
+    for label, token in zip(labels, value.labels(), strict=True):
+        if label != IGNORE_INDEX and label != token:
+            raise ValueError(
+                f"{location}: labels must match text tokens at their full-input positions; "
+                "image labels must be -100. Check the one-token shift."
+            )
+    if value.image_spans:
+        if max_length is not None and len(value) > max_length:
+            raise ValueError(
+                f"{location}: image input exceeds max_length={max_length} "
+                f"({_length_summary(value)}); multimodal input is not truncated automatically."
+            )
+        return ImageSupervisedExample(value, labels)
+    tokens = value.text_tokens()
+    if max_length is not None:
+        tokens, labels = tokens[:max_length], labels[:max_length]
+    return SupervisedExample(tokens, labels)
+
+
 def prepare_sft(
     row: Mapping[str, Any],
     tokenizer: Any,
@@ -346,7 +407,8 @@ def prepare_sft(
     """Convert one supported SFT row to equal-length input_ids and labels.
 
     Args:
-        row: Pretokenized IDs, a prompt/completion pair, messages, or plain text.
+        row: Pretokenized IDs, a full model_input with labels/target_tokens,
+            a prompt/completion pair, messages, or plain text.
         tokenizer: Encodes raw content and supplies optional assistant masks.
         text_field: Plain-text fallback column, used after other supported shapes.
         max_length: Right-truncate both inputs and labels to this token limit.
@@ -365,10 +427,22 @@ def prepare_sft(
     masks agree. assistant_only_loss requires raw conversational inputs.
     The returned SupervisedExample remains unshifted and verifies that a
     supervised next-token target survives masking and truncation.
+
+    model_input rows accept PreparedInput or SDK ModelInput containing the
+    complete sequence, including the final text target. Supply exactly one
+    of unshifted labels (expanded input length) or target_tokens (length minus
+    one, already labels[1:]). Active labels must match full-input text tokens;
+    image labels are -100. Explicit masks own supervision; assistant_only_loss
+    requires raw conversations. No EOS is added. Image inputs are never truncated.
     """
 
     row, context, location = _prepare_row(row, media=media, processor=processor, row_index=row_index)
     max_length = _max_length(max_length)
+    if "model_input" in row:
+        return _prepare_sft_input(
+            row, context=context, location=location, max_length=max_length,
+            assistant_only_loss=assistant_only_loss,
+        )
     if has_images(row.get("messages")) or has_images(row.get("prompt")) or has_images(row.get("completion")):
         return _prepare_image_sft(
             row, tokenizer, context=context, location=location, template=template,
