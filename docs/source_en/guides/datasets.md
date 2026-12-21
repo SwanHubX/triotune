@@ -219,8 +219,9 @@ Choose a row format based on the training signal your trainer expects.
 
 ### Triotune and OpenAI messages
 
-Messages contain role and content fields. Text content is supported in this
-release.
+Messages contain role and content fields. The data loader accepts strings or
+ordered text/image/image_url blocks and normalizes both image forms to internal
+image blocks.
 
     {
       "messages": [
@@ -230,8 +231,86 @@ release.
       ]
     }
 
-This format is used directly by SFT and can also provide prompts for PPO,
-GRPO, OPD, and agent training.
+For an image, use an ordered content block list containing text and image blocks:
+
+    {
+      "messages": [
+        {"role": "system", "content": "You are a helpful assistant."},
+        {
+          "role": "user",
+          "content": [
+            {"type": "text", "text": "What is in this image?"},
+            {"type": "image", "image": "images/cat.jpg"}
+          ]
+        },
+        {"role": "assistant", "content": "A cat."}
+      ]
+    }
+
+The image field specifies the image source. For local JSON or JSONL datasets,
+relative image paths are resolved from the directory containing the data file;
+in this example, the path is images/cat.jpg. You can also use the OpenAI-style
+image block:
+
+    {"type": "image_url", "image_url": {"url": "images/cat.jpg"}}
+
+### Image SFT through CLI, Python, and HTTP
+
+Set data.media.enabled: true to enable image input. Images are read during
+preparation; loading datasets or previewing configuration does not fetch them.
+
+```yaml
+model:
+  name: your/image-training-model
+
+data:
+  train_dataset: [./train.jsonl]
+  media:
+    enabled: true
+    allow_remote: false
+  assistant_only_loss: false
+
+training:
+  max_steps: 1
+```
+
+```bash
+triotune sft --config vision.yaml
+```
+
+Use the messages example above in train.jsonl, or conversational prompt/completion
+pairs. Each local data file supplies its own image directory. Memory rows require
+media.base_dir or absolute paths. Sources include paths, bytes, PIL, HF path/bytes
+objects, data URLs, and explicitly enabled HTTP(S).
+
+```python
+from transformers import AutoProcessor
+from triotune.api import MediaConfig, SFTConfig
+from triotune.dataset import MediaContext, prepare_sft
+from triotune.trainer import SFTTrainer
+
+async def train_images(rows, model_id):
+    config = SFTConfig.from_modules({
+        "model": {"name": model_id},
+        "data": {"media": {"enabled": True, "base_dir": "/absolute/data"}},
+        "training": {"max_steps": 1},
+    })
+    trainer = SFTTrainer(args=config, train_dataset=rows)
+    try:
+        return await trainer.train()
+    finally:
+        await trainer.close()
+
+def prepare_one(row, tokenizer, model_id):
+    processor = AutoProcessor.from_pretrained(
+        model_id, tokenizer=tokenizer, local_files_only=True,
+    )
+    media = MediaContext(
+        MediaConfig(enabled=True, base_dir="/absolute/data"), processor=processor,
+    )
+    return prepare_sft(row, tokenizer, media=media)
+```
+
 
 ### Alpaca
 
@@ -318,9 +397,9 @@ matches more than one possible contract. dataset_strict defaults to true and
 stops before training on an invalid row. Setting dataset_strict to false
 filters invalid rows and records the filtered count in dataset provenance.
 
-Multimodal content blocks, grounding objects, KTO labels, embedding datasets,
-reranker datasets, and arbitrary remote Python dataset scripts are not yet part
-of the guaranteed contract.
+Grounding objects, KTO labels, embedding datasets, reranker datasets, and
+arbitrary remote Python dataset scripts are not yet part of the guaranteed
+contract.
 
 ## Registering a custom dataset
 

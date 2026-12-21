@@ -101,6 +101,7 @@ class SFTTrainer:
         *,
         lora_rank: int | None = None,
         template_name: str | None = None,
+        processor: Any = None,
     ) -> None:
         """Create the remote training client and local pipeline state."""
 
@@ -119,8 +120,17 @@ class SFTTrainer:
             raise ValueError("model must be a PyTRIO base-model ID.")
         self.model = model.strip()
         self.lora_rank = lora_rank
-        self.train_dataset = train_dataset
-        self.eval_dataset = eval_dataset
+        from ..dataset.load import load_rows
+        # Establish source indices before batching so Python and file-backed
+        # rows retain useful locations even in later batches and epochs.
+        self.train_dataset = (
+            load_rows(train_dataset, base_dir=self.args.data.media.base_dir)
+            if train_dataset is not None else None
+        )
+        self.eval_dataset = (
+            load_rows(eval_dataset, base_dir=self.args.data.media.base_dir)
+            if eval_dataset is not None else None
+        )
         self._checkpoint = TrainingCheckpoint(
             self.args, "sft", train_dataset, eval_dataset,
             identity={"model": self.model, "lora_rank": lora_rank},
@@ -143,7 +153,7 @@ class SFTTrainer:
                 image_statuses = validate_image_config_capability(
                     self.args, capability, component="actor", operations=("training",)
                 )
-                if "unknown" in image_statuses.values():
+                if "unknown" in image_statuses.values() and processor is None:
                     require_media_dependencies(component="actor")
                     self._artifacts.metadata["image_validation"] = {
                         "actor": {
@@ -165,6 +175,11 @@ class SFTTrainer:
             trust_remote_code = getattr(self.args.model, "trust_remote_code", None)
             self._tokenizer = load_tokenizer(self._client, trust_remote_code)
             self._template = select_template(self._tokenizer, self.args.data.template_name)
+            from ..dataset.vision import MediaContext
+            self._media_context = MediaContext(
+                self.args.data.media, processor=processor, model_id=self.model,
+                trust_remote_code=trust_remote_code,
+            )
             self._objective = BuiltinPyTrioObjective(LossSpec("cross_entropy"))
             self.state = SFTState()
             self._last_eval_step: int | None = None
@@ -241,7 +256,7 @@ class SFTTrainer:
         """
         return self._tokenizer
 
-    def _prepare_example(self, row: Mapping[str, Any]) -> SupervisedExample:
+    def _prepare_example(self, row: Mapping[str, Any], *, row_index: int = 0) -> SupervisedExample:
         """Convert one supported input row through the shared dataset contract."""
 
         return prepare_sft(
@@ -254,6 +269,7 @@ class SFTTrainer:
             add_eos_token=self.args.add_eos_token,
             chat_template_kwargs=self.args.chat_template_kwargs,
             template=self._template,
+            media=self._media_context, row_index=row_index,
         )
 
     def _prepare_datums(
@@ -261,7 +277,7 @@ class SFTTrainer:
     ) -> tuple[list[SupervisedExample], list[Any]]:
         """Prepare canonical examples and their PyTRIO cross-entropy datums."""
 
-        examples = [self._prepare_example(row) for row in rows]
+        examples = [self._prepare_example(row, row_index=index) for index, row in enumerate(rows)]
         datums = [
             SupervisedLossInput(
                 model_tokens=example.model_input,

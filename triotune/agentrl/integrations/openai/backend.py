@@ -20,6 +20,10 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Protocol
 from uuid import uuid4
 
+from ....dataset.images import normalize_content, normalize_openai_responses_content, resolve_image_async, validate_openai_image_sources
+from ....dataset.model_input import PreparedInput
+from ....dataset.vision import media_context, render_images
+
 from ...runtime.conversation import (
     ChatTemplateRenderer,
     _reject_constant,
@@ -240,6 +244,8 @@ class PyTRIOBackend:
         output_parser: ModelOutputParser | None = None,
         model_format: str | None = None,
         template_kwargs: Mapping[str, Any] | None = None,
+        media: Any = None,
+        processor: Any = None,
     ) -> None:
         """Bind a fixed snapshot, tokenizer renderer, model, and output budget.
 
@@ -263,6 +269,8 @@ class PyTRIOBackend:
         self.model = model
         self.max_tokens = _strict_int(max_tokens, name="max_tokens", minimum=1)
         self.renderer = renderer
+        self.media = media_context(media, processor=processor)
+        self.media.model_id = self.media.model_id or model
         self.template_kwargs = dict(template_kwargs or {})
         # Reuse renderer validation for reserved tokenize/generation controls.
         ChatTemplateRenderer(snapshot.tokenizer, **self.template_kwargs)
@@ -434,7 +442,9 @@ class PyTRIOBackend:
             if content is None and role == "assistant":
                 content = ""
             if not isinstance(content, str):
-                raise AgentContractError("Native message content must be text.")
+                content = normalize_content(content, location=f"HTTP request.messages[{index}].content")
+                if all(block["type"] == "text" for block in content):
+                    content = "".join(block["text"] for block in content)
             message = {"role": role, "content": content}
             if role == "assistant":
                 reasoning = item.get("reasoning_content", "")
@@ -619,7 +629,7 @@ class PyTRIOBackend:
                 "Native Responses input must be text or a full item list."
             )
         messages = []
-        for item in value:
+        for item_index, item in enumerate(value):
             if not isinstance(item, dict):
                 raise AgentContractError(
                     "Native Responses input items must be objects."
@@ -654,23 +664,29 @@ class PyTRIOBackend:
             ):
                 content = item.get("content")
                 if isinstance(content, list):
-                    if any(
-                        not isinstance(part, dict)
-                        or part.get("type") not in {"input_text", "output_text"}
-                        or not isinstance(part.get("text"), str)
-                        for part in content
-                    ):
-                        raise AgentContractError(
-                            "Only text Responses content is supported."
+                    if any(isinstance(part, dict) and part.get("type") == "input_image" for part in content):
+                        content = normalize_openai_responses_content(
+                            content, location=f"HTTP request.input[{item_index}].content"
                         )
-                    content = "".join(part["text"] for part in content)
+                    else:
+                        if any(not isinstance(part, dict)
+                               or part.get("type") not in {"input_text", "output_text"}
+                               or not isinstance(part.get("text"), str) for part in content):
+                            raise AgentContractError("Invalid Responses content blocks.")
+                        content = "".join(part["text"] for part in content)
                 message = {"role": item["role"], "content": content}
                 if (
                     messages
                     and messages[-1]["role"] == "assistant"
                     and item["role"] == "assistant"
                 ):
-                    messages[-1]["content"] += content
+                    previous = messages[-1]["content"]
+                    if isinstance(previous, str) and isinstance(content, str):
+                        messages[-1]["content"] += content
+                    else:
+                        left = [{"type": "text", "text": previous}] if isinstance(previous, str) else previous
+                        right = [{"type": "text", "text": content}] if isinstance(content, str) else content
+                        messages[-1]["content"] = left + right
                 else:
                     messages.append(message)
             elif kind == "reasoning":
@@ -709,7 +725,9 @@ class PyTRIOBackend:
                     {
                         "role": "tool",
                         "tool_call_id": item.get("call_id"),
-                        "content": item.get("output"),
+                        "content": normalize_openai_responses_content(
+                            item.get("output"), location=f"HTTP request.input[{item_index}].output"
+                        ) if isinstance(item.get("output"), list) else item.get("output"),
                     }
                 )
             else:
@@ -838,6 +856,86 @@ class PyTRIOBackend:
             raise AgentContractError("Tool-format renderer changed the sampled prefix.")
         return list(tokens), messages, tools
 
+    @staticmethod
+    def _has_image_request(endpoint, payload):
+        items = payload.get("messages" if endpoint == "/v1/chat/completions" else "input")
+        if not isinstance(items, (list, tuple)):
+            return False
+        return any(
+            isinstance(item, Mapping)
+            and isinstance(item.get("content", item.get("output")), (list, tuple))
+            and any(isinstance(part, Mapping) and part.get("type") in {"image", "image_url", "input_image"}
+                    for part in item.get("content", item.get("output")))
+            for item in items
+        )
+
+    def _image_messages(self, endpoint, payload):
+        try:
+            validate_openai_image_sources(endpoint, payload)
+        except (TypeError, ValueError) as error:
+            raise AgentContractError(str(error)) from None
+        if self.renderer is not None or "_triotune_input_ids" in payload:
+            raise AgentContractError("Image requests require the bound native processor; token overrides would lose images.")
+        if not self.media.config.enabled:
+            raise AgentContractError("HTTP image requests require backend media.enabled=True.")
+        return self._native_messages(endpoint, payload)
+
+    async def _image_prompt(self, endpoint, payload, session):
+        messages = self._image_messages(endpoint, payload)
+        tools = self._native_tools(payload) if self.native_tools else []
+        current = session.interactions[-1]
+        parent = session.get_interaction(current.parent_interaction_id) if current.parent_interaction_id else None
+        render_messages = copy.deepcopy(messages)
+        if parent is not None:
+            evidence = parent.response.get("_triotune_sampling", {})
+            history = self._image_messages(parent.endpoint, parent.request)
+            if parent.prepared_input is None or history is None:
+                raise AgentContractError("Image continuation requires the original prepared image input.")
+            if (messages[:len(history)] != history
+                    or len(messages) <= len(history)
+                    or messages[len(history)] != self._canonical_messages([evidence.get("assistant_message")])[0]
+                    or tools != evidence.get("model_tools")
+                    or self.template_kwargs != evidence.get("template_kwargs")):
+                raise AgentContractError("Image continuation changed the parent messages, tools or template.")
+            # Preserve exact already-submitted bytes when URLs change remotely.
+            images = iter(chunk for chunk in parent.prepared_input.model_input.chunks if chunk.type == "image")
+            for message in render_messages[:len(history)]:
+                if isinstance(message["content"], list):
+                    for block in message["content"]:
+                        if block["type"] == "image":
+                            block["image"] = next(images).data
+        options = dict(self.template_kwargs)
+        if tools and payload.get("tool_choice", "auto") == "auto":
+            options["tools"] = tools
+        key = "messages" if endpoint == "/v1/chat/completions" else "input"
+        image_locations = iter(
+            f"HTTP request.{key}[{mi}].{'content' if 'content' in item else 'output'}[{bi}]"
+            for mi, item in enumerate(payload[key]) if isinstance(item, Mapping)
+            and isinstance(item.get("content", item.get("output")), list)
+            for bi, block in enumerate(item.get("content", item.get("output")))
+            if isinstance(block, Mapping) and block.get("type") in {"image_url", "input_image"}
+        )
+        for mi, message in enumerate(render_messages):
+            if not isinstance(message["content"], list):
+                continue
+            for bi, block in enumerate(message["content"]):
+                if block["type"] == "image":
+                    image = await resolve_image_async(
+                        block["image"], allow_remote=self.media.config.allow_remote,
+                        limits=self.media.limits, location=next(image_locations),
+                    )
+                    block["image"] = image.data
+        prepared, _ = await asyncio.to_thread(
+            render_images, render_messages, self.snapshot.tokenizer,
+            media=self.media, location=f"HTTP request.{key}", chat_template_kwargs=options,
+        )
+        if parent is not None:
+            expected = parent.prepared_input.append_text(list(parent.output_ids))
+            if not prepared.starts_with(expected):
+                raise AgentContractError("Native image continuation changed the exact sampled prefix.")
+        current.prepared_input = prepared
+        return prepared, messages, tools
+
     def validate_request(
         self, endpoint: str, payload: Mapping[str, Any], *, session: Any
     ) -> None:
@@ -862,7 +960,9 @@ class PyTRIOBackend:
             raise AgentContractError(
                 "No native tool format is registered for this model."
             )
-        if self.native_tools:
+        if self._has_image_request(endpoint, payload):
+            self._image_messages(endpoint, payload)
+        elif self.native_tools:
             self._native_prompt(endpoint, payload, session, preflight=True)
         else:
             self._prompt_tokens(endpoint, payload, session=session)
@@ -945,13 +1045,20 @@ class PyTRIOBackend:
             }
             if set(payload) - allowed:
                 raise AgentContractError("Unsupported native tool request options.")
-        if self.native_tools:
+        if self._has_image_request(endpoint, payload):
+            prompt_tokens, model_messages, model_tools = await self._image_prompt(endpoint, payload, session)
+        elif self.native_tools:
             prompt_tokens, model_messages, model_tools = self._native_prompt(
                 endpoint, payload, session
             )
         else:
             prompt_tokens = self._prompt_tokens(endpoint, payload, session=session)
             model_messages, model_tools = None, None
+        current = session.interactions[-1]
+        if current.parent_interaction_id:
+            parent = session.get_interaction(current.parent_interaction_id)
+            if parent.prepared_input is not None and not isinstance(prompt_tokens, PreparedInput):
+                raise AgentContractError("Image continuation cannot omit its parent images.")
         max_tokens = self._max_tokens(endpoint, payload)
         if self.episode_limits is not None:
             available = self.episode_limits.max_context_tokens - len(prompt_tokens)
@@ -1030,7 +1137,9 @@ class PyTRIOBackend:
                 else generation.text,
             )
         evidence = {
-            "input_ids": list(prompt_tokens),
+            "input_ids": None if isinstance(prompt_tokens, PreparedInput) else list(prompt_tokens),
+            **({"image_spans": [list(span) for span in prompt_tokens.image_spans],
+                "input_length": len(prompt_tokens)} if isinstance(prompt_tokens, PreparedInput) else {}),
             "output_ids": list(generation.tokens),
             "logprobs": list(generation.logprobs),
             "stop_reason": reason,
@@ -1049,7 +1158,7 @@ class PyTRIOBackend:
         if model_messages is not None:
             evidence.update(
                 {
-                    "model_messages": model_messages,
+                    **({"model_messages": model_messages} if not isinstance(prompt_tokens, PreparedInput) else {}),
                     "assistant_message": parsed.assistant_message,
                     "model_tools": model_tools,
                     "template_kwargs": copy.deepcopy(self.template_kwargs),

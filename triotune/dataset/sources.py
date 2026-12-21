@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..api.cli_args import DatasetConfig, DatasetSourcesConfig
+from .images import _SourceRow, normalize_messages, resolve_image_paths
 from .registry import DatasetRegistration, DatasetRegistry, load_dataset_registry
 from .syntax import HubName, parse_dataset_reference
 
@@ -129,31 +130,7 @@ def dataset_provenance_metadata(train_dataset: object, eval_dataset: object) -> 
 
 
 def _normalize_messages(value: Any, *, location: str) -> list[dict[str, Any]]:
-    if not isinstance(value, (list, tuple)) or not value:
-        raise TypeError(f"{location} must be a non-empty message list.")
-    result = []
-    role_aliases = {
-        "human": "user",
-        "gpt": "assistant",
-        "function_call": "assistant",
-        "observation": "tool",
-    }
-    for index, message in enumerate(value):
-        if not isinstance(message, Mapping):
-            raise TypeError(f"{location}[{index}] must be an object.")
-        role = message.get("role", message.get("from"))
-        content = message.get("content", message.get("value"))
-        if not isinstance(role, str) or not role.strip():
-            raise TypeError(f"{location}[{index}].role must be a non-empty string.")
-        if not isinstance(content, str):
-            raise TypeError(f"{location}[{index}].content must be text in this release.")
-        normalized = dict(message)
-        normalized["role"] = role_aliases.get(role, role)
-        normalized["content"] = content
-        normalized.pop("from", None)
-        normalized.pop("value", None)
-        result.append(normalized)
-    return result
+    return normalize_messages(value, location=location)
 
 
 def _sharegpt_messages(row: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -255,8 +232,12 @@ def _normalize_row(
         result["prompt"], result["completion"] = prompt, response
         return result
     if selected == "prompt_completion":
-        if not isinstance(result.get("prompt"), str) or not isinstance(result.get("completion"), str):
-            raise TypeError(f"{location} prompt and completion must be strings.")
+        for key in ("prompt", "completion"):
+            value = result.get(key)
+            if isinstance(value, (list, tuple)):
+                result[key] = _normalize_messages(value, location=f"{location}.{key}")
+            elif not isinstance(value, str):
+                raise TypeError(f"{location}.{key} must be text or a message list.")
         return result
     if selected == "preference":
         prompt = result.get("messages", result.get("prompt", result.get("query")))
@@ -270,7 +251,10 @@ def _normalize_row(
         prompt = result.get("messages", result.get("prompt", result.get("query")))
         if prompt is None:
             raise ValueError(f"{location} prompt data needs messages, prompt or query.")
-        result["messages"] = prompt
+        result["messages"] = (
+            _normalize_messages(prompt, location=f"{location}.messages")
+            if isinstance(prompt, (list, tuple)) else prompt
+        )
         return result
     if selected == "text":
         text = result.get("text", result.get("content"))
@@ -295,15 +279,18 @@ def _load_local(path: Path, split: str) -> Any:
     if path.is_dir():
         files = sorted(
             item
-            for item in path.iterdir()
-            if item.suffix.lower()
+            for item in path.rglob("*")
+            if item.is_file() and item.suffix.lower()
             in {".json", ".jsonl", ".ndjson", ".csv", ".parquet", ".arrow", ".txt"}
         )
         if not files:
-            raise ValueError(f"Dataset directory contains no JSON/JSONL files: {path}")
+            raise ValueError(f"Dataset directory contains no supported data files: {path}")
         rows = []
         for item in files:
-            rows.extend(_load_local(item, split))
+            for index, row in enumerate(_load_local(item, split)):
+                rows.append(row if isinstance(row, _SourceRow) else _SourceRow(
+                    row, base_dir=item.parent, location=f"Dataset row {index} in {item}"
+                ))
         return rows
     suffix = path.suffix.lower()
     if suffix in {".csv", ".parquet", ".arrow", ".txt"}:
@@ -318,7 +305,10 @@ def _load_local(path: Path, split: str) -> Any:
                 if not line.strip():
                     continue
                 try:
-                    rows.append(json.loads(line))
+                    row = json.loads(line)
+                    rows.append(_SourceRow(
+                        row, base_dir=path.parent, location=f"Dataset row at {path}:{line_number}"
+                    ) if isinstance(row, Mapping) else row)
                 except json.JSONDecodeError as error:
                     raise ValueError(f"Invalid JSONL at {path}:{line_number}.") from error
     else:
@@ -336,7 +326,10 @@ def _load_local(path: Path, split: str) -> Any:
     for index, row in enumerate(rows):
         if not isinstance(row, Mapping):
             raise TypeError(f"Dataset row {index} in {path} must be an object.")
-        result.append(dict(row))
+        result.append(_SourceRow(
+            row, base_dir=path.parent,
+            location=getattr(row, "location", f"Dataset row {index} in {path}")
+        ))
     return result
 
 
@@ -394,12 +387,16 @@ def _length(value: Any) -> int | None:
 def _map_rows(
     dataset: Any, *, format_name: str, columns: Mapping[str, str], strict: bool,
     include_source_rows: bool = False,
+    base_dir: str | Path | None = None,
 ):
     before = _length(dataset)
 
     def normalize(row, index=None):
-        location = "Dataset row" if index is None else f"Dataset row {index}"
+        location = getattr(row, "location", "Dataset row" if index is None else f"Dataset row {index}")
         result = _normalize_row(row, format_name=format_name, columns=columns, location=location)
+        result = resolve_image_paths(
+            result, base_dir=getattr(row, "base_dir", base_dir), location=location
+        )
         if include_source_rows:
             if "_triotune_source_row" in result:
                 raise ValueError(f"{location} uses reserved field _triotune_source_row.")
@@ -408,7 +405,7 @@ def _map_rows(
 
     if hasattr(dataset, "map") and hasattr(dataset, "column_names") and strict:
         dataset = dataset.map(
-            normalize, with_indices=include_source_rows,
+            normalize, with_indices=True,
             desc="Normalizing TrioTune dataset",
         )
         return dataset, before, 0
@@ -428,6 +425,38 @@ def _map_rows(
             filtered += 1
     return normalized, before, filtered
 
+
+
+class _LocatedDataset(Sequence):
+    """Retain source indices around Arrow map/select without adding data columns."""
+
+    def __init__(self, dataset, *, base_dir=None, location="Dataset row", indices=None):
+        self.dataset = dataset
+        self.base_dir = base_dir
+        self.location = location
+        self.indices = range(len(dataset)) if indices is None else indices
+
+    def __len__(self):
+        return len(self.indices)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return self.select(range(*index.indices(len(self))))
+        original = self.indices[index]
+        return _SourceRow(self.dataset[original], base_dir=self.base_dir,
+                          location=f"{self.location} {original}")
+
+    def select(self, indices):
+        return _LocatedDataset(self.dataset, base_dir=self.base_dir, location=self.location,
+                               indices=[self.indices[index] for index in indices])
+
+    def shuffle(self, *, seed):
+        indices = list(range(len(self)))
+        random.Random(seed).shuffle(indices)
+        return self.select(indices)
+
+    def __getattr__(self, name):
+        return getattr(self.dataset, name)
 
 def _select_rows(dataset: Any, config: DatasetConfig, *, default_seed: int):
     seed = config.seed if config.seed is not None else default_seed
@@ -538,11 +567,14 @@ def load_registered_dataset(
     strict: bool = True,
     columns: Mapping[str, str] | None = None,
     include_source_rows: bool = False,
+    base_dir: str | Path | None = None,
 ) -> LoadedDataset:
     """Resolve, load, normalize and sample one configured dataset.
 
     Standalone policy commands can retain the original payload and row index
     under the reserved _triotune_source_row key before selection or shuffling.
+    Local images use their data file's directory; Hub images with relative paths
+    require an explicit absolute base_dir. Loading never fetches image bytes.
     """
 
     if isinstance(source, str):
@@ -558,7 +590,7 @@ def load_registered_dataset(
     all_columns = dict(columns or {})
     all_columns.update(config.columns)
     if provider == "local":
-        path = Path(dataset_id).expanduser()
+        path = Path(dataset_id).expanduser().resolve()
         if not path.exists():
             raise FileNotFoundError(f"Dataset file does not exist: {path}")
         raw = _load_local(path, config.split)
@@ -575,7 +607,13 @@ def load_registered_dataset(
         columns=all_columns,
         strict=strict,
         include_source_rows=include_source_rows,
+        base_dir=path.parent if provider == "local" and path.is_file() else base_dir,
     )
+    if hasattr(normalized, "map") and hasattr(normalized, "column_names"):
+        normalized = _LocatedDataset(
+            normalized, base_dir=path.parent if provider == "local" and path.is_file() else base_dir,
+            location=f"Dataset row in {dataset_id}",
+        )
     normalized = _select_rows(normalized, config, default_seed=default_seed)
     rows = _length(normalized)
     if rows == 0:
@@ -637,6 +675,7 @@ def load_dataset_bundle(config: DatasetSourcesConfig, *, seed: int | None = None
                 default_seed=effective_seed,
                 strict=config.dataset_strict,
                 columns=config.dataset_columns,
+                base_dir=config.media.base_dir,
             )
             for source in getattr(config, name)
         ]

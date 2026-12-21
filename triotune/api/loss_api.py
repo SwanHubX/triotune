@@ -361,16 +361,23 @@ class LossSpec:
 class _AlignedLossInput:
     """Shared implementation for aligned CE and policy input contracts."""
 
-    model_tokens: list[int]
+    model_tokens: Any  # Flat text tokens or an exact SDK mixed input.
     target_tokens: list[int]
     family: LossFamily = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         """Normalize token sequences and require one-to-one causal alignment."""
 
-        self.model_tokens = _token_sequence(
-            self.model_tokens, field_name="model_tokens", allow_ignore=False
-        )
+        from ..dataset.model_input import PreparedInput
+
+        if isinstance(self.model_tokens, PreparedInput):
+            self.model_tokens = self.model_tokens.model_input
+        if hasattr(self.model_tokens, "chunks"):
+            PreparedInput(self.model_tokens)
+        else:
+            self.model_tokens = _token_sequence(
+                self.model_tokens, field_name="model_tokens", allow_ignore=False
+            )
         self.target_tokens = _token_sequence(
             self.target_tokens, field_name="target_tokens", allow_ignore=True
         )
@@ -387,6 +394,8 @@ class _AlignedLossInput:
     def input_ids(self) -> list[int]:
         """PyTRIO/Trio-Train spelling for the aligned model token sequence."""
 
+        if hasattr(self.model_tokens, "chunks"):
+            return self.model_tokens.to_ints()
         return list(self.model_tokens)
 
     @property
@@ -451,6 +460,11 @@ class SupervisedLossInput(_AlignedLossInput):
         """Validate CE targets and optional weights after base token checks."""
 
         _AlignedLossInput.__post_init__(self)
+        if hasattr(self.model_tokens, "chunks"):
+            from ..dataset.model_input import PreparedInput
+            for start, end in PreparedInput(self.model_tokens).image_spans:
+                if any(token != -100 for token in self.target_tokens[max(0, start - 1):end - 1]):
+                    raise ValueError("Image next-token targets must be masked with -100.")
         if self.weights is not None:
             self.weights = _finite_sequence(
                 self.weights, field_name="weights", nonnegative=True

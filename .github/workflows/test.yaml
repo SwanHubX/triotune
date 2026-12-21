@@ -37,7 +37,8 @@ jobs:
       - name: Install test dependencies
         run: |
           uv sync --locked --extra openai-proxy --extra tensorboard
-          uv pip install 'torch>=2.3' --index-url https://download.pytorch.org/whl/cpu
+          uv pip install 'Pillow>=10.0.1' 'transformers>=4.57.3'
+          uv pip install 'torch>=2.3' 'torchvision>=0.18' --index-url https://download.pytorch.org/whl/cpu
 
       - name: Run unit tests
         # Exclude tests/trio_test.py and manual recipes that require a live service.

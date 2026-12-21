@@ -12,6 +12,19 @@ Batch scheduling and PyTRIO Datum materialization belong to the runtime layer.
 """
 
 from .examples import IGNORE_INDEX, PreferenceExample, PromptExample, SupervisedExample
+from .images import (
+    ImageLimits,
+    ResolvedImage,
+    normalize_content,
+    normalize_openai_chat_content,
+    normalize_openai_responses_content,
+    resolve_image,
+    resolve_image_async,
+    resolve_image_paths,
+)
+from .model_input import PreparedInput
+from .vision import MediaContext
+from .examples import ImagePromptExample, ImageSupervisedExample, ImagePreferenceExample
 from .load import load_rows
 from .prepare import prepare_preference, prepare_prompt, prepare_rows, prepare_sft
 from .prompt import RenderedPrompt, render_prompt
@@ -36,6 +49,19 @@ from .syntax import DatasetReference, parse_dataset_reference
 
 __all__ = [
     "IGNORE_INDEX",
+    "PreparedInput",
+    "MediaContext",
+    "ImagePromptExample",
+    "ImageSupervisedExample",
+    "ImagePreferenceExample",
+    "ImageLimits",
+    "ResolvedImage",
+    "normalize_content",
+    "normalize_openai_chat_content",
+    "normalize_openai_responses_content",
+    "resolve_image",
+    "resolve_image_async",
+    "resolve_image_paths",
     "DatasetBundle",
     "DatasetCollection",
     "DatasetProvenance",
