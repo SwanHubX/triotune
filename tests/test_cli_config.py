@@ -22,7 +22,8 @@ class CLIConfigTests(unittest.TestCase):
             config.write_text(
                 "model: {name: custom/vision-deployment}\n"
                 "teacher: {name: custom/teacher}\n"
-                "data: {media: {enabled: true, base_dir: ./images}}\n",
+                "data: {media: {enabled: true, base_dir: ./images, "
+                "processor_model_id: vendor/native-vision-assets}}\n",
                 encoding="utf-8",
             )
             # SFT has no teacher section; OPD requires it. Write per-entry files.
@@ -49,6 +50,7 @@ class CLIConfigTests(unittest.TestCase):
                 rendered = yaml.safe_load(stdout.getvalue())
                 self.assertEqual(rendered["data"]["media"], {
                     "enabled": True, "base_dir": str(root / "images"), "allow_remote": False,
+                    "processor_model_id": "vendor/native-vision-assets",
                 })
                 service.assert_not_called()
                 trainer.assert_not_called()

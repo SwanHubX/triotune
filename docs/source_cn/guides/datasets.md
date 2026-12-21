@@ -257,6 +257,8 @@ data:
   media:
     enabled: true
     allow_remote: false
+    # 可选：部署 ID 与本地 tokenizer/processor 资源 ID 不同时显式填写。
+    # processor_model_id: organization/native-vision-processor
   assistant_only_loss: false
 
 training:
@@ -270,6 +272,11 @@ triotune sft --config vision.yaml
 train.jsonl 使用上面的 messages 图文格式；也支持会话形式的 prompt/completion。
 每个本地数据文件独立解析相对图片路径。内存数据需提供 media.base_dir 或绝对路径。
 图片块支持路径、bytes、PIL、HF path/bytes 对象、data URL 和显式启用的 HTTP(S)。
+Trainer 默认使用 PyTRIO Control 解析的 tokenizer 资源 ID（其次读取 tokenizer 的
+`name_or_path`）寻找本地 Transformers 兼容 processor；部署别名（例如带
+`:peft:256k` 后缀的 ID）不会被当作资源仓库。若使用另一个 Transformers 兼容资源，
+填写 `data.media.processor_model_id`；ModelScope 原生 processor 可通过 Python Trainer
+的 `processor=` 参数注入。没有可加载资源时会明确报错，不猜测映射。
 
 ```python
 from transformers import AutoProcessor
@@ -289,13 +296,17 @@ async def train_images(rows, model_id):
     finally:
         await trainer.close()
 
-# 独立 prepare：显式使用同一个 tokenizer 实例。
-def prepare_one(row, tokenizer, model_id):
+# 独立 prepare：使用与 tokenizer 配套的 Transformers 兼容资源 ID。
+def prepare_one(row, tokenizer, processor_model_id):
     processor = AutoProcessor.from_pretrained(
-        model_id, tokenizer=tokenizer, local_files_only=True,
+        processor_model_id, tokenizer=tokenizer, local_files_only=True,
     )
     media = MediaContext(
-        MediaConfig(enabled=True, base_dir="/absolute/data"), processor=processor,
+        MediaConfig(
+            enabled=True, base_dir="/absolute/data",
+            processor_model_id=processor_model_id,
+        ),
+        processor=processor,
     )
     return prepare_sft(row, tokenizer, media=media)
 ```

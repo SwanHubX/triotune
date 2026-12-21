@@ -21,23 +21,37 @@ class MediaContext:
     model_id: str | None = None
     trust_remote_code: bool | None = None
     limits: ImageLimits = field(default_factory=ImageLimits)
+    processor_model_id: str | None = None
 
     def get_processor(self, tokenizer):
         if not self.config.enabled:
             raise ValueError("Image content requires media.enabled=True (CLI: data.media.enabled).")
         if self.processor is None:
-            from transformers import AutoProcessor
-
-            model_id = self.model_id or getattr(tokenizer, "name_or_path", None)
-            if not model_id:
-                raise ValueError("Image preparation requires a native processor or a model_id.")
+            model_id = (
+                self.config.processor_model_id
+                or self.processor_model_id
+                or getattr(tokenizer, "name_or_path", None)
+            )
+            if not isinstance(model_id, str) or not model_id.strip():
+                deployment = f" for PyTRIO deployment {self.model_id!r}" if self.model_id else ""
+                raise ValueError(
+                    "Image preparation needs data.media.processor_model_id or a tokenizer "
+                    f"with a native name_or_path{deployment}; deployment IDs are not assumed to be asset IDs."
+                )
             options = {"local_files_only": True, "tokenizer": tokenizer}
             if self.trust_remote_code is not None:
                 options["trust_remote_code"] = self.trust_remote_code
+            from transformers import AutoProcessor
+
             try:
-                self.processor = AutoProcessor.from_pretrained(model_id, **options)
+                self.processor = AutoProcessor.from_pretrained(model_id.strip(), **options)
             except Exception:
-                raise ValueError("No native processor in the local model cache; prepare model assets first.") from None
+                raise ValueError(
+                    f"No native processor for resource {model_id.strip()!r} in the local cache; "
+                    "prepare a Transformers-compatible mapped asset or inject a processor "
+                    "loaded by the model's native backend. Set data.media.processor_model_id "
+                    "when a separate Transformers-compatible resource is available."
+                ) from None
         if not callable(getattr(self.processor, "apply_chat_template", None)):
             raise TypeError("The image processor must implement native apply_chat_template().")
         return self.processor

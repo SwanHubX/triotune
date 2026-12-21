@@ -458,8 +458,10 @@ class ImagePreparePipelineTests(unittest.TestCase):
                 return processor
 
         model_id = "ExampleOrg/vision-chat-custom"
+        resource_id = "ExampleOrg/native-vision-assets"
+        self.tokenizer.name_or_path = "ExampleOrg/different-tokenizer-assets"
         media = MediaContext(
-            MediaConfig(enabled=True), model_id=model_id,
+            MediaConfig(enabled=True, processor_model_id=resource_id), model_id=model_id,
         )
         with patch.dict(sys.modules, {"transformers": SimpleNamespace(AutoProcessor=AutoProcessor)}):
             result = prepare_sft(
@@ -468,12 +470,102 @@ class ImagePreparePipelineTests(unittest.TestCase):
             )
 
         self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][0], model_id)
+        self.assertEqual(calls[0][0], resource_id)
         self.assertTrue(calls[0][1]["local_files_only"])
         self.assertIs(calls[0][1]["tokenizer"], self.tokenizer)
         self.assertEqual([end - start for start, end in result.input.image_spans], [3])
         start, end = result.input.image_spans[0]
         self.assertEqual(result.labels[start:end], [-100] * 3)
+
+    def test_processor_resource_comes_from_tokenizer_before_deployment_id(self):
+        calls = []
+        processor = VisionProcessor(self.tokenizer)
+        tokenizer_resource = "ExampleOrg/native-tokenizer-and-processor"
+        self.tokenizer.name_or_path = tokenizer_resource
+
+        class AutoProcessor:
+            @classmethod
+            def from_pretrained(cls, model_id, **kwargs):
+                calls.append((model_id, kwargs))
+                return processor
+
+        media = MediaContext(
+            MediaConfig(enabled=True), model_id="Qwen/Qwen3.5-4B:peft:256k",
+        )
+        with patch.dict(sys.modules, {"transformers": SimpleNamespace(AutoProcessor=AutoProcessor)}):
+            result = prepare_sft(
+                {"messages": messages(png())}, self.tokenizer,
+                media=media, assistant_only_loss=True,
+            )
+
+        self.assertEqual(calls[0][0], tokenizer_resource)
+        self.assertEqual([end - start for start, end in result.input.image_spans], [3])
+
+    def test_resolved_client_resource_precedes_tokenizer_name_and_deployment_alias(self):
+        calls = []
+        processor = VisionProcessor(self.tokenizer)
+        self.tokenizer.name_or_path = "ExampleOrg/tokenizer-fallback"
+
+        class AutoProcessor:
+            @classmethod
+            def from_pretrained(cls, model_id, **kwargs):
+                calls.append(model_id)
+                return processor
+
+        media = MediaContext(
+            MediaConfig(enabled=True),
+            model_id="Qwen/Qwen3.5-4B:peft:256k",
+            processor_model_id="ControlOrg/resolved-model-assets",
+        )
+        with patch.dict(sys.modules, {"transformers": SimpleNamespace(AutoProcessor=AutoProcessor)}):
+            prepare_sft({"messages": messages(png())}, self.tokenizer, media=media)
+
+        self.assertEqual(calls, ["ControlOrg/resolved-model-assets"])
+
+    def test_control_resolved_processor_resource_uses_same_tokenizer(self):
+        calls = []
+        processor = VisionProcessor(self.tokenizer)
+
+        class AutoProcessor:
+            @classmethod
+            def from_pretrained(cls, model_id, **kwargs):
+                calls.append((model_id, kwargs))
+                return processor
+
+        transformers = SimpleNamespace(AutoProcessor=AutoProcessor)
+        with patch.dict(sys.modules, {"transformers": transformers}):
+            media = MediaContext(
+                MediaConfig(enabled=True),
+                model_id="Qwen/Qwen3.5-4B:peft:256k",
+                processor_model_id="ControlOrg/qwen35-assets",
+            )
+            result = prepare_sft(
+                {"messages": messages(png())}, self.tokenizer,
+                media=media, assistant_only_loss=True,
+            )
+
+        self.assertEqual(calls[0][0], "ControlOrg/qwen35-assets")
+        self.assertIs(calls[0][1]["tokenizer"], self.tokenizer)
+        self.assertEqual([end - start for start, end in result.input.image_spans], [3])
+
+    def test_deployment_id_without_resource_mapping_fails_before_processor_load(self):
+        calls = []
+
+        class AutoProcessor:
+            @classmethod
+            def from_pretrained(cls, model_id, **kwargs):
+                calls.append(model_id)
+                raise AssertionError("deployment IDs must not be loaded as processor resources")
+
+        tokenizer = VisionTokenizer()
+        media = MediaContext(
+            MediaConfig(enabled=True), model_id="Qwen/Qwen3.5-4B:peft:256k",
+        )
+        with patch.dict(sys.modules, {"transformers": SimpleNamespace(AutoProcessor=AutoProcessor)}):
+            with self.assertRaisesRegex(ValueError, "processor_model_id.*name_or_path.*not assumed"):
+                prepare_sft({"messages": messages(png())}, tokenizer, media=media)
+
+        self.assertEqual(calls, [])
 
     def test_shift_rejects_a_final_image_chunk_without_text_tail(self):
         class NoTrailingTextProcessor(VisionProcessor):
@@ -590,7 +682,8 @@ class SFTImageEntryTests(unittest.TestCase):
             (root / "train.jsonl").write_text(json.dumps({"messages": messages("a.png")}) + "\n")
             (root / "recipe.yaml").write_text(
                 "model: {name: test-model}\ndata:\n  train_dataset: [./train.jsonl]\n"
-                "  media: {enabled: true}\ntraining: {max_steps: 1}\n"
+                "  media: {enabled: true, processor_model_id: test-model-assets}\n"
+                "training: {max_steps: 1}\n"
                 "evaluation: {after_train: false}\nreporting: {report_to: null}\n"
             )
             with patch("triotune.trainer.sft_trainer.trio.ServiceClient") as service, patch(
@@ -602,6 +695,7 @@ class SFTImageEntryTests(unittest.TestCase):
                 result = main(["sft", "--config", str(root / "recipe.yaml"), "--output-format", "json"])
             self.assertEqual(result, 0)
             load.assert_called_once()
+            self.assertEqual(load.call_args.args[0], "test-model-assets")
             self.assertTrue(load.call_args.kwargs["local_files_only"])
             self.assertIs(load.call_args.kwargs["tokenizer"], tokenizer)
         self.assertTrue(client.datums[0].model_input.has_images)

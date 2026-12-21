@@ -49,6 +49,27 @@ def load_tokenizer(client: Any, trust_remote_code: bool | None = None) -> Any:
     return tokenizer
 
 
+def tokenizer_resource_id(client: Any, tokenizer: Any = None) -> str | None:
+    """Return the asset repository selected by PyTRIO, then tokenizer metadata.
+
+    The client deployment ID may be an alias (for example a PEFT/context
+    variant), so it is intentionally never used as an asset repository here.
+    An explicit media processor resource can override this result at the call
+    site when the service's tokenizer and local processor live in different
+    repositories.
+    """
+    download = getattr(client, "_download_config", None)
+    sources = _field(download, "sources", {})
+    source = _field(sources, "modelscope")
+    repo = _field(source, "repo")
+    if isinstance(repo, str) and repo.strip():
+        return repo.strip()
+    name_or_path = getattr(tokenizer, "name_or_path", None)
+    if isinstance(name_or_path, str) and name_or_path.strip():
+        return name_or_path.strip()
+    return None
+
+
 def _load_legacy(client: Any, trust_remote_code: bool) -> Any:
     from modelscope_hub.errors import CacheNotFound
 
