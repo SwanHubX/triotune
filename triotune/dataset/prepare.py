@@ -18,6 +18,7 @@ from typing import Any
 from .examples import (
     IGNORE_INDEX, PreferenceExample, PromptExample, SupervisedExample,
     ImagePromptExample, ImageSupervisedExample, ImagePreferenceExample,
+    get_prepared_input,
 )
 from .images import resolve_image_paths
 from .vision import has_images, media_context, render_images
@@ -263,11 +264,13 @@ def prepare_preference(
         chat_template_kwargs=chat_template_kwargs,
         row_index=row_index, media=context,
     )
-    prompt_input = prompt.input if isinstance(prompt, ImagePromptExample) else prompt.input_ids
+    prompt_input = get_prepared_input(prompt)
+    has_prompt_images = bool(prompt_input.image_spans)
+    prompt_tokens = None if has_prompt_images else prompt_input.text_tokens()
     completions: list[list[int]] = []
     # Preserve chosen/rejected ordering for the downstream pairwise objective.
     for key in (chosen_key, rejected_key):
-        if isinstance(prompt, ImagePromptExample) and not isinstance(row[key], str) and not (
+        if has_prompt_images and not isinstance(row[key], str) and not (
             isinstance(row[key], (list, tuple)) and row[key]
             and all(isinstance(token, Integral) and not isinstance(token, bool) for token in row[key])
         ):
@@ -285,7 +288,7 @@ def prepare_preference(
             tokens = full.labels()[len(prompt_input):]
         else:
             tokens = _completion_tokens(
-                row[key], row[prompt_key], [] if isinstance(prompt, ImagePromptExample) else prompt.input_ids,
+                row[key], row[prompt_key], [] if has_prompt_images else prompt_tokens,
                 tokenizer, chat_template_kwargs,
             )
         _append_eos(tokens, tokenizer, enabled=add_eos_token)
@@ -293,8 +296,9 @@ def prepare_preference(
             location = "Dataset row" if row_index is None else f"Dataset row {row_index}"
             raise ValueError(f"{location} {key} exceeds max_length={max_length}.")
         completions.append(tokens)
-    result_type = ImagePreferenceExample if isinstance(prompt, ImagePromptExample) else PreferenceExample
-    return result_type(prompt_input, completions[0], completions[1])
+    if has_prompt_images:
+        return ImagePreferenceExample(prompt_input, completions[0], completions[1])
+    return PreferenceExample(prompt_tokens, completions[0], completions[1])
 
 
 # ------------------------------------------------------------------

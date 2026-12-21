@@ -264,3 +264,21 @@ class ImagePreferenceExample:
     @property
     def rejected_loss_mask(self):
         return self.sequence("rejected").loss_mask
+
+
+def get_prepared_input(example: PromptExample | ImagePromptExample):
+    """Return one SDK-backed input for either text or image prompt results.
+
+    Legacy ``PromptExample.tokens`` remains a plain token list. Consumers that
+    can handle both forms should use this accessor; image prompts never expose
+    image chunks as fabricated token IDs.
+    """
+    from .model_input import PreparedInput
+
+    if isinstance(example, ImagePromptExample):
+        if not isinstance(example.input, PreparedInput):
+            raise TypeError("Image prompt input must be a PreparedInput.")
+        return example.input
+    if isinstance(example, PromptExample):
+        return PreparedInput.from_tokens(example.tokens, text=example.text)
+    raise TypeError("Expected a PromptExample or ImagePromptExample.")

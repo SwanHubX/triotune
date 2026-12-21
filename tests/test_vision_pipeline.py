@@ -21,7 +21,8 @@ except ImportError:
 from triotune.api import MediaConfig, SFTConfig, SupervisedLossInput
 from triotune.dataset import (
     ImageLimits, ImagePromptExample, ImageSupervisedExample, MediaContext, PreparedInput,
-    load_registered_dataset, load_rows, prepare_prompt, prepare_rows, prepare_sft, prepare_preference,
+    get_prepared_input, load_registered_dataset, load_rows, prepare_prompt, prepare_rows,
+    prepare_sft, prepare_preference,
 )
 
 
@@ -126,8 +127,14 @@ class ImagePreparePipelineTests(unittest.TestCase):
         dialogue = messages(data)
         prompt = prepare_prompt({"messages": dialogue[:1]}, self.tokenizer, media=self.media)
         self.assertIsInstance(prompt, ImagePromptExample)
+        self.assertIs(get_prepared_input(prompt), prompt.input)
         with self.assertRaises(ValueError):
             _ = prompt.tokens
+        text_prompt = prepare_prompt({"messages": "plain"}, self.tokenizer)
+        text_input = get_prepared_input(text_prompt)
+        self.assertEqual(text_input.text_tokens(), text_prompt.tokens)
+        self.assertEqual(text_input.text, text_prompt.text)
+        self.assertEqual(text_input.image_spans, ())
         pair = {"prompt": dialogue[:1], "completion": dialogue[1:]}
         example = prepare_sft(pair, self.tokenizer, media=self.media)
         self.assertTrue(all(label == -100 for label in example.labels[:len(prompt.input)]))
