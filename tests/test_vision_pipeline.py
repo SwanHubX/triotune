@@ -356,7 +356,11 @@ class ImagePreparePipelineTests(unittest.TestCase):
         processor = Qwen4VisionProcessor(tokenizer)
         template = Qwen4MoeTemplate(tokenizer)
         media = MediaContext(MediaConfig(enabled=True), processor=processor)
-        row = {"messages": messages(png())}
+        row = {"messages": messages(png())[:1] + [
+            {"role": "assistant", "content": "prior answer"},
+            {"role": "user", "content": "follow-up"},
+            {"role": "assistant", "content": "A"},
+        ]}
 
         result = prepare_sft(
             row, tokenizer, media=media, template=template, assistant_only_loss=True,
@@ -393,6 +397,42 @@ class ImagePreparePipelineTests(unittest.TestCase):
         self.assertEqual(result.labels, [
             token if bit else -100 for token, bit in zip(expanded_ids, expanded_mask)
         ])
+        self.assertEqual(result.target_tokens, result.labels[1:])
+        self.assertEqual(len(result.model_input), len(result.target_tokens))
+
+        full_text = prepare_sft(row, tokenizer, media=media, template=template)
+        offset = 0
+        for chunk in full_text.input.model_input.chunks:
+            expected_labels = [-100] * chunk.expected_tokens if chunk.type == "image" else chunk.tokens
+            self.assertEqual(
+                full_text.labels[offset:offset + len(expected_labels)], expected_labels,
+            )
+            offset += len(expected_labels)
+
+        prompt_messages, completion_messages = row["messages"][:-1], row["messages"][-1:]
+        prompt = prepare_prompt(
+            {"messages": prompt_messages}, tokenizer, media=media, template=template,
+        )
+        completion_only = prepare_sft(
+            {"prompt": prompt_messages, "completion": completion_messages},
+            tokenizer, media=media, template=template, completion_only_loss=True,
+        )
+        self.assertTrue(all(label == -100 for label in completion_only.labels[:len(prompt.input)]))
+        self.assertTrue(any(label != -100 for label in completion_only.labels[len(prompt.input):]))
+        combined = prepare_sft(
+            {"prompt": prompt_messages, "completion": completion_messages},
+            tokenizer, media=media, template=template,
+            completion_only_loss=True, assistant_only_loss=True,
+        )
+        self.assertTrue(all(label == -100 for label in combined.labels[:len(prompt.input)]))
+        self.assertEqual(combined.labels[len(prompt.input):], result.labels[len(prompt.input):])
+
+        truncated = prepare_sft(
+            row, tokenizer, media=media, template=template,
+            assistant_only_loss=True, max_length=len(result.input) - 1,
+        )
+        self.assertEqual(len(truncated.input), len(result.input) - 1)
+        self.assertEqual(len(truncated.target_tokens), len(truncated.model_input))
 
         processor.image_tokens = 1
         one_token_image = prepare_sft(
@@ -406,6 +446,26 @@ class ImagePreparePipelineTests(unittest.TestCase):
         )
         self.assertIsInstance(prompt, ImagePromptExample)
         self.assertEqual([end - start for start, end in prompt.input.image_spans], [1])
+
+    def test_shift_rejects_a_final_image_chunk_without_text_tail(self):
+        class NoTrailingTextProcessor(VisionProcessor):
+            def apply_chat_template(self, *args, **kwargs):
+                output = super().apply_chat_template(*args, **kwargs)
+                suffix = self.tokenizer.encode(";")
+                if output["input_ids"][-len(suffix):] == suffix:
+                    del output["input_ids"][-len(suffix):]
+                    if "assistant_masks" in output:
+                        del output["assistant_masks"][-len(suffix):]
+                return output
+
+        processor = NoTrailingTextProcessor(self.tokenizer)
+        media = MediaContext(MediaConfig(enabled=True), processor=processor)
+        row = {"messages": [
+            {"role": "assistant", "content": "A"},
+            {"role": "user", "content": [{"type": "image", "image": png()}]},
+        ]}
+        with self.assertRaisesRegex(ValueError, "split an image"):
+            prepare_sft(row, self.tokenizer, media=media)
 
     def test_prepared_input_never_loses_images_during_append_or_slice(self):
         example = prepare_sft({"messages": messages(png())}, self.tokenizer, media=self.media)
