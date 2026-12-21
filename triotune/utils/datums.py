@@ -6,10 +6,9 @@ PyTRIO requests. It creates two SDK objects:
 * ``ModelInput`` contains the token sequence consumed by the model.
 * ``Datum`` combines that model input with aligned ``loss_fn_inputs``.
 
-Algorithms remain responsible for deciding what each loss field means. For
-example, SFT supplies labels, DPO supplies masked labels, and GRPO/PPO supply
-behavior logprobs and advantages. This module intentionally does not create
-masks, advantages, rewards, or algorithm-specific loss fields.
+Algorithms remain responsible for labels, rewards, and advantages. The shared
+causal/completion builders handle the next-token shift and neutral padding of
+condition positions, including expanded image positions.
 
 The optional factories serve two purposes: tests can inject lightweight fake
 objects, and compatibility callers can provide constructors from a different
@@ -128,7 +127,7 @@ def materialize_datum(
 
 
 def causal_datum(
-    input_ids: Sequence[int],
+    input_ids: Sequence[int] | Any,
     target_tokens: Sequence[int],
     *,
     model_input_factory: Callable[[Sequence[int]], Any] | None = None,
@@ -147,7 +146,9 @@ def causal_datum(
     create prompt masks, or add algorithm-specific auxiliary fields.
 
     Args:
-        input_ids: Complete causal token sequence, including the final target.
+        input_ids: Complete causal sequence (raw IDs, PreparedInput, or SDK
+            ModelInput), including the final text target. Image chunks are
+            preserved and cannot be split by the one-position truncation.
         target_tokens: Pre-aligned next-token labels. Its length must equal
             ``len(input_ids) - 1``; ``-100`` may be used by callers as an
             ignored label where the selected loss supports it.
@@ -155,27 +156,120 @@ def causal_datum(
         datum_factory: Optional constructor for the final datum object.
 
     Returns:
-        A datum whose model input and targets have identical logical lengths.
+        A datum whose model input and targets have identical expanded lengths.
 
     Raises:
         ValueError: If the sequence cannot form a causal pair or target lengths
             do not match the one-token shift.
     """
 
-    # Copy both sequences so validation and materialization cannot be affected
-    # by mutations to caller-owned containers.
-    tokens = list(input_ids)
+    from ..api.loss_api import SupervisedLossInput
+
+    # Copy targets and raw token containers while preserving exact SDK chunks.
     targets = list(target_tokens)
-    if len(tokens) < 2:
+    model_input, length = _causal_model_input(input_ids)
+    if length < 2:
         raise ValueError("input_ids must contain at least two tokens.")
-    if len(targets) != len(tokens) - 1:
+    if len(targets) != length - 1:
         raise ValueError("target_tokens must align with input_ids[:-1].")
 
     # Causal language modeling predicts every target from the token immediately
     # before it, so the final token is a label but never a model-input position.
-    return materialize_datum(
-        tokens[:-1],
-        {"target_tokens": targets},
+    return SupervisedLossInput(model_input, targets).to_datum(
         model_input_factory=model_input_factory,
         datum_factory=datum_factory,
+    )
+
+
+def _causal_model_input(input_ids: Any) -> tuple[Any, int]:
+    """Drop the final text position without flattening mixed input chunks."""
+
+    from ..dataset.model_input import PreparedInput
+
+    if hasattr(input_ids, "chunks"):
+        input_ids = PreparedInput(input_ids)
+    if isinstance(input_ids, PreparedInput):
+        length = len(input_ids)
+        return input_ids.prefix(max(0, length - 1)).model_input, length
+    tokens = list(input_ids)
+    return tokens[:-1], len(tokens)
+
+
+def completion_datum(
+    prompt: Sequence[int] | Any,
+    completion: Sequence[int],
+    *,
+    completion_mask: Sequence[bool] | None = None,
+    weights: Sequence[float] | None = None,
+    logprobs: Sequence[float] | None = None,
+    advantages: Sequence[float] | None = None,
+    model_input_factory: Callable[[Sequence[int]], Any] | None = None,
+    datum_factory: Callable[..., Any] | None = None,
+) -> Any:
+    """Build a completion-only causal Datum for text or mixed image/text prompts.
+
+    ``prompt`` accepts raw IDs, PreparedInput, or SDK ModelInput; ``completion``
+    contains nonempty text token IDs. Fields and the optional boolean mask are
+    completion-sized. The builder prepends ``expanded_prompt_length - 1``
+    ignored targets and zero auxiliary values, so the last prompt position
+    predicts the first completion token even when the prompt ends in an image.
+
+    Supply either optional supervised ``weights`` or both policy ``logprobs``
+    and ``advantages``. Masked completion fields are set to zero after numeric
+    validation. An all-false mask is supported. Use ``auto_shift=False`` when
+    submitting the returned Datum to PyTRIO.
+    """
+
+    from ..api.loss_api import (
+        PolicyLossInput,
+        SupervisedLossInput,
+        _finite_sequence,
+        _token_sequence,
+    )
+    from ..dataset.model_input import PreparedInput
+
+    tokens = _token_sequence(completion, field_name="completion", allow_ignore=False)
+    if hasattr(prompt, "chunks"):
+        prompt = PreparedInput(prompt)
+    if isinstance(prompt, PreparedInput):
+        if not len(prompt):
+            raise ValueError("prompt must contain at least one model position.")
+        full_input = prompt.append_text(tokens)
+    else:
+        prompt = _token_sequence(prompt, field_name="prompt", allow_ignore=False)
+        full_input = prompt + tokens
+    model_input, length = _causal_model_input(full_input)
+    padding = length - len(tokens) - 1
+    mask = [True] * len(tokens) if completion_mask is None else list(completion_mask)
+    if len(mask) != len(tokens) or any(type(active) is not bool for active in mask):
+        raise ValueError("completion_mask must contain one boolean per completion token.")
+    targets = [-100] * padding + [
+        token if active else -100 for token, active in zip(tokens, mask, strict=True)
+    ]
+
+    def aligned(values: Any, name: str) -> list[float]:
+        values = _finite_sequence(values, field_name=name, nonnegative=name == "weights")
+        if len(values) != len(tokens):
+            raise ValueError(f"{name} must align with completion tokens.")
+        return [0.0] * padding + [
+            value if active else 0.0 for value, active in zip(values, mask, strict=True)
+        ]
+
+    if (logprobs is None) != (advantages is None):
+        raise ValueError("Policy completion requires both logprobs and advantages.")
+    if logprobs is not None:
+        if weights is not None:
+            raise ValueError("Policy completion does not support supervised weights.")
+        loss_input = PolicyLossInput(
+            model_input, targets,
+            logprobs=aligned(logprobs, "logprobs"),
+            advantages=aligned(advantages, "advantages"),
+        )
+    else:
+        loss_input = SupervisedLossInput(
+            model_input, targets,
+            weights=None if weights is None else aligned(weights, "weights"),
+        )
+    return loss_input.to_datum(
+        model_input_factory=model_input_factory, datum_factory=datum_factory,
     )

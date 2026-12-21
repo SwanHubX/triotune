@@ -117,6 +117,9 @@ class ModelInputKeywordTests(unittest.TestCase):
         prepared = PreparedInput(model_input)
         targets = [-100, -100, -100, 11, 12]
         for input_type in _ALL_INPUTS:
+            policy_fields = _policy_fields(input_type, 5)
+            if policy_fields:
+                policy_fields["advantages"] = [0.0, 0.0, 0.0, 1.0, 1.0]
             for source in (prepared, model_input):
                 with self.subTest(input_type=input_type, prepared=source is prepared):
                     factory = Mock(side_effect=AssertionError("Must preserve chunks"))
@@ -126,7 +129,7 @@ class ModelInputKeywordTests(unittest.TestCase):
                     ):
                         value = input_type(
                             multi_model_imputs=source, target_tokens=targets,
-                            **_policy_fields(input_type, 5),
+                            **policy_fields,
                         )
                         datum = value.to_datum(model_input_factory=factory)
                         spec = LossSpec("ppo" if value.family == "policy" else "cross_entropy")
@@ -138,11 +141,11 @@ class ModelInputKeywordTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "equal lengths"):
                         input_type(
                             multi_model_imputs=source, target_tokens=[11, 12],
-                            **_policy_fields(input_type, 5),
+                            **policy_fields,
                         )
                     bad_fields = ("weights",) if value.family == "supervised" else ("logprobs", "advantages")
                     for name in bad_fields:
-                        fields = {**_policy_fields(input_type, 5), name: [1.0, 1.0]}
+                        fields = {**policy_fields, name: [1.0, 1.0]}
                         with self.assertRaisesRegex(ValueError, "align with model_tokens"):
                             input_type(multi_model_imputs=source, target_tokens=targets, **fields)
 
@@ -155,6 +158,94 @@ class ModelInputKeywordTests(unittest.TestCase):
                             multi_model_imputs=tokens, target_tokens=[11, 12],
                             **_policy_fields(input_type),
                         )
+
+
+class ExpandedTargetValidationTests(unittest.TestCase):
+    def setUp(self):
+        self.model_input = ModelInput(chunks=[
+            EncodedTextChunk(tokens=[10]),
+            ImageChunk(data=b"image", format="png", expected_tokens=3),
+            EncodedTextChunk(tokens=[11]),
+        ])
+        self.targets = [-100, -100, -100, 11, 12]
+
+    def test_every_loss_rejects_unmasked_image_targets(self):
+        for input_type in _ALL_INPUTS:
+            for index in range(3):
+                targets = self.targets.copy()
+                targets[index] = 42
+                with self.subTest(input_type=input_type, index=index):
+                    with self.assertRaisesRegex(ValueError, "Image next-token targets"):
+                        input_type(
+                            self.model_input, targets, **_policy_fields(input_type, 5)
+                        )
+
+    def test_ignored_weights_and_advantages_must_be_zero(self):
+        for input_type in _ALL_INPUTS:
+            fields = (
+                {"logprobs": [0.0] * 5, "advantages": [0.0, 1.0, 0.0, 1.0, 1.0]}
+                if issubclass(input_type, PolicyLossInput)
+                else {"weights": [0.0, 1.0, 0.0, 1.0, 1.0]}
+            )
+            with self.subTest(input_type=input_type):
+                with self.assertRaisesRegex(ValueError, "zero at ignored target"):
+                    input_type(self.model_input, self.targets, **fields)
+
+    def test_raw_datums_cannot_bypass_image_or_auxiliary_validation(self):
+        for loss in ("cross_entropy", "custom_ce", "importance_sampling", "ppo", "cispo", "dro"):
+            spec = LossSpec(loss)
+            fields = {"target_tokens": self.targets.copy()}
+            if spec.is_policy:
+                fields.update(logprobs=[0.0] * 5, advantages=[0.0] * 5)
+            else:
+                fields["weights"] = [0.0, 0.0, 0.0, 1.0, 1.0]
+            datum = SimpleNamespace(model_input=self.model_input, loss_fn_inputs=fields)
+            spec.validate_datum(datum)
+            for name in fields:
+                bad_fields = {**fields, name: fields[name][:-1]}
+                with self.subTest(loss=loss, short=name):
+                    with self.assertRaisesRegex(ValueError, "length"):
+                        spec.validate_datum(SimpleNamespace(
+                            model_input=self.model_input, loss_fn_inputs=bad_fields
+                        ))
+            fields["target_tokens"][0] = 42
+            with self.assertRaisesRegex(ValueError, "Image next-token targets"):
+                spec.validate_datum(datum)
+            fields["target_tokens"][0] = -100
+            fields["advantages" if spec.is_policy else "weights"][0] = 1.0
+            with self.assertRaisesRegex(ValueError, "zero at ignored target"):
+                spec.validate_datum(datum)
+
+    def test_mapping_fields_must_have_equal_lengths_without_a_model_input(self):
+        for loss, fields in (
+            ("cross_entropy", {"target_tokens": [11, 12], "weights": [1.0]}),
+            ("ppo", {"target_tokens": [11, 12], "logprobs": [-0.5], "advantages": [1.0, 1.0]}),
+        ):
+            with self.subTest(loss=loss):
+                with self.assertRaisesRegex(ValueError, "length"):
+                    LossSpec(loss).validate_loss_inputs(fields)
+
+    def test_no_effective_targets_remain_valid_with_neutral_fields(self):
+        for input_type in _ALL_INPUTS:
+            fields = (
+                {"logprobs": [0.0] * 5, "advantages": [0.0] * 5}
+                if issubclass(input_type, PolicyLossInput) else {"weights": [0.0] * 5}
+            )
+            with self.subTest(input_type=input_type):
+                value = input_type(self.model_input, [-100] * 5, **fields)
+                spec = LossSpec("ppo" if value.family == "policy" else "cross_entropy")
+                spec.validate_loss_inputs(value)
+                spec.validate_datum(value.to_datum())
+
+    def test_chunk_sizes_define_length_without_flattening_or_sdk_len(self):
+        source = SimpleNamespace(chunks=self.model_input.chunks)
+        self.assertEqual(PreparedInput(source).length, 5)
+        with patch.object(ModelInput, "to_ints", side_effect=AssertionError):
+            value = SupervisedLossInput(source, self.targets)
+            LossSpec("cross_entropy").validate_loss_inputs(value)
+            LossSpec("cross_entropy").validate_datum(SimpleNamespace(
+                model_input=source, loss_fn_inputs=value.loss_fn_inputs
+            ))
 
 
 class _Future:

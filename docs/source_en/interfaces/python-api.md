@@ -48,6 +48,33 @@ uv run python train_sft.py
 
 The two training rows are one batch. The separate evaluation row supplies a validation loss after the update. The returned state also contains the sampler URI on successful export. Use this URI with the original base model to [generate from the checkpoint](../get-started/quickstart.md#generate-with-the-exported-checkpoint). For local files or Hub data, follow the [Python dataset guide](../guides/datasets.md#python-api-usage) and construct the trainer with SFTTrainer.from_config.
 
+## Build a completion Datum
+
+`triotune.utils.datums.completion_datum` accepts integer tokens, `PreparedInput`, or an SDK `ModelInput` as the prompt, followed by text completion token IDs. It preserves image chunks and uses expanded model positions for the next-token shift, condition masks, and auxiliary padding. For a full sequence with already shifted targets, use `causal_datum(full_input, target_tokens)` from the same module; it also accepts mixed image/text inputs.
+
+```python
+from triotune.dataset import PreparedInput
+from triotune.utils.datums import completion_datum
+
+prompt = PreparedInput.from_tokens([10, 11])
+datum = completion_datum(prompt, [12, 13])
+# Model input: [10, 11, 12]; target_tokens: [-100, 12, 13]
+
+policy_datum = completion_datum(
+    prompt, [12, 13],
+    completion_mask=[True, False],
+    logprobs=[-0.5, -0.7],
+    advantages=[1.0, 2.0],
+)
+# target_tokens: [-100, 12, -100]; advantages: [0.0, 1.0, 0.0]
+```
+
+For image prompts, pass the `PreparedInput` returned by the shared preparation flow, with image position counts supplied by the processor. A prompt with five expanded positions and a two-token completion produces targets `[-100, -100, -100, -100, 12, 13]`. The first text target predicted from the last image position stays active; image targets use `-100`.
+
+Use optional `weights` for supervised loss, or supply both `logprobs` and `advantages` for policy loss. These families cannot be combined. Each field and the optional boolean `completion_mask` must match the completion length. The builder pads condition fields with zero and zeroes masked completion fields. An all-false mask can produce a Datum with no active targets. Submit it to PyTRIO with `auto_shift=False`.
+
+When constructing loss inputs directly or calling `LossSpec.validate_datum`, all loss fields must match the expanded model length. Image targets must be `-100`; explicit `weights` and `advantages` at ignored targets must be zero. Invalid lengths, nonzero ignored weights, and nonfinite numbers raise errors. The shared builder validates text numbers before masking them. SFT, DPO, OPD, and PPO Datum construction reuse these helpers; support for multimodal inputs in other training stages depends on the corresponding Trainer capability checks.
+
 ## Choose how to connect
 
 Python trainer classes use the PyTRIO service and the active PyTRIO credentials. Use the AgentRL OpenAI integration when your goal is to call Chat Completions or Responses through an external provider and run local tools. The integration also documents how to use a PyTRIO sampling snapshot for training and how to pass an existing SDK client. [Connect an OpenAI-compatible client](../services/agentrl/openai-integration.md#supply-your-own-provider-client)

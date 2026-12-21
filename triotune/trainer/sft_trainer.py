@@ -17,7 +17,7 @@ from ..api.cli_args import SFTConfig, _resolve_media_config_context
 from ..api.client_api import optimizer_params, submit_async, wait_async
 from ..api.capabilities import validate_image_config_capability, validate_operation_sync
 from ..api.media import inspect_local_media_adapter, require_media_dependencies
-from ..api.loss_api import BuiltinPyTrioObjective, LossSpec, SupervisedLossInput
+from ..api.loss_api import BuiltinPyTrioObjective, LossSpec
 from ..api.tokenizer_api import load_tokenizer, tokenizer_resource_id
 from ..dataset import SupervisedExample, dataset_provenance_metadata, prepare_sft
 from ..template import select_template
@@ -38,6 +38,7 @@ from ..utils.dataloader import (
     planned_update_total,
     validate_iterable_replay,
 )
+from ..utils.datums import causal_datum
 from ..utils.lifecycle import FirstUpdateStatus, RunReporter, first_update_step
 from ..utils.metrics import MetricsAPI
 from ..utils.sampler_checkpoint import SamplerCheckpoint
@@ -285,10 +286,10 @@ class SFTTrainer:
 
         examples = [self._prepare_example(row, row_index=index) for index, row in enumerate(rows)]
         datums = [
-            SupervisedLossInput(
-                model_tokens=example.model_input,
-                target_tokens=example.target_tokens,
-            ).to_datum()
+            causal_datum(
+                example.input if hasattr(example, "input") else example.input_ids,
+                example.target_tokens,
+            )
             for example in examples
         ]
         return examples, datums

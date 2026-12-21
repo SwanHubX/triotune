@@ -48,6 +48,33 @@ uv run python train_sft.py
 
 两条训练样本组成一批，单独的验证样本在更新后计算验证损失。成功导出后，返回状态还包含 sampler URI，可配合原基础模型[从 checkpoint 生成回答](../get-started/quickstart.md#使用导出的-checkpoint-生成文本)。需要读取文件或 Hub 数据时，按[Python 数据集指南](../guides/datasets.md#python-api-用法)在 data 配置中声明数据源，再用 SFTTrainer.from_config 创建训练器。
 
+## 构造 completion Datum
+
+`triotune.utils.datums.completion_datum` 接受原整数序列、`PreparedInput` 或 SDK `ModelInput` 作为 prompt，completion 始终是文本 token ID。它保留图像 chunks，按视觉展开后的长度构造右移目标、条件掩码和辅助字段。已有完整序列及右移目标时，使用同模块的 `causal_datum(full_input, target_tokens)`；它也接受图文输入。
+
+```python
+from triotune.dataset import PreparedInput
+from triotune.utils.datums import completion_datum
+
+prompt = PreparedInput.from_tokens([10, 11])
+datum = completion_datum(prompt, [12, 13])
+# model input: [10, 11, 12]；target_tokens: [-100, 12, 13]
+
+policy_datum = completion_datum(
+    prompt, [12, 13],
+    completion_mask=[True, False],
+    logprobs=[-0.5, -0.7],
+    advantages=[1.0, 2.0],
+)
+# target_tokens: [-100, 12, -100]；advantages: [0.0, 1.0, 0.0]
+```
+
+实际图文 prompt 使用统一 prepare 流程返回的 `PreparedInput`，图像位置数量由处理器确定。如果 prompt 含 5 个展开位置，两个 completion token 的目标为 `[-100, -100, -100, -100, 12, 13]`。图片末尾输出预测的首个文本目标保留有效；图片本身的目标为 `-100`。
+
+`weights` 只用于监督损失；`logprobs` 和 `advantages` 必须一起提供，不能与 `weights` 混用。这些参数及可选布尔 `completion_mask` 的长度均为 completion 长度。共享构造会为条件位置补零，并将被 mask 的 completion 辅助字段置零；全 False mask 可以构造零有效目标 Datum。提交 PyTRIO 时使用 `auto_shift=False`。
+
+直接构造 loss input 或调用 `LossSpec.validate_datum` 时，各 loss 字段长度必须等于模型展开位置数；图像目标必须为 `-100`，被忽略目标的显式 `weights` 和 `advantages` 必须为零。错误长度、非零忽略权重及非有限数值会明确报错。共享构造不会用零乘 NaN 来清理无效值，调用者应只提供有效的文本数值。SFT、DPO、OPD 和 PPO 的 Datum 构造复用上述实现；其他训练阶段的多模态支持以对应 Trainer 的能力检查为准。
+
 ## 选择 API 接入方式
 
 Python 训练器使用 PyTRIO 服务和当前 PyTRIO 凭据。若应用要通过外部服务调用 Chat Completions 或 Responses 并执行本地工具，可以使用 AgentRL 的 OpenAI 接入。接入指南还介绍如何复用已有 SDK client，以及如何将 PyTRIO 采样快照用于训练。[接入 OpenAI 兼容客户端](../services/agentrl/openai-integration.md#注入自己的服务客户端)

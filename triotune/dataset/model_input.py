@@ -27,7 +27,10 @@ class PreparedInput:
 
     @property
     def length(self) -> int:
-        return len(self.model_input)
+        return sum(
+            chunk.expected_tokens if chunk.type == "image" else len(chunk.tokens)
+            for chunk in self.model_input.chunks
+        )
 
     def __len__(self) -> int:
         return self.length
