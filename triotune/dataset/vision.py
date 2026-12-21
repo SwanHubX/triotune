@@ -131,7 +131,7 @@ def _image_spans(tokens, image_id, image_count, native_counts, *, location):
 def render_images(
     messages, tokenizer, *, media, processor=None, location="Dataset row 0.messages",
     add_generation_prompt=True, assistant_mask=False, chat_template_kwargs=None,
-    message_locations=None,
+    message_locations=None, segment_template=None,
 ) -> tuple[PreparedInput, list[int] | None]:
     """The native expanded token sequence determines image positions and lengths.
 
@@ -155,6 +155,11 @@ def render_images(
         raise type(error)(f"{location}: {error}") from None
     if getattr(native, "tokenizer", tokenizer) is not tokenizer:
         raise ValueError(f"{location}: processor and prepare must use the same tokenizer instance.")
+    if segment_template is not None and (
+        getattr(segment_template, "tokenizer", None) is not tokenizer
+        or not callable(getattr(segment_template, "encode_with_mask", None))
+    ):
+        raise ValueError(f"{location}: native segment template must share the processor tokenizer and provide encode_with_mask().")
     messages = normalize_messages(messages, location=location)
     options = dict(chat_template_kwargs or {})
     reserved = {"tokenize", "return_dict", "add_generation_prompt", "return_assistant_tokens_mask",
@@ -169,7 +174,8 @@ def render_images(
         raise ValueError(f"{location}: native image marker must map to one reserved token.")
     image_id = marker[0]
     native_mask_template = getattr(native, "chat_template", None)
-    use_tokenizer_mask = assistant_mask and native_mask_template is not None and callable(
+    use_segment_mask = assistant_mask and segment_template is not None
+    use_tokenizer_mask = assistant_mask and not use_segment_mask and native_mask_template is not None and callable(
         getattr(tokenizer, "apply_chat_template", None)
     )
     mask_output = None
@@ -208,9 +214,14 @@ def render_images(
             output = native.apply_chat_template(
                 messages, tokenize=True, return_dict=True,
                 add_generation_prompt=add_generation_prompt,
-                **({"return_assistant_tokens_mask": True} if assistant_mask and not use_tokenizer_mask else {}), **options,
+                **({"return_assistant_tokens_mask": True}
+                   if assistant_mask and not use_segment_mask and not use_tokenizer_mask else {}), **options,
             )
-            if use_tokenizer_mask:
+            if use_segment_mask:
+                mask_output = segment_template.encode_with_mask(
+                    messages, add_generation_prompt=add_generation_prompt, **options,
+                )
+            elif use_tokenizer_mask:
                 # Some processors expand image placeholders before assigning
                 # character offsets, shifting the template's generation spans.
                 # Get the native template mask before expansion, then align its
@@ -245,7 +256,12 @@ def render_images(
             raise ValueError(f"{location}: native processor returned invalid image token lengths.")
     runs = _image_spans(tokens, image_id, len(images), native_counts, location=location)
     counts = native_counts or [end - start for start, end in runs]
-    if any(count <= 1 for count in counts) and not callable(estimator):
+    processor_expanded = (
+        segment_template is not None
+        and getattr(segment_template, "processor_expands_image_tokens", False)
+        and any(key.startswith("pixel_values") or key.endswith("_grid_thw") for key in output)
+    )
+    if any(count <= 1 for count in counts) and not callable(estimator) and not processor_expanded:
         raise ValueError(f"{location}: a single image placeholder needs native per-image token counts.")
     mask_runs = runs
     if mask_output is not None:

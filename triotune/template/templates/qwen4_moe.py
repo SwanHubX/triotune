@@ -25,6 +25,10 @@ class Qwen4MoeTemplate:
     """
 
     name = "qwen4_moe"
+    # The matching Qwen4 VL processor returns input_ids after expanding each
+    # image pad from its native image grid. A one-pad image is therefore a
+    # known final token count, not an unresolved placeholder.
+    processor_expands_image_tokens = True
 
     def __init__(self, tokenizer: Any) -> None:
         module = inspect.getmodule(type(tokenizer))
@@ -55,11 +59,17 @@ class Qwen4MoeTemplate:
             if content is not None and not isinstance(content, str):
                 if not isinstance(content, (list, tuple)) or any(
                     not isinstance(part, Mapping)
-                    or part.get("type") != "text"
-                    or not isinstance(part.get("text"), str)
+                    or part.get("type") not in {"text", "image", "image_url"}
+                    or (part.get("type") == "text" and not isinstance(part.get("text"), str))
+                    or (part.get("type") == "image" and not any(
+                        key in part for key in ("image", "url", "path", "base64")
+                    ))
+                    or (part.get("type") == "image_url" and not any(
+                        key in part for key in ("image_url", "url")
+                    ))
                     for part in content
                 ):
-                    raise TypeError("qwen4_moe currently supports text-only message content.")
+                    raise TypeError("qwen4_moe supports ordered text and image message content.")
             normalized.append(copy.deepcopy(dict(message)))
         return normalized
 

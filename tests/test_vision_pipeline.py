@@ -24,6 +24,7 @@ from triotune.dataset import (
     get_prepared_input, load_registered_dataset, load_rows, prepare_prompt, prepare_rows,
     prepare_sft, prepare_preference,
 )
+from triotune.template import Qwen4MoeTemplate
 
 
 class VisionTokenizer:
@@ -37,6 +38,41 @@ class VisionTokenizer:
 
     def decode(self, tokens, **kwargs):
         return "".join(chr(token - 1000) for token in tokens)
+
+    def apply_chat_template(
+        self, messages, *, tokenize=True, return_dict=False,
+        return_assistant_tokens_mask=False, add_generation_prompt=False,
+        chat_template=None, **kwargs,
+    ):
+        tokens, mask = [], []
+
+        def append(piece, trainable=False):
+            tokens.extend(piece)
+            mask.extend([int(trainable)] * len(piece))
+
+        for message in messages:
+            assistant = message["role"] == "assistant"
+            append(self.encode(message["role"] + ":"))
+            content = message["content"]
+            if isinstance(content, str):
+                append(self.encode(content), assistant)
+            else:
+                for block in content:
+                    if block["type"] == "text":
+                        append(self.encode(block["text"]), assistant)
+                    else:
+                        append(self.encode(self.image_token))
+            append(self.encode(";"), assistant)
+        if add_generation_prompt:
+            append(self.encode("assistant:"))
+        if not tokenize:
+            return self.decode(tokens)
+        if return_dict or return_assistant_tokens_mask:
+            result = {"input_ids": tokens}
+            if return_assistant_tokens_mask:
+                result["assistant_masks"] = mask
+            return result
+        return tokens
 
 
 class VisionProcessor:
@@ -78,6 +114,80 @@ class VisionProcessor:
         if return_assistant_tokens_mask and not self.omit_mask:
             result["assistant_masks"] = mask
         return result
+
+
+class Qwen4VisionTokenizer(VisionTokenizer):
+    image_token = "<|image_pad|>"
+
+    def tokenize_segment(self, text, *, allow_special):
+        controls = {
+            "<|vision_start|>": 998,
+            "<|image_pad|>": 999,
+            "<|vision_end|>": 997,
+        }
+        result, index = [], 0
+        while index < len(text):
+            control = next((value for marker, value in controls.items()
+                            if allow_special and text.startswith(marker, index)), None)
+            if control is not None:
+                result.append(control)
+                index += len(next(marker for marker, value in controls.items() if value == control))
+            else:
+                result.append(ord(text[index]) + 1000)
+                index += 1
+        return result
+
+
+class Qwen4ChatEncoder:
+    def __init__(self, tokenizer):
+        self.tokenizer = tokenizer
+
+    def encode(self, messages, *, add_generation_prompt=False, **kwargs):
+        segments = []
+
+        def add(text, *, special=False, trainable=False):
+            segments.append(SimpleNamespace(
+                text=text, allow_special=special, trainable=trainable,
+            ))
+
+        for message in messages:
+            assistant = message["role"] == "assistant"
+            add(message["role"] + ":")
+            content = message["content"]
+            if isinstance(content, str):
+                add(content, trainable=assistant)
+            else:
+                for block in content:
+                    if block["type"] == "text":
+                        add(block["text"], trainable=assistant)
+                    else:
+                        add("<|vision_start|><|image_pad|><|vision_end|>", special=True)
+            add(";", trainable=assistant)
+        if add_generation_prompt:
+            add("assistant:")
+        return segments
+
+
+class Qwen4VisionProcessor:
+    """Qwen4 contract double: native processor expands one image pad per image."""
+
+    image_token = "<|image_pad|>"
+    chat_template = None
+
+    def __init__(self, tokenizer):
+        self.tokenizer = tokenizer
+        self.template = Qwen4MoeTemplate(tokenizer)
+        self.image_tokens = 3
+
+    def apply_chat_template(self, messages, *, tokenize, return_dict,
+                            add_generation_prompt=False, **kwargs):
+        tokens = self.template.render(
+            messages, add_generation_prompt=add_generation_prompt, **kwargs,
+        )
+        expanded = []
+        for token in tokens:
+            expanded.extend([token] * self.image_tokens if token == 999 else [token])
+        return {"input_ids": expanded, "pixel_values": ["processed"]}
 
 
 def png(color="red"):
@@ -170,8 +280,13 @@ class ImagePreparePipelineTests(unittest.TestCase):
             prepare_sft(row, self.tokenizer, row_index=9,
                         media=MediaContext(MediaConfig(enabled=True), self.processor, limits=ImageLimits(max_bytes=1)))
         self.processor.omit_mask = True
-        with self.assertRaisesRegex(ValueError, "assistant_masks"):
-            prepare_sft(row, self.tokenizer, media=self.media, assistant_only_loss=True)
+        tokenizer_template = self.tokenizer.apply_chat_template
+        self.tokenizer.apply_chat_template = None
+        try:
+            with self.assertRaisesRegex(ValueError, "assistant_masks"):
+                prepare_sft(row, self.tokenizer, media=self.media, assistant_only_loss=True)
+        finally:
+            self.tokenizer.apply_chat_template = tokenizer_template
         self.processor.omit_mask = False
         full = prepare_sft(row, self.tokenizer, media=self.media)
         start, end = full.input.image_spans[0]
@@ -235,6 +350,62 @@ class ImagePreparePipelineTests(unittest.TestCase):
             [chunk.expected_tokens for chunk in expanded.input.model_input.chunks if chunk.type == "image"],
             [4, 4],
         )
+
+    def test_qwen4_native_segments_align_with_expanded_processor_images(self):
+        tokenizer = Qwen4VisionTokenizer()
+        processor = Qwen4VisionProcessor(tokenizer)
+        template = Qwen4MoeTemplate(tokenizer)
+        media = MediaContext(MediaConfig(enabled=True), processor=processor)
+        row = {"messages": messages(png())}
+
+        result = prepare_sft(
+            row, tokenizer, media=media, template=template, assistant_only_loss=True,
+        )
+
+        self.assertEqual([end - start for start, end in result.input.image_spans], [3])
+        image_start, image_end = result.input.image_spans[0]
+        self.assertEqual(result.labels[image_start:image_end], [-100] * 3)
+        expected = template.encode_with_mask(row["messages"])
+        expanded_ids = []
+        expanded_mask = []
+        for token, bit in zip(expected["input_ids"], expected["assistant_mask"]):
+            if token == 999:
+                expanded_ids.extend([-1] * 3)
+                expanded_mask.extend([0] * 3)
+            else:
+                expanded_ids.append(token)
+                expanded_mask.append(bit)
+        actual_input = []
+        for chunk in result.input.model_input.chunks:
+            if chunk.type == "image":
+                actual_input.extend([-1] * chunk.expected_tokens)
+            else:
+                actual_input.extend(chunk.tokens)
+        self.assertEqual(actual_input, expanded_ids)
+        causal_input = []
+        for chunk in result.model_input.chunks:
+            if chunk.type == "image":
+                causal_input.extend([-1] * chunk.expected_tokens)
+            else:
+                causal_input.extend(chunk.tokens)
+        self.assertEqual(causal_input, expanded_ids[:-1])
+        self.assertEqual(result.loss_mask, expanded_mask)
+        self.assertEqual(result.labels, [
+            token if bit else -100 for token, bit in zip(expanded_ids, expanded_mask)
+        ])
+
+        processor.image_tokens = 1
+        one_token_image = prepare_sft(
+            row, tokenizer, media=media, template=template, assistant_only_loss=True,
+        )
+        self.assertEqual([end - start for start, end in one_token_image.input.image_spans], [1])
+
+        prompt = prepare_prompt(
+            {"messages": row["messages"][:1]}, tokenizer,
+            media=media, template=template,
+        )
+        self.assertIsInstance(prompt, ImagePromptExample)
+        self.assertEqual([end - start for start, end in prompt.input.image_spans], [1])
 
     def test_prepared_input_never_loses_images_during_append_or_slice(self):
         example = prepare_sft({"messages": messages(png())}, self.tokenizer, media=self.media)

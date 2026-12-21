@@ -199,11 +199,17 @@ def render_prompt(
     if has_images(raw_messages):
         from .examples import ImagePromptExample
 
-        if template is not None:
-            raise ValueError(f"{location}: image preparation requires the native processor template.")
+        if template is not None and (
+            getattr(template, "tokenizer", None) is not tokenizer
+            or not callable(getattr(template, "encode_with_mask", None))
+        ):
+            raise ValueError(
+                f"{location}: image preparation requires a native segment template sharing the processor tokenizer."
+            )
         prepared, _ = render_images(
             raw_messages, tokenizer, media=media, processor=processor, location=location,
             add_generation_prompt=add_generation_prompt, chat_template_kwargs=chat_template_kwargs,
+            segment_template=template,
         )
         return ImagePromptExample(prepared)
     if _is_token_sequence(prompt):

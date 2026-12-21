@@ -502,8 +502,13 @@ def _prepare_image_sft(
     row, tokenizer, *, context, location, template, max_length,
     completion_only_loss, assistant_only_loss, chat_template_kwargs,
 ):
-    if template is not None:
-        raise ValueError(f"{location}: image SFT requires the model's native processor template.")
+    if template is not None and (
+        getattr(template, "tokenizer", None) is not tokenizer
+        or not callable(getattr(template, "encode_with_mask", None))
+    ):
+        raise ValueError(
+            f"{location}: image SFT template must share the native processor tokenizer and provide encode_with_mask()."
+        )
     paired = "prompt" in row and "completion" in row
     if completion_only_loss and not paired:
         raise ValueError(f"{location}: completion_only_loss requires prompt/completion rows.")
@@ -520,6 +525,7 @@ def _prepare_image_sft(
         value, tokenizer, media=context, location=f"{location}.messages",
         add_generation_prompt=False, assistant_mask=assistant_only_loss,
         chat_template_kwargs=chat_template_kwargs,
+        segment_template=template,
         message_locations=(
             [f"{location}.prompt[{index}]" for index in range(len(row["prompt"]))]
             + [f"{location}.completion[{index}]" for index in range(len(row["completion"]))]
