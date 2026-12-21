@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="./assets/triotune-logo.svg" alt="" width="60" align="bottom" />&nbsp;&nbsp;Triotune
+  <img src="./assets/triotune-logo.svg" alt="" width="40" align="bottom" />&nbsp;&nbsp;Triotune
 </h1>
 
 <p align="center"><strong>Fine-tune text models and train tool-using agents with PyTRIO.</strong></p>
