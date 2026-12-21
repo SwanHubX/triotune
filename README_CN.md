@@ -1,4 +1,6 @@
-<h1 align="center">Triotune</h1>
+<h1 align="center">
+  <img src="./assets/triotune-logo.svg" alt="" width="60" align="middle" />&nbsp;&nbsp;<span style="vertical-align: -0.35em;">Triotune</span>
+</h1>
 
 <p align="center"><strong>使用 PyTRIO 微调文本模型，训练能调用工具的 Agent。</strong></p>
 
