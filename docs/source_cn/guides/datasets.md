@@ -248,6 +248,11 @@ image 字段指定图片来源。本地 JSON/JSONL 数据集中的相对图片�
 设置 data.media.enabled: true 启用图像输入。图片在 prepare 时读取，
 加载数据或预览配置不会下载图片。
 
+图像模式目前不支持 checkpoint.state_dir 或 checkpoint.resume_from；
+恢复时尚不能校验路径/URL 对应的图片内容，初始化会明确拒绝这两项设置。
+远端模型保存、sampler 导出和 weights_from 新运行初始化仍可使用。
+详见[图像 SFT 的恢复限制](checkpoint-resume.md)。
+
 ```yaml
 model:
   name: your/image-training-model

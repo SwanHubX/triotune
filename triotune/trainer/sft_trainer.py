@@ -128,6 +128,20 @@ class SFTTrainer:
             raise ValueError("model must be a PyTRIO base-model ID.")
         self.model = model.strip()
         self.lora_rank = lora_rank
+        if self.args.data.media.enabled and (
+            self.args.checkpoint.state_dir or self.args.checkpoint.resume_from
+        ):
+            # Row JSON identity cannot detect changed files/URL content, and
+            # runtime bytes/PIL/ModelInput objects have no resumable identity.
+            # Reject before reading a manifest, serializing rows or allocating
+            # remote resources; ordinary remote saves remain available.
+            raise ValueError(
+                "Image SFT checkpoint recovery is not supported: media.enabled=True "
+                "cannot be combined with checkpoint.state_dir or checkpoint.resume_from "
+                "(manifest or Train URI). Image source content is not verified on resume. "
+                "Remote checkpoint saves and checkpoint.weights_from initialization "
+                "remain available; weights_from starts a new run."
+            )
         from ..dataset.load import load_rows
         # Establish source indices before batching so Python and file-backed
         # rows retain useful locations even in later batches and epochs.
@@ -153,6 +167,11 @@ class SFTTrainer:
             train_dataset=self.train_dataset,
             eval_dataset=self.eval_dataset,
         )
+        if self.args.data.media.enabled:
+            self._artifacts.metadata["image_checkpoint_resume"] = {
+                "status": "unsupported",
+                "reason": "Image source content is not verified on resume.",
+            }
         with self._artifacts.preparing():
             service = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
             image_statuses = {}

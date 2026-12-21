@@ -259,6 +259,11 @@ image block:
 Set data.media.enabled: true to enable image input. Images are read during
 preparation; loading datasets or previewing configuration does not fetch them.
 
+Image mode currently rejects checkpoint.state_dir and checkpoint.resume_from:
+image content behind a path or URL is not yet verified on resume.
+Remote saves, sampler exports, and weights_from initialization of new runs
+remain available. See [image SFT resume limitations](checkpoint-resume.md).
+
 ```yaml
 model:
   name: your/image-training-model

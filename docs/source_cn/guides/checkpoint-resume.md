@@ -5,6 +5,21 @@
 
 PyTRIO 将训练 checkpoint 和 sampler 权重保存在云端。checkpoint.resume_from 可以接收本地 JSON manifest，也可以接收 PyTRIO Train checkpoint URI，例如 trio://run-id/weights/ppo-trainer-step-00000020。manifest 会恢复完整本地运行状态；Train URI 会恢复模型和优化器状态，并根据 URI 中的 step 和 batch size 推算步数与数据游标。使用 checkpoint.weights_from 可从 sampler 权重初始化，但不恢复优化器状态。
 
+**图像 SFT 限制：**当前尚未实现恢复时的图片来源内容校验。开启
+`data.media.enabled: true` 的 SFT 运行不支持 `checkpoint.state_dir` 和
+`checkpoint.resume_from`（包括本地 manifest 与 Train URI），初始化时会明确报错，
+在读取 manifest、序列化数据行或创建远端客户端前停止。此限制按 media 配置生效，
+也适用于启用图像模式但本次仅传入文本行的情况。单独比较路径或 URL 不能保证
+恢复后仍使用同一张图片；bytes、PIL 和 PreparedInput/ModelInput 也不写入本地
+checkpoint JSON。
+
+图像 SFT 仍按原顺序执行 forward_backward → optim → save，支持
+`checkpoint.save_every` 和最终远端模型/优化器保存，以及 sampler 权重导出。
+保存成功不表示当前支持图像断点续训。`checkpoint.weights_from` 可用 sampler
+权重初始化**新的运行**，步数、游标和优化器状态重新开始。运行的 run.json 在
+`metadata.image_checkpoint_resume` 中记录 unsupported 状态。纯文本模式的
+checkpoint 流程保持不变。
+
 ## 1. 准备环境和数据
 
 在仓库根目录安装依赖并登录 PyTRIO：
