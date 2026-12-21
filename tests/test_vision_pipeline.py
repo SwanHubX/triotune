@@ -205,6 +205,37 @@ class ImagePreparePipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"messages\[0\].content\[0\].*reserved"):
             prepare_sft(row, self.tokenizer, media=self.media)
 
+    def test_adjacent_images_use_native_per_image_lengths(self):
+        red, blue = png("red"), png("blue")
+        self.processor.image_tokens = 1
+        self.processor._get_num_multimodal_tokens = lambda **kwargs: {"num_image_tokens": [3, 5]}
+        row = {"messages": [
+            {"role": "user", "content": [
+                {"type": "image", "image": red}, {"type": "image", "image": blue},
+            ]},
+            {"role": "assistant", "content": "A"},
+        ]}
+
+        result = prepare_sft(row, self.tokenizer, media=self.media, assistant_only_loss=True)
+
+        chunks = [chunk for chunk in result.input.model_input.chunks if chunk.type == "image"]
+        self.assertEqual([chunk.data for chunk in chunks], [red, blue])
+        self.assertEqual([chunk.expected_tokens for chunk in chunks], [3, 5])
+        self.assertEqual([end - start for start, end in result.input.image_spans], [3, 5])
+        for start, end in result.input.image_spans:
+            self.assertEqual(result.labels[start:end], [-100] * (end - start))
+
+        self.processor.image_tokens = 4
+        self.processor._get_num_multimodal_tokens = lambda **kwargs: {"num_image_tokens": [4, 4]}
+        expanded = prepare_sft(row, self.tokenizer, media=self.media, assistant_only_loss=True)
+        self.assertEqual(
+            [end - start for start, end in expanded.input.image_spans], [4, 4],
+        )
+        self.assertEqual(
+            [chunk.expected_tokens for chunk in expanded.input.model_input.chunks if chunk.type == "image"],
+            [4, 4],
+        )
+
     def test_prepared_input_never_loses_images_during_append_or_slice(self):
         example = prepare_sft({"messages": messages(png())}, self.tokenizer, media=self.media)
         prepared = example.input
