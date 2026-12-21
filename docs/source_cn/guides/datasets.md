@@ -270,6 +270,30 @@ triotune sft --config vision.yaml
 ```
 
 train.jsonl 使用上面的 messages 图文格式；也支持会话形式的 prompt/completion。
+例如，只监督答案的单轮样本可以写成：
+
+```json
+{
+  "prompt": [{"role": "user", "content": [
+    {"type": "image", "image": "images/cat.jpg"},
+    {"type": "text", "text": "What is in this image?"}
+  ]}],
+  "completion": [{"role": "assistant", "content": "A cat."}]
+}
+```
+
+SFTTrainer 通过共享 prepare_sft 准备图文样本，沿用文本监督规则：
+completion_only_loss 为 null 时，prompt/completion 默认屏蔽 prompt；
+显式设为 false 时监督所有可用文本目标。messages 默认监督所有可用文本目标，
+若只监督各轮 assistant 回答，需设置 assistant_only_loss: true 并使用支持
+assistant mask 的原生 processor/模板。两项同时开启时只监督 completion 内的
+assistant 区域。图片目标始终为 -100，不参与 loss。
+
+构造 Datum 时保留真实 ImageChunk，只移除完整输入的最后一个文本位置，
+target 使用 labels[1:]；因此首个答案 token 和模板提供的 EOS/结束 token
+各监督一次。图文聊天的结束 token 由模板负责，add_eos_token 不额外追加。
+图文样本超过 max_length 时会报错，不自动截断图片或回答。
+
 每个本地数据文件独立解析相对图片路径。内存数据需提供 media.base_dir 或绝对路径。
 图片块支持路径、bytes、PIL、HF path/bytes 对象、data URL 和显式启用的 HTTP(S)。
 Trainer 默认使用 PyTRIO Control 解析的 tokenizer 资源 ID（其次读取 tokenizer 的

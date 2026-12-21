@@ -281,7 +281,34 @@ triotune sft --config vision.yaml
 ```
 
 Use the messages example above in train.jsonl, or conversational prompt/completion
-pairs. Each local data file supplies its own image directory. Memory rows require
+pairs. For example, a single-turn row that supervises only the answer is:
+
+```json
+{
+  "prompt": [{"role": "user", "content": [
+    {"type": "image", "image": "images/cat.jpg"},
+    {"type": "text", "text": "What is in this image?"}
+  ]}],
+  "completion": [{"role": "assistant", "content": "A cat."}]
+}
+```
+
+SFTTrainer uses shared prepare_sft preparation and the same supervision policies
+as text SFT. With completion_only_loss set to null, prompt/completion pairs mask
+the prompt by default; false supervises all available text targets. Messages
+supervise all available text targets by default. To supervise assistant replies
+across turns, set assistant_only_loss: true and use a native processor/template
+that supports assistant masks. Combining both options supervises only assistant
+spans within the completion. Image targets always use -100 and contribute no loss.
+
+Datum construction preserves real ImageChunk objects, removes only the final
+text input position, and uses labels[1:] as targets. The first answer token and
+the template-provided EOS/end token are each supervised once. The chat template
+owns terminators; add_eos_token does not append another one to image chats.
+Image rows exceeding max_length raise an error rather than truncating images
+or answers automatically.
+
+Each local data file supplies its own image directory. Memory rows require
 media.base_dir or absolute paths. Sources include paths, bytes, PIL, HF path/bytes
 objects, data URLs, and explicitly enabled HTTP(S).
 The trainer resolves a local Transformers-compatible processor from the tokenizer
