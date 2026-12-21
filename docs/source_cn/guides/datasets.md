@@ -300,6 +300,17 @@ def prepare_one(row, tokenizer, model_id):
     return prepare_sft(row, tokenizer, media=media)
 ```
 
+该入口不按模型名称白名单筛选；目标模型仍须提供与自身部署匹配的原生 processor/template，且其图片位置和视觉 token 计量需要单独核验。当前适配进度如下：
+
+| PyTRIO 部署 | 图像 processor/template 状态 |
+| --- | --- |
+| Qwen/Qwen3.5-4B（64K） | 待核对部署原生接口及服务视觉计量 |
+| Qwen/Qwen3.5-4B（256K，`Qwen/Qwen3.5-4B:peft:256k`） | 待单独核对；不能由 64K 部署推断 |
+| Qwen/Qwen3.8-27B | 待核对部署原生接口及服务视觉计量 |
+| Qwen4-35B-A3B（`Qwen/Qwen4-35B-A3B`） | 已有 segment 模板及 mock 测试；真实 processor、部署和服务计量仍待验证 |
+
+这些状态区分代码适配与部署验收，不表示上述服务模型不可用；只有完成目标部署的原生 processor/template 与服务计量核对后，才记录为已验证图像训练配置。
+
 
 ### Alpaca
 

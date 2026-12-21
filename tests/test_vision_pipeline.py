@@ -5,6 +5,7 @@ import base64
 import copy
 import io
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -445,6 +446,34 @@ class ImagePreparePipelineTests(unittest.TestCase):
         )
         self.assertIsInstance(prompt, ImagePromptExample)
         self.assertEqual([end - start for start, end in prompt.input.image_spans], [1])
+
+    def test_generic_processor_loading_does_not_filter_model_names(self):
+        calls = []
+        processor = VisionProcessor(self.tokenizer)
+
+        class AutoProcessor:
+            @classmethod
+            def from_pretrained(cls, model_id, **kwargs):
+                calls.append((model_id, kwargs))
+                return processor
+
+        model_id = "ExampleOrg/vision-chat-custom"
+        media = MediaContext(
+            MediaConfig(enabled=True), model_id=model_id,
+        )
+        with patch.dict(sys.modules, {"transformers": SimpleNamespace(AutoProcessor=AutoProcessor)}):
+            result = prepare_sft(
+                {"messages": messages(png())}, self.tokenizer,
+                media=media, assistant_only_loss=True,
+            )
+
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], model_id)
+        self.assertTrue(calls[0][1]["local_files_only"])
+        self.assertIs(calls[0][1]["tokenizer"], self.tokenizer)
+        self.assertEqual([end - start for start, end in result.input.image_spans], [3])
+        start, end = result.input.image_spans[0]
+        self.assertEqual(result.labels[start:end], [-100] * 3)
 
     def test_shift_rejects_a_final_image_chunk_without_text_tail(self):
         class NoTrailingTextProcessor(VisionProcessor):

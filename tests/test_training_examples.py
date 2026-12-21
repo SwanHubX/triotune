@@ -33,6 +33,8 @@ EXTERNAL_MODEL_REFERENCES = {
     "tests/test_capabilities.py": {QWEN4_TOKENIZER_MODEL},
     "tests/scripts/qwen4_moe_sft.py": {QWEN4_TOKENIZER_MODEL},
     "tests/test_qwen4_native_tokenizer.py": {QWEN4_TOKENIZER_MODEL},
+    "docs/source_cn/guides/datasets.md": {QWEN4_TOKENIZER_MODEL},
+    "docs/source_en/guides/datasets.md": {QWEN4_TOKENIZER_MODEL},
     "docs/source_cn/algorithms/sft.md": {QWEN4_TOKENIZER_MODEL},
     "docs/source_en/algorithms/sft.md": {QWEN4_TOKENIZER_MODEL},
     "docs/source_cn/services/agentrl/openai-integration.md": {QWEN4_TOKENIZER_MODEL},

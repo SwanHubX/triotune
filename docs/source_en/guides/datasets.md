@@ -311,6 +311,17 @@ def prepare_one(row, tokenizer, model_id):
     return prepare_sft(row, tokenizer, media=media)
 ```
 
+This entry point does not filter model names with an allowlist. Each target deployment still needs its matching native processor/template, with image positions and visual-token counts checked separately. Current adapter status:
+
+| PyTRIO deployment | Image processor/template status |
+| --- | --- |
+| Qwen/Qwen3.5-4B (64K) | Pending validation of the deployment's native interface and service visual-token counts |
+| Qwen/Qwen3.5-4B (256K, `Qwen/Qwen3.5-4B:peft:256k`) | Pending separate validation; the 64K deployment does not establish this status |
+| Qwen/Qwen3.8-27B | Pending validation of the deployment's native interface and service visual-token counts |
+| Qwen4-35B-A3B (`Qwen/Qwen4-35B-A3B`) | Segment template and mock tests are available; the real processor, deployment, and service counts remain unverified |
+
+These states distinguish code adaptation from deployment acceptance; they do not indicate that the service models are unavailable. Record an image-training configuration as verified only after checking its target deployment's native processor/template and service token counts.
+
 
 ### Alpaca
 
