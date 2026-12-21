@@ -106,6 +106,9 @@ def compute_sample_tokens(
     PyTRIO 0.2.9 returns ``input_tokens`` and ``output_tokens`` directly.  The
     fallback keeps injected clients and older compatible response shapes
     measurable without inspecting a model name or maintaining a price table.
+    Positive output usage takes precedence. Missing or zero output usage falls
+    back to generated text token IDs when available, including SDK responses
+    with default-zero usage. Zero without sequence details remains valid.
     """
 
     if prompt is not None:
@@ -128,22 +131,26 @@ def compute_sample_tokens(
         input_tokens = _nonnegative_int(raw_input, name="response.input_tokens")
 
     raw_output = _field(response, "output_tokens")
-    if raw_output is None:
+    output_tokens = (
+        None if raw_output is None
+        else _nonnegative_int(raw_output, name="response.output_tokens")
+    )
+    if output_tokens is None or output_tokens == 0:
         sequences = _field(response, "sequences")
         if sequences is None:
             sequences = _field(response, "samples")
         if sequences is None:
-            raise ValueError("Sampling response has no output token information.")
-        output_tokens = 0
-        for sequence in sequences:
-            tokens = _field(sequence, "tokens")
-            if tokens is None:
-                tokens = _field(sequence, "completion_tokens")
-            if tokens is None:
-                raise ValueError("Sampling sequence has no token IDs.")
-            output_tokens += len(tokens)
-    else:
-        output_tokens = _nonnegative_int(raw_output, name="response.output_tokens")
+            if output_tokens is None:
+                raise ValueError("Sampling response has no output token information.")
+        else:
+            output_tokens = 0
+            for sequence in sequences:
+                tokens = _field(sequence, "tokens")
+                if tokens is None:
+                    tokens = _field(sequence, "completion_tokens")
+                if tokens is None:
+                    raise ValueError("Sampling sequence has no token IDs.")
+                output_tokens += len(tokens)
 
     return SampleTokens(input_tokens, output_tokens)
 

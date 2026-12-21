@@ -52,6 +52,8 @@ The two training rows are one batch. The separate evaluation row supplies a vali
 
 `triotune.utils.datums.completion_datum` accepts integer tokens, `PreparedInput`, or an SDK `ModelInput` as the prompt, followed by text completion token IDs. It preserves image chunks and uses expanded model positions for the next-token shift, condition masks, and auxiliary padding. For a full sequence with already shifted targets, use `causal_datum(full_input, target_tokens)` from the same module; it also accepts mixed image/text inputs.
 
+`causal_datum` requires the final expanded position of the full sequence to be text. An image occupying even one position cannot be removed as the final token, and an empty text chunk after the image does not change this rule. Pass an image-final prompt to `completion_datum(prompt, completion_tokens)` to append a nonempty text completion before constructing the shifted input.
+
 ```python
 from triotune.dataset import PreparedInput
 from triotune.utils.datums import completion_datum
@@ -116,6 +118,8 @@ PPO proximal/native scoring, OPD ratio diagnostics, and critic marker readouts v
 
 Count input compute and active text targets separately. `compute_train_tokens` includes expanded image positions and repeated submitted compute. `compute_target_tokens` counts text targets other than `-100`, excluding explicit zero weights. A zero advantage remains a valid action and does not define a mask. Chosen/rejected preference lengths and advantage vectors count completion text, excluding image padding. Sampling accounting prefers SDK usage; its fallback accepts `prompt=prepared` for expanded input positions and counts only generated text as output.
 
+SDK `output_tokens` defaults to zero. When sequences are available and output usage is missing or zero, accounting falls back to the generated text token count across all sequences. Positive usage retains precedence. Empty generation counts as zero; an explicit zero without sequence details also remains zero. Invalid usage such as negative numbers or booleans raises an error.
+
 ```python
 from triotune.dataset import PreparedInput
 from triotune.utils.datums import completion_datum
@@ -129,7 +133,9 @@ prompt = PreparedInput.from_tokens([10, 11])
 datum = completion_datum(prompt, [12, 13], completion_mask=[True, False])
 assert compute_train_tokens([datum]) == 3
 assert compute_target_tokens([datum]) == 1
-usage = compute_sample_tokens({"sequences": [{"tokens": [12, 13]}]}, prompt=prompt)
+usage = compute_sample_tokens(
+    {"output_tokens": 0, "sequences": [{"tokens": [12, 13]}]}, prompt=prompt,
+)
 assert (usage.input_tokens, usage.output_tokens) == (2, 2)
 ```
 

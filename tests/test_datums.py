@@ -120,8 +120,46 @@ class CompletionDatumTests(unittest.TestCase):
             completion_datum(prompt, [12, 13]).loss_fn_inputs["target_tokens"].data,
             targets,
         )
-        with self.assertRaisesRegex(ValueError, "split an image"):
+        with self.assertRaisesRegex(ValueError, "final text position"):
             causal_datum(prompt, [-100] * 6)
+
+    def test_causal_datum_rejects_image_final_position_before_materialization(self):
+        for positions in (1, 3):
+            for empty_tail in (False, True):
+                sdk_input = ModelInput(chunks=[
+                    EncodedTextChunk(tokens=[10]),
+                    ImageChunk(data=b"image", format="png", expected_tokens=positions),
+                    *([EncodedTextChunk(tokens=[])] if empty_tail else []),
+                ])
+                for source in (sdk_input, PreparedInput(sdk_input)):
+                    for targets in ([-100] * positions, [-100] * (positions - 1) + [11]):
+                        with self.subTest(positions=positions, empty_tail=empty_tail, source=type(source), targets=targets):
+                            factory = Mock(side_effect=AssertionError("Invalid input reached factory"))
+                            with self.assertRaisesRegex(ValueError, "final text position"):
+                                causal_datum(source, targets, datum_factory=factory)
+                            factory.assert_not_called()
+                            self.assertEqual(len(sdk_input), 1 + positions)
+                            self.assertEqual(sdk_input.chunks[1].type, "image")
+
+    def test_image_final_prompt_remains_valid_with_a_single_text_completion(self):
+        for positions in (1, 3):
+            sdk_input = ModelInput(chunks=[ImageChunk(
+                data=b"image", format="png", expected_tokens=positions,
+            ), EncodedTextChunk(tokens=[])])
+            prepared = PreparedInput(sdk_input)
+            for source in (sdk_input, prepared):
+                with self.subTest(positions=positions, source=type(source)):
+                    with (
+                        patch.object(ModelInput, "from_ints", side_effect=AssertionError),
+                        patch.object(ModelInput, "to_ints", side_effect=AssertionError),
+                    ):
+                        datum = completion_datum(source, [12])
+                        full = prepared.append_text([12])
+                        causal = causal_datum(full, [-100] * (positions - 1) + [12])
+                    self.assertEqual(datum.model_dump(), causal.model_dump())
+                    self.assertIs(datum.model_input.chunks[0], sdk_input.chunks[0])
+                    self.assertEqual(datum.loss_fn_inputs["target_tokens"].data,
+                                     [-100] * (positions - 1) + [12])
 
     def test_supervised_and_policy_fields_mask_condition_and_tool_targets(self):
         prompt = PreparedInput(ModelInput(chunks=[self.image]))

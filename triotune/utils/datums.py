@@ -148,7 +148,8 @@ def causal_datum(
     Args:
         input_ids: Complete causal sequence (raw IDs, PreparedInput, or SDK
             ModelInput), including the final text target. Image chunks are
-            preserved and cannot be split by the one-position truncation.
+            preserved. The final expanded position must be text, including
+            when a final image would occupy only one position.
         target_tokens: Pre-aligned next-token labels. Its length must equal
             ``len(input_ids) - 1``; ``-100`` may be used by callers as an
             ignored label where the selected loss supports it.
@@ -190,6 +191,8 @@ def _causal_model_input(input_ids: Any) -> tuple[Any, int]:
         input_ids = PreparedInput(input_ids)
     if isinstance(input_ids, PreparedInput):
         length = len(input_ids)
+        if any(end == length for _, end in input_ids.image_spans):
+            raise ValueError("Causal input must end with a final text position; cannot remove an image.")
         return input_ids.prefix(max(0, length - 1)).model_input, length
     tokens = list(input_ids)
     return tokens[:-1], len(tokens)

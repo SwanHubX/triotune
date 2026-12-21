@@ -52,6 +52,8 @@ uv run python train_sft.py
 
 `triotune.utils.datums.completion_datum` 接受原整数序列、`PreparedInput` 或 SDK `ModelInput` 作为 prompt，completion 始终是文本 token ID。它保留图像 chunks，按视觉展开后的长度构造右移目标、条件掩码和辅助字段。已有完整序列及右移目标时，使用同模块的 `causal_datum(full_input, target_tokens)`；它也接受图文输入。
 
+`causal_datum` 要求完整序列的最后一个展开位置为文本；图片即使只有一个展开位置，也不能作为可移除的末尾 token，图片后的空文本 chunk 不改变这一限制。以图片结尾的 prompt 可交给 `completion_datum(prompt, completion_tokens)`，由它追加非空文本 completion 后完成右移构造。
+
 ```python
 from triotune.dataset import PreparedInput
 from triotune.utils.datums import completion_datum
@@ -116,6 +118,8 @@ PPO proximal/native、OPD ratio 诊断与 critic marker 读数也按各自训练
 
 输入计算量和有效文本目标分别统计：`compute_train_tokens` 包含图像展开位置及每次提交的重复计算；`compute_target_tokens` 只统计非 `-100` 且显式权重大于零的文本目标。advantage 为零仍是有效 action，不能作为掩码。preference 的 chosen/rejected 长度及 advantage 向量按 completion 文本计数，不包含图片 padding。采样统计优先使用 SDK usage，缺失时可传 `prompt=prepared`，从视觉展开长度计算输入，输出只数生成文本。
 
+SDK 的 `output_tokens` 默认值为零。有返回序列且输出 usage 缺失或为零时，统计会回退到所有序列的生成文本 token 数；正数 usage 仍优先采用。空生成返回零；显式零且无序列详情也保留零。负数、布尔值等无效 usage 会报错。
+
 ```python
 from triotune.dataset import PreparedInput
 from triotune.utils.datums import completion_datum
@@ -129,7 +133,9 @@ prompt = PreparedInput.from_tokens([10, 11])
 datum = completion_datum(prompt, [12, 13], completion_mask=[True, False])
 assert compute_train_tokens([datum]) == 3
 assert compute_target_tokens([datum]) == 1
-usage = compute_sample_tokens({"sequences": [{"tokens": [12, 13]}]}, prompt=prompt)
+usage = compute_sample_tokens(
+    {"output_tokens": 0, "sequences": [{"tokens": [12, 13]}]}, prompt=prompt,
+)
 assert (usage.input_tokens, usage.output_tokens) == (2, 2)
 ```
 

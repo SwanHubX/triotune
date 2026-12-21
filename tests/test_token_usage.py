@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from pytrio.types import EncodedTextChunk, ImageChunk, ModelInput
+from pytrio.types import EncodedTextChunk, ImageChunk, ModelInput, SampleResponse, SampleSequence
 
 from triotune.dataset import ImagePreferenceExample, PreparedInput
 from triotune.utils.datums import completion_datum
@@ -125,6 +125,44 @@ class TokenUsageTests(unittest.TestCase):
             compute_sample_tokens(response),
             SampleTokens(input_tokens=3, output_tokens=0),
         )
+
+    def test_sdk_default_zero_output_usage_falls_back_to_generated_text(self):
+        response = SampleResponse(sequences=[
+            SampleSequence(tokens=[11, 12], logprobs=[-0.5, -0.5], stop_reason="stop"),
+            SampleSequence(tokens=[13], logprobs=[-0.5], stop_reason="stop"),
+        ])
+        self.assertEqual(response.output_tokens, 0)
+        self.assertEqual(compute_sample_tokens(response, prompt=self.image_prompt()), SampleTokens(4, 3))
+        self.assertEqual(response.output_tokens, 0)
+
+    def test_zero_output_usage_handles_compatible_shapes_and_empty_results(self):
+        for response, expected in (
+            ({"samples": [{"completion_tokens": [11, 12]}, {"tokens": [13]}]}, 3),
+            ({"sequences": [{"tokens": []}]}, 0),
+            ({"sequences": []}, 0),
+            ({}, 0),
+        ):
+            response = {"input_tokens": 4, "output_tokens": 0, **response}
+            with self.subTest(response=response):
+                self.assertEqual(compute_sample_tokens(response), SampleTokens(4, expected))
+
+    def test_reported_positive_output_usage_still_takes_precedence(self):
+        response = SampleResponse(
+            sequences=[SampleSequence(tokens=[11], logprobs=[-0.5], stop_reason="stop")],
+            input_tokens=8, output_tokens=9,
+        )
+        self.assertEqual(compute_sample_tokens(response, prompt=self.image_prompt()), SampleTokens(8, 9))
+
+    def test_invalid_output_usage_is_not_hidden_by_sequence_fallback(self):
+        for value in (False, -1, 1.5, "0", float("nan")):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "nonnegative integer"):
+                compute_sample_tokens({"input_tokens": 4, "output_tokens": value,
+                                       "sequences": [{"tokens": [11, 12]}]})
+
+    def test_fallback_rejects_sequences_without_token_information(self):
+        for usage in (None, 0):
+            with self.subTest(usage=usage), self.assertRaisesRegex(ValueError, "no token IDs"):
+                compute_sample_tokens({"input_tokens": 4, "output_tokens": usage, "sequences": [{}]})
 
 
 if __name__ == "__main__":
