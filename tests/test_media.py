@@ -11,23 +11,26 @@ from triotune.api.media import inspect_local_media_adapter, require_media_depend
 class LocalMediaPreflightTests(unittest.TestCase):
     def test_unknown_server_status_reports_local_processor_and_unverified_template(self):
         calls = []
+        tokenizer = SimpleNamespace(apply_chat_template=lambda messages, **options: "<image>")
 
-        class AutoImageProcessor:
+        class AutoProcessor:
             @classmethod
             def from_pretrained(cls, model_id, **kwargs):
                 calls.append((model_id, kwargs))
-                return lambda image: image
+                return SimpleNamespace(
+                    __call__=lambda image: image,
+                    preprocess=lambda image: image,
+                    apply_chat_template=lambda messages, **options: "<image>",
+                )
 
         class AutoTokenizer:
             @classmethod
             def from_pretrained(cls, model_id, **kwargs):
                 calls.append((model_id, kwargs))
-                return SimpleNamespace(
-                    apply_chat_template=lambda messages, **options: "<image>"
-                )
+                return tokenizer
 
         transformer_module = SimpleNamespace(
-            AutoImageProcessor=AutoImageProcessor,
+            AutoProcessor=AutoProcessor,
             AutoTokenizer=AutoTokenizer,
         )
         with patch("triotune.api.media.find_spec", return_value=object()), patch.dict(
@@ -47,7 +50,7 @@ class LocalMediaPreflightTests(unittest.TestCase):
             calls,
             [
                 ("custom/vision", {"local_files_only": True}),
-                ("custom/vision", {"local_files_only": True}),
+                ("custom/vision", {"local_files_only": True, "tokenizer": tokenizer}),
             ],
         )
 

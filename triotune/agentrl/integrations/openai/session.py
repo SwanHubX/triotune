@@ -66,6 +66,7 @@ class OpenAIInteraction:
     # PyTRIO-backed requests retain original IDs instead of reconstructing them
     # from decoded response text, which would invalidate behavior-policy data.
     input_ids: tuple[int, ...] | None = None
+    prepared_input: Any = field(default=None, repr=False)
     output_ids: tuple[int, ...] | None = None
     stop_reason: str | None = None
     # The source distinguishes fixed-snapshot sampling from provider traces.
@@ -340,7 +341,7 @@ class OpenAISession:
                 "Sampling source binding requires an open training session."
             )
         if any(
-            item.input_ids is None
+            item.input_ids is None and item.prepared_input is None
             for item in self.interactions
             if item.status != "running"
         ):
@@ -1080,10 +1081,16 @@ class OpenAISession:
             logprobs = sampling.get("logprobs")
             source = sampling.get("sampling_source")
             stop_reason = sampling.get("stop_reason")
+            image_input = interaction.prepared_input
+            image_evidence = (
+                image_input is not None and input_ids is None
+                and sampling.get("input_length") == len(image_input)
+                and sampling.get("image_spans") == [list(span) for span in image_input.image_spans]
+            )
             if (
-                not isinstance(input_ids, list)
+                (not image_evidence and (not isinstance(input_ids, list)
                 or any(type(token) is not int or token < 0 for token in input_ids)
-                or not input_ids
+                or not input_ids))
                 or not isinstance(output_ids, list)
                 or any(type(token) is not int or token < 0 for token in output_ids)
                 or not output_ids
@@ -1110,7 +1117,7 @@ class OpenAISession:
                 raise AgentContractError(
                     "Sampling evidence does not match the interaction snapshot."
                 )
-            interaction.input_ids = tuple(input_ids)
+            interaction.input_ids = None if image_evidence else tuple(input_ids)
             interaction.output_ids = tuple(output_ids)
             interaction.logprobs = tuple(float(value) for value in logprobs)
             interaction.stop_reason = stop_reason
@@ -1390,8 +1397,12 @@ class OpenAISession:
             return {
                 str(key): OpenAISession._jsonable(item) for key, item in value.items()
             }
+        from ....dataset.model_input import PreparedInput
+        if isinstance(value, PreparedInput):
+            return value.to_payload()
         if is_dataclass(value):
-            return OpenAISession._jsonable(asdict(value))
+            from dataclasses import fields
+            return {item.name: OpenAISession._jsonable(getattr(value, item.name)) for item in fields(value)}
         for method_name in ("model_dump", "to_dict", "dict"):
             method = getattr(value, method_name, None)
             if callable(method):

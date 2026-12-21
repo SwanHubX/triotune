@@ -1,4 +1,4 @@
-"""Render one text-only input into reward-facing text and model token IDs.
+"""Render text or image conversations into text tokens or an exact mixed input.
 
 prepare.py calls this module for shared input rendering. Accepted inputs are
 text, a nonempty token sequence, or chat messages. Chat templates own role
@@ -49,22 +49,15 @@ def _normalize_messages(messages: Any) -> list[dict[str, Any]]:
     if not isinstance(messages, (list, tuple)) or not messages:
         raise TypeError("A conversational prompt must contain at least one message.")
 
-    normalized: list[dict[str, Any]] = []
-    for index, message in enumerate(messages):
-        location = f"messages[{index}]"
-        if not isinstance(message, Mapping):
-            raise TypeError(f"{location} must be a mapping with role and content fields.")
-        role = message.get("role")
-        if not isinstance(role, str) or not role.strip():
-            raise TypeError(f"{location}.role must be a non-empty string.")
-        if "content" not in message:
-            raise TypeError(f"{location} is missing the content field.")
-        normalized_message = dict(message)
-        normalized_message["role"] = role
-        normalized_message["content"] = _text_content(
-            message["content"], location=f"{location}.content"
-        )
-        normalized.append(normalized_message)
+    from .images import normalize_messages
+
+    normalized = normalize_messages(messages, location="messages")
+    for index, message in enumerate(normalized):
+        content = message["content"]
+        if isinstance(content, list):
+            if any(block["type"] != "text" for block in content):
+                raise TypeError(f"messages[{index}].content requires a media preparation context.")
+            message["content"] = "".join(block["text"] for block in content)
     return normalized
 
 
@@ -177,6 +170,9 @@ def render_prompt(
     add_generation_prompt: bool = True,
     chat_template_kwargs: Mapping[str, Any] | None = None,
     template: Any = None,
+    media: Any = None,
+    processor: Any = None,
+    location: str = "Dataset row 0.messages",
 ) -> RenderedPrompt:
     """Return a PromptExample containing matching rendered text and token IDs.
 
@@ -185,13 +181,31 @@ def render_prompt(
         tokenizer: Supplies encode/decode or apply_chat_template for the input form.
         add_generation_prompt: Append the template's assistant prefix for generation.
         chat_template_kwargs: Template-specific options, excluding reserved controls.
-        template: Optional shared conversation template; plain inputs are unchanged.
+        template: Optional shared conversation template for text inputs.
+        media: Media configuration or shared MediaContext for image content.
+        processor: Optional native model processor; it must share the tokenizer.
+        location: Row/message context supplied automatically by prepare APIs.
 
     Token inputs are decoded only for display/rewards. Chat inputs are rendered
     twice with the same options: once to text and once to tokens. Plain text is
     encoded without automatic special tokens. No loss labels are produced here.
     """
 
+    from .vision import has_images, render_images
+
+    raw_messages = prompt
+    if isinstance(prompt, Mapping):
+        raw_messages = prompt.get("messages", [prompt] if "role" in prompt else prompt)
+    if has_images(raw_messages):
+        from .examples import ImagePromptExample
+
+        if template is not None:
+            raise ValueError(f"{location}: image preparation requires the native processor template.")
+        prepared, _ = render_images(
+            raw_messages, tokenizer, media=media, processor=processor, location=location,
+            add_generation_prompt=add_generation_prompt, chat_template_kwargs=chat_template_kwargs,
+        )
+        return ImagePromptExample(prepared)
     if _is_token_sequence(prompt):
         # Preserve the caller's IDs exactly; re-encoding decoded text could differ.
         tokens = [int(token) for token in prompt]

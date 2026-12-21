@@ -1,0 +1,462 @@
+"""Offline image preparation, actual SDK datums, CLI dispatch, and HTTP routes."""
+
+import asyncio
+import base64
+import copy
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import httpx
+
+try:
+    from PIL import Image
+except ImportError:
+    Image = None
+
+from triotune.api import MediaConfig, SFTConfig, SupervisedLossInput
+from triotune.dataset import (
+    ImageLimits, ImagePromptExample, ImageSupervisedExample, MediaContext, PreparedInput,
+    load_registered_dataset, load_rows, prepare_prompt, prepare_rows, prepare_sft, prepare_preference,
+)
+
+
+class VisionTokenizer:
+    image_token = "<image>"
+    chat_template = "native image test"
+    eos_token_id = 2
+    unk_token_id = 0
+
+    def encode(self, text, **kwargs):
+        return [999] if text == self.image_token else [ord(char) + 1000 for char in text]
+
+    def decode(self, tokens, **kwargs):
+        return "".join(chr(token - 1000) for token in tokens)
+
+
+class VisionProcessor:
+    """An expanded native processor double with an exact assistant token mask."""
+
+    image_token = "<image>"
+
+    def __init__(self, tokenizer):
+        self.tokenizer = tokenizer
+        self.seen = []
+        self.calls = 0
+        self.omit_mask = False
+        self.image_tokens = 3
+
+    def apply_chat_template(self, messages, *, return_assistant_tokens_mask=False,
+                            add_generation_prompt=False, **kwargs):
+        tokens, mask = [], []
+        self.calls += 1
+        def append(piece, trainable=False):
+            tokens.extend(piece)
+            mask.extend([int(trainable)] * len(piece))
+        for message in messages:
+            append(self.tokenizer.encode(message["role"] + ":"))
+            content = message["content"]
+            if isinstance(content, str):
+                append(self.tokenizer.encode(content), message["role"] == "assistant")
+            else:
+                for block in content:
+                    if block["type"] == "text":
+                        append(self.tokenizer.encode(block["text"]), message["role"] == "assistant")
+                    else:
+                        image = block["image"]
+                        self.seen.append((image, image.getpixel((0, 0))))
+                        append([999] * self.image_tokens)
+            append(self.tokenizer.encode(";"), message["role"] == "assistant")
+        if add_generation_prompt:
+            append(self.tokenizer.encode("assistant:"))
+        result = {"input_ids": tokens}
+        if return_assistant_tokens_mask and not self.omit_mask:
+            result["assistant_masks"] = mask
+        return result
+
+
+def png(color="red"):
+    with Image.new("RGB", (56, 56), color) as image, io.BytesIO() as buffer:
+        image.save(buffer, format="PNG")
+        return buffer.getvalue()
+
+
+def messages(source):
+    return [{"role": "user", "content": [
+        {"type": "text", "text": "before"}, {"type": "image", "image": source},
+        {"type": "text", "text": "after"},
+    ]}, {"role": "assistant", "content": "A"}]
+
+
+@unittest.skipIf(Image is None, "Install triotune[vision].")
+class ImagePreparePipelineTests(unittest.TestCase):
+    def setUp(self):
+        self.tokenizer = VisionTokenizer()
+        self.processor = VisionProcessor(self.tokenizer)
+        self.media = MediaContext(MediaConfig(enabled=True), processor=self.processor)
+
+    def test_single_prepare_processor_and_sdk_see_identical_bytes(self):
+        data = png()
+        row = {"messages": messages(data), "answer": "preserved"}
+        original = copy.deepcopy(row)
+        example = prepare_sft(row, self.tokenizer, media=self.media, assistant_only_loss=True)
+        self.assertIsInstance(example, ImageSupervisedExample)
+        chunk = next(chunk for chunk in example.model_input.chunks if chunk.type == "image")
+        self.assertEqual(chunk.data, data)
+        self.assertEqual(chunk.expected_tokens, 3)
+        with Image.open(io.BytesIO(chunk.data)) as image:
+            self.assertEqual(image.getpixel((0, 0)), self.processor.seen[0][1])
+        with self.assertRaises(ValueError):
+            self.processor.seen[0][0].getpixel((0, 0))  # Decoder handles closed.
+        for start, end in example.input.image_spans:
+            self.assertEqual(example.labels[start:end], [-100] * (end - start))
+        datum = SupervisedLossInput(example.model_input, example.target_tokens).to_datum()
+        self.assertEqual(len(datum.model_input), len(datum.loss_fn_inputs["target_tokens"].data))
+        self.assertTrue(datum.model_input.has_images)
+        self.assertEqual(row, original)
+        with self.assertRaisesRegex(ValueError, "converted"):
+            _ = example.input_ids
+
+    def test_prompt_pair_preference_and_batch_share_image_context(self):
+        data = png()
+        dialogue = messages(data)
+        prompt = prepare_prompt({"messages": dialogue[:1]}, self.tokenizer, media=self.media)
+        self.assertIsInstance(prompt, ImagePromptExample)
+        with self.assertRaises(ValueError):
+            _ = prompt.tokens
+        pair = {"prompt": dialogue[:1], "completion": dialogue[1:]}
+        example = prepare_sft(pair, self.tokenizer, media=self.media)
+        self.assertTrue(all(label == -100 for label in example.labels[:len(prompt.input)]))
+        self.assertEqual(example.labels[len(prompt.input):], self.tokenizer.encode("A;"))
+        preference = prepare_preference(
+            {"messages": dialogue[:1], "chosen": "A", "rejected": "B"},
+            self.tokenizer, media=self.media,
+        )
+        self.assertTrue(preference.sequence("chosen").model_input.has_images)
+        prepared = prepare_rows([pair], self.tokenizer, format="sft", media=self.media)
+        self.assertEqual(prepared[0].input.model_input, example.input.model_input)
+
+    def test_file_context_survives_registry_and_direct_prepare(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "a.png").write_bytes(png())
+            path = root / "train.jsonl"
+            path.write_text(json.dumps({"messages": messages("a.png")}) + "\n")
+            direct = prepare_rows(path, self.tokenizer, format="sft", media=self.media)[0]
+            loaded = load_registered_dataset(str(path)).data[0]
+            registered = prepare_sft(loaded, self.tokenizer, media=self.media)
+            self.assertEqual(direct.model_input, registered.model_input)
+            (root / "a.png").write_bytes(b"bad")
+            for row in (loaded, list(load_rows(path))[0]):
+                with self.assertRaisesRegex(ValueError, r"train.jsonl:1.messages\[0\].content\[1\].*corrupt"):
+                    prepare_sft(row, self.tokenizer, media=self.media)
+
+    def test_masks_truncation_policy_and_limits_fail_with_context(self):
+        row = {"messages": messages(png())}
+        with self.assertRaisesRegex(ValueError, "Dataset row 8.messages.*media.enabled"):
+            prepare_sft(row, self.tokenizer, row_index=8)
+        with self.assertRaisesRegex(ValueError, "Dataset row 9.messages.*max_bytes=1"):
+            prepare_sft(row, self.tokenizer, row_index=9,
+                        media=MediaContext(MediaConfig(enabled=True), self.processor, limits=ImageLimits(max_bytes=1)))
+        self.processor.omit_mask = True
+        with self.assertRaisesRegex(ValueError, "assistant_masks"):
+            prepare_sft(row, self.tokenizer, media=self.media, assistant_only_loss=True)
+        self.processor.omit_mask = False
+        full = prepare_sft(row, self.tokenizer, media=self.media)
+        start, end = full.input.image_spans[0]
+        for maximum in (start + 1, end - 1):
+            with self.assertRaisesRegex(ValueError, "split an image"):
+                prepare_sft(row, self.tokenizer, media=self.media, max_length=maximum)
+        self.processor.image_tokens = 0
+        with self.assertRaisesRegex(ValueError, "marker count"):
+            prepare_sft(row, self.tokenizer, media=self.media)
+        self.processor.image_tokens = 1
+        with self.assertRaisesRegex(ValueError, "native per-image"):
+            prepare_sft(row, self.tokenizer, media=self.media)
+
+    def test_multiple_images_and_native_single_marker_lengths(self):
+        red, blue = png("red"), png("blue")
+        row = {"messages": messages(red)}
+        row["messages"][0]["content"].extend([
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(blue).decode()}},
+            {"type": "text", "text": "last"},
+        ])
+        self.processor.image_tokens = 1
+        self.processor._get_num_multimodal_tokens = lambda **kwargs: {"num_image_tokens": [3, 5]}
+        result = prepare_sft(row, self.tokenizer, media=self.media, assistant_only_loss=True)
+        chunks = [chunk for chunk in result.input.model_input.chunks if chunk.type == "image"]
+        self.assertEqual([chunk.data for chunk in chunks], [red, blue])
+        self.assertEqual([chunk.expected_tokens for chunk in chunks], [3, 5])
+        self.processor.image_tokens = 4
+        with self.assertRaisesRegex(ValueError, "disagrees"):
+            prepare_sft(row, self.tokenizer, media=self.media)
+        row["messages"][0]["content"][0]["text"] = "literal <image> marker"
+        with self.assertRaisesRegex(ValueError, r"messages\[0\].content\[0\].*reserved"):
+            prepare_sft(row, self.tokenizer, media=self.media)
+
+    def test_prepared_input_never_loses_images_during_append_or_slice(self):
+        example = prepare_sft({"messages": messages(png())}, self.tokenizer, media=self.media)
+        prepared = example.input
+        appended = prepared.append_text([77, 78])
+        self.assertEqual(appended.image_spans, prepared.image_spans)
+        self.assertTrue(appended.starts_with(prepared))
+        self.assertEqual(appended.prefix(len(prepared)).model_input, prepared.model_input)
+        self.assertEqual(PreparedInput.from_payload(prepared.to_payload()).model_input, prepared.model_input)
+        with self.assertRaisesRegex(ValueError, "split an image"):
+            prepared.prefix(prepared.image_spans[0][0] + 1)
+
+    def test_real_huggingface_processor_without_download_or_weights(self):
+        try:
+            from transformers import PreTrainedTokenizerFast, Qwen2VLProcessor, Qwen2VLImageProcessor
+            from tokenizers import Tokenizer
+            from tokenizers.models import WordLevel
+            from tokenizers.pre_tokenizers import Whitespace
+        except ImportError:
+            self.skipTest("Install vision processor dependencies.")
+        vocabulary = {"[UNK]": 0, "<image>": 1, "<u>": 2, "<a>": 3, "<e>": 4, "Q": 5, "A": 6, "<video>": 7}
+        backend = Tokenizer(WordLevel(vocabulary, unk_token="[UNK]"))
+        backend.pre_tokenizer = Whitespace()
+        tokenizer = PreTrainedTokenizerFast(
+            tokenizer_object=backend, unk_token="[UNK]", additional_special_tokens=["<image>", "<u>", "<a>", "<e>", "<video>"]
+        )
+        tokenizer.image_token = "<image>"
+        tokenizer.video_token = "<video>"
+        template = (
+            "{% for m in messages %}{{ '<a>' if m.role == 'assistant' else '<u>' }}"
+            "{% if m.role == 'assistant' %}{% generation %}{{ m.content }}<e>{% endgeneration %}"
+            "{% else %}{% for b in m.content %}{% if b.type == 'image' %}<image>"
+            "{% else %}{{ b.text }}{% endif %}{% endfor %}<e>{% endif %}{% endfor %}"
+            "{% if add_generation_prompt %}<a>{% endif %}"
+        )
+        options = {}
+        try:
+            from transformers import Qwen2VLVideoProcessor
+            options["video_processor"] = Qwen2VLVideoProcessor()
+        except ImportError:
+            pass
+        processor = Qwen2VLProcessor(
+            tokenizer=tokenizer, image_processor=Qwen2VLImageProcessor(min_pixels=3136, max_pixels=3136),
+            chat_template=template, image_token="<image>", **options,
+        )
+        dialogue = [{"role": "user", "content": [
+            {"type": "image", "image": png()}, {"type": "text", "text": "Q"},
+        ]}, {"role": "assistant", "content": "A"}]
+        result = prepare_sft({"messages": dialogue}, tokenizer,
+                             media={"enabled": True}, processor=processor, assistant_only_loss=True)
+        self.assertEqual(result.input.image_spans, ((1, 5),))
+        self.assertEqual([label for label in result.labels if label != -100], [6, 4])
+
+
+@unittest.skipIf(Image is None, "Install triotune[vision].")
+class SFTImageEntryTests(unittest.TestCase):
+    def test_python_trainer_submits_real_image_datums(self):
+        from test_sft_trainer import _Client, _Run
+        from triotune.trainer import SFTTrainer
+
+        client = _Client()
+        tokenizer = VisionTokenizer()
+        client.get_tokenizer = lambda: tokenizer
+        processor = VisionProcessor(tokenizer)
+        with patch("triotune.trainer.sft_trainer.trio.ServiceClient") as service, patch(
+            "triotune.utils.metrics.swanlab.init", return_value=_Run()
+        ):
+            service.return_value.create_lora_training_client.return_value = client
+            trainer = SFTTrainer(
+                "test-model", args=SFTConfig(data={"media": {"enabled": True}}),
+                train_dataset=[{"messages": messages(png())}], processor=processor,
+            )
+            async def run():
+                try:
+                    await trainer.train()
+                    await trainer.evaluate([{"messages": messages(png())}])
+                finally:
+                    await trainer.close()
+            asyncio.run(run())
+        self.assertEqual(client.optim_calls, 1)
+        self.assertEqual(client.eval_calls, 1)
+        self.assertTrue(client.datums[0].model_input.has_images)
+        self.assertEqual(next(c.data for c in client.datums[0].model_input.chunks if c.type == "image"), png())
+
+    def test_cli_loads_processor_and_submits_same_image_bytes(self):
+        from importlib.util import find_spec
+        if find_spec("transformers") is None:
+            self.skipTest("Install vision processor dependencies.")
+        from test_sft_trainer import _Client, _Run
+        from triotune.cli.main import main
+
+        client = _Client()
+        tokenizer = VisionTokenizer()
+        client.get_tokenizer = lambda: tokenizer
+        processor = VisionProcessor(tokenizer)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "a.png").write_bytes(png())
+            (root / "train.jsonl").write_text(json.dumps({"messages": messages("a.png")}) + "\n")
+            (root / "recipe.yaml").write_text(
+                "model: {name: test-model}\ndata:\n  train_dataset: [./train.jsonl]\n"
+                "  media: {enabled: true}\ntraining: {max_steps: 1}\n"
+                "evaluation: {after_train: false}\nreporting: {report_to: null}\n"
+            )
+            with patch("triotune.trainer.sft_trainer.trio.ServiceClient") as service, patch(
+                "triotune.trainer.sft_trainer.inspect_local_media_adapter", return_value={"status": "unverified"}
+            ), patch("triotune.trainer.sft_trainer.require_media_dependencies"), patch(
+                "triotune.utils.metrics.swanlab.init", return_value=_Run()
+            ), patch("transformers.AutoProcessor.from_pretrained", return_value=processor) as load:
+                service.return_value.create_lora_training_client.return_value = client
+                result = main(["sft", "--config", str(root / "recipe.yaml"), "--output-format", "json"])
+            self.assertEqual(result, 0)
+            load.assert_called_once()
+            self.assertTrue(load.call_args.kwargs["local_files_only"])
+            self.assertIs(load.call_args.kwargs["tokenizer"], tokenizer)
+        self.assertTrue(client.datums[0].model_input.has_images)
+        self.assertEqual(next(c.data for c in client.datums[0].model_input.chunks if c.type == "image"), png())
+
+
+@unittest.skipIf(Image is None, "Install triotune[vision].")
+class HTTPImageEntryTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        try:
+            import fastapi, openai
+        except ImportError:
+            self.skipTest("Install openai-proxy dependencies.")
+        from triotune.agentrl import PyTRIOAgentSampler, SamplingSnapshot
+        from triotune.agentrl.integrations.openai import PyTRIOBackend, OpenAIProxyServer, OpenAISession
+        from triotune.agentrl.types import ExecutionContext
+
+        self.tokenizer = VisionTokenizer()
+        self.processor = VisionProcessor(self.tokenizer)
+        self.prompts = []
+        async def sample_async(*, prompt, **kwargs):
+            self.prompts.append(prompt)
+            output = self.tokenizer.encode("A;")
+            return SimpleNamespace(sequences=[SimpleNamespace(
+                tokens=output, logprobs=[-0.2] * len(output), stop_reason="stop",
+            )], input_tokens=len(prompt), output_tokens=len(output))
+        self.snapshot = SamplingSnapshot("image-snapshot", PyTRIOAgentSampler(
+            SimpleNamespace(sample_async=sample_async), self.tokenizer, inline_decode=True,
+        ), self.tokenizer, policy_version=0)
+        self.backend = PyTRIOBackend(
+            self.snapshot, model="test-model", media={"enabled": True}, processor=self.processor,
+        )
+        def session_factory(session_id):
+            return OpenAISession(session_id=session_id, training=True, context=ExecutionContext(
+                rollout_id="image-rollout", group_id="image-group", task_id="image-task",
+                episode_id="image-episode", sample_index=0,
+                snapshot_id="image-snapshot", policy_version=0,
+            ))
+        self.proxy = OpenAIProxyServer(backend=self.backend, session_factory=session_factory)
+        self.http = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.proxy.create_app()), base_url="http://test")
+        self.data_url = "data:image/png;base64," + base64.b64encode(png()).decode()
+
+    async def asyncTearDown(self):
+        if hasattr(self, "http"):
+            await self.http.aclose()
+
+    def payload(self, endpoint, source=None):
+        source = self.data_url if source is None else source
+        if endpoint == "/v1/chat/completions":
+            return {"model": "test-model", "messages": [{"role": "user", "content": [
+                {"type": "image_url", "image_url": {"url": source}}, {"type": "text", "text": "Q"},
+            ]}]}
+        return {"model": "test-model", "input": [{"role": "user", "content": [
+            {"type": "input_image", "image_url": source}, {"type": "input_text", "text": "Q"},
+        ]}]}
+
+    async def test_both_http_protocols_preserve_images_and_session_evidence(self):
+        for endpoint in ("/v1/chat/completions", "/v1/responses"):
+            response = await self.http.post(endpoint, json=self.payload(endpoint))
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertTrue(self.prompts[-1].has_images)
+            self.assertEqual(next(c.data for c in self.prompts[-1].chunks if c.type == "image"), png())
+            session = self.proxy.sessions[response.headers["X-Triotune-Session-Id"]]
+            interaction = session.interactions[0]
+            self.assertIsNone(interaction.input_ids)
+            self.assertIsNotNone(interaction.prepared_input)
+            self.assertEqual(response.json()["_triotune_sampling"]["input_length"], len(self.prompts[-1]))
+            self.assertNotIn("data", response.json()["_triotune_sampling"])
+            session.finish()
+            json.dumps(session._jsonable(session.export_trajectory()))
+
+    async def test_local_paths_bad_images_and_remote_policy_are_clear_400s(self):
+        for endpoint in ("/v1/chat/completions", "/v1/responses"):
+            for source, expected in (("/etc/passwd", "HTTP(S)"), ("https://user:secret@example.org/a", "allow_remote"),
+                                     ("data:image/png;base64,YmFk", "corrupt")):
+                response = await self.http.post(endpoint, json=self.payload(endpoint, source))
+                self.assertEqual(response.status_code, 400, response.text)
+                self.assertIn(expected, response.text)
+                self.assertIn("content[0]", response.text)
+                self.assertNotIn("secret", response.text)
+        self.assertEqual(self.prompts, [])
+
+    async def test_continuation_retains_exact_images_and_rejects_changed_history(self):
+        for endpoint in ("/v1/chat/completions", "/v1/responses"):
+            first = await self.http.post(endpoint, json=self.payload(endpoint))
+            self.assertEqual(first.status_code, 200, first.text)
+            session_id = first.headers["X-Triotune-Session-Id"]
+            payload = self.payload(endpoint)
+            key = "messages" if endpoint == "/v1/chat/completions" else "input"
+            output = [first.json()["choices"][0]["message"]] if key == "messages" else first.json()["output"]
+            payload[key] += output + [{"role": "user", "content": "next"}]
+            second = await self.http.post(endpoint, json=payload, headers={"X-Triotune-Session-Id": session_id})
+            self.assertEqual(second.status_code, 200, second.text)
+            self.assertEqual(next(c.data for c in self.prompts[-2].chunks if c.type == "image"),
+                             next(c.data for c in self.prompts[-1].chunks if c.type == "image"))
+            bad = copy.deepcopy(payload)
+            bad[key][0]["content"][-1]["text"] = "tampered"
+            count = len(self.prompts)
+            rejected = await self.http.post(endpoint, json=bad, headers={
+                "X-Triotune-Session-Id": session_id,
+                "X-Triotune-Parent-Interaction-Id": first.headers["X-Triotune-Interaction-Id"],
+            })
+            self.assertEqual(rejected.status_code, 400, rejected.text)
+            self.assertIn("changed the parent", rejected.text)
+            self.assertEqual(len(self.prompts), count)
+
+    async def test_remote_timeout_and_cancellation_close_response_and_client(self):
+        self.backend.media.config.allow_remote = True
+        started = asyncio.Event()
+        released = asyncio.Event()
+
+        class Stream(httpx.AsyncByteStream):
+            def __init__(self, error=None):
+                self.closed = False
+                self.error = error
+
+            async def __aiter__(self):
+                started.set()
+                if self.error:
+                    raise self.error
+                await released.wait()
+                yield png()
+
+            async def aclose(self):
+                self.closed = True
+
+        for error in (httpx.ReadTimeout("secret download URL"), None):
+            with self.subTest(error=type(error).__name__):
+                started.clear()
+                stream = Stream(error)
+                downloader = httpx.AsyncClient(transport=httpx.MockTransport(
+                    lambda request: httpx.Response(200, stream=stream, headers={"content-type": "image/png"})
+                ))
+                with patch("httpx.AsyncClient", return_value=downloader):
+                    task = asyncio.create_task(self.http.post(
+                        "/v1/chat/completions", json=self.payload("/v1/chat/completions", "https://user:secret@example.org/a")
+                    ))
+                    await asyncio.wait_for(started.wait(), 3)
+                    if error:
+                        response = await task
+                        self.assertEqual(response.status_code, 400)
+                        self.assertIn("timeout=10.0s", response.text)
+                        self.assertNotIn("secret", response.text)
+                    else:
+                        task.cancel()
+                        with self.assertRaises(asyncio.CancelledError):
+                            await task
+                self.assertTrue(stream.closed)
+                self.assertTrue(downloader.is_closed)
+        self.assertEqual(self.prompts, [])

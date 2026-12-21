@@ -15,7 +15,12 @@ from collections.abc import Mapping
 from numbers import Integral
 from typing import Any
 
-from .examples import IGNORE_INDEX, PreferenceExample, PromptExample, SupervisedExample
+from .examples import (
+    IGNORE_INDEX, PreferenceExample, PromptExample, SupervisedExample,
+    ImagePromptExample, ImageSupervisedExample, ImagePreferenceExample,
+)
+from .images import resolve_image_paths
+from .vision import has_images, media_context, render_images
 from .load import load_rows
 from .prompt import _token_list, render_prompt
 
@@ -32,6 +37,31 @@ def _row(row: Any, *, index: int | None = None) -> Mapping[str, Any]:
     location = "Dataset row" if index is None else f"Dataset row {index}"
     raise TypeError(f"{location} must be a mapping.")
 
+
+def _prepare_row(row, *, media=None, processor=None, row_index=None):
+    context = media_context(media, processor=processor)
+    location = getattr(row, "location", f"Dataset row {0 if row_index is None else row_index}")
+    row = resolve_image_paths(_row(row, index=row_index), base_dir=context.config.base_dir, location=location)
+    return row, context, location
+
+
+
+def _submitted_messages(messages, prepared):
+    """Reuse validated bytes for another native render without fetching URLs again."""
+    images = iter(chunk for chunk in prepared.model_input.chunks if chunk.type == "image")
+    result = []
+    for message in messages:
+        message = dict(message)
+        if isinstance(message["content"], list):
+            content = []
+            for block in message["content"]:
+                block = dict(block)
+                if block["type"] == "image":
+                    block["image"] = next(images).data
+                content.append(block)
+            message["content"] = content
+        result.append(message)
+    return result
 
 def _binary_mask(value: Any, *, length: int, field: str) -> list[int]:
     """Require exactly one 0/1 value per token, preserving positional alignment."""
@@ -83,25 +113,29 @@ def prepare_prompt(
     max_length: int | None = None,
     min_completion_tokens: int = 0,
     row_index: int | None = None,
-) -> PromptExample:
+    media: Any = None,
+    processor: Any = None,
+) -> PromptExample | ImagePromptExample:
     """Prepare a generation context as PromptExample(text, tokens).
 
     Args:
         row: Raw mapping with a prompt_key field; unrelated fields are untouched.
         tokenizer: Tokenizer used by render_prompt for this prompt's input form.
-        prompt_key: Field containing text, token IDs, or text-only chat messages.
+        prompt_key: Field containing text, token IDs, or ordered chat content.
         add_generation_prompt: Include the chat template's assistant prefix.
         chat_template_kwargs: Additional template-specific rendering options.
         template: Optional shared conversation template for generation rendering.
         max_length: Optional budget for prompt plus reserved completion tokens.
         min_completion_tokens: Space to reserve within that budget, commonly 1 for OPD.
-        row_index: Optional source index used only to locate invalid rows.
+        row_index: Source index for memory rows; file locations are carried automatically.
+        media: MediaConfig/mapping or shared MediaContext for image inputs.
+        processor: Native model processor sharing this tokenizer instance.
 
     The prompt is never truncated. Exceeding the budget raises an error so the
     trainer cannot silently change the context used for generation/scoring.
     """
 
-    row = _row(row, index=row_index)
+    row, context, location = _prepare_row(row, media=media, processor=processor, row_index=row_index)
     if not isinstance(prompt_key, str) or not prompt_key.strip():
         raise ValueError("prompt_key must be a non-empty string.")
     if prompt_key not in row:
@@ -121,16 +155,16 @@ def prepare_prompt(
         add_generation_prompt=add_generation_prompt,
         chat_template_kwargs=chat_template_kwargs,
         template=template,
+        media=context, location=f"{location}.{prompt_key}",
     )
     example = rendered
-    if max_length is not None and len(example.input_ids) + min_completion_tokens > max_length:
+    if max_length is not None and len(example.input if isinstance(example, ImagePromptExample) else example.input_ids) + min_completion_tokens > max_length:
         suffix = (
             " and leaves no completion space"
             if min_completion_tokens
             else ""
         )
-        location = "Prompt" if row_index is None else f"Prompt {row_index}"
-        raise ValueError(f"{location} exceeds max_length={max_length}{suffix}.")
+        raise ValueError(f"{location}.{prompt_key} exceeds max_length={max_length}{suffix}.")
     return example
 
 
@@ -198,7 +232,9 @@ def prepare_preference(
     chat_template_kwargs: Mapping[str, Any] | None = None,
     max_length: int | None = None,
     row_index: int | None = None,
-) -> PreferenceExample:
+    media: Any = None,
+    processor: Any = None,
+) -> PreferenceExample | ImagePreferenceExample:
     """Prepare one ordered preference pair with a shared rendered prompt.
 
     prompt_key, chosen_key, and rejected_key select the three input fields.
@@ -211,7 +247,7 @@ def prepare_preference(
     or by the DPO trainer when constructing a supervised sequence.
     """
 
-    row = _row(row, index=row_index)
+    row, context, location = _prepare_row(row, media=media, processor=processor, row_index=row_index)
     max_length = _max_length(max_length)
     required = (prompt_key, chosen_key, rejected_key)
     if not all(key in row for key in required):
@@ -225,20 +261,40 @@ def prepare_preference(
         prompt_key=prompt_key,
         add_generation_prompt=True,
         chat_template_kwargs=chat_template_kwargs,
-        row_index=row_index,
+        row_index=row_index, media=context,
     )
+    prompt_input = prompt.input if isinstance(prompt, ImagePromptExample) else prompt.input_ids
     completions: list[list[int]] = []
     # Preserve chosen/rejected ordering for the downstream pairwise objective.
     for key in (chosen_key, rejected_key):
-        tokens = _completion_tokens(
-            row[key], row[prompt_key], prompt.input_ids, tokenizer, chat_template_kwargs
-        )
+        if isinstance(prompt, ImagePromptExample) and not isinstance(row[key], str) and not (
+            isinstance(row[key], (list, tuple)) and row[key]
+            and all(isinstance(token, Integral) and not isinstance(token, bool) for token in row[key])
+        ):
+            response_messages = row[key]
+            if has_images(response_messages):
+                raise ValueError(f"{location}.{key}: preference completions must be text-only.")
+            full = render_prompt(
+                _submitted_messages(row[prompt_key], prompt_input) + list(response_messages), tokenizer,
+                add_generation_prompt=False, media=context, location=f"{location}.{key}",
+                chat_template_kwargs=chat_template_kwargs,
+            ).input
+            if not full.starts_with(prompt_input):
+                raise ValueError(f"{location}: native template changed the preference prompt prefix.")
+            # The completion is text, so labels after the prefix are real tokens.
+            tokens = full.labels()[len(prompt_input):]
+        else:
+            tokens = _completion_tokens(
+                row[key], row[prompt_key], [] if isinstance(prompt, ImagePromptExample) else prompt.input_ids,
+                tokenizer, chat_template_kwargs,
+            )
         _append_eos(tokens, tokenizer, enabled=add_eos_token)
-        if max_length is not None and len(prompt.input_ids) + len(tokens) > max_length:
+        if max_length is not None and len(prompt_input) + len(tokens) > max_length:
             location = "Dataset row" if row_index is None else f"Dataset row {row_index}"
             raise ValueError(f"{location} {key} exceeds max_length={max_length}.")
         completions.append(tokens)
-    return PreferenceExample(prompt.input_ids, completions[0], completions[1])
+    result_type = ImagePreferenceExample if isinstance(prompt, ImagePromptExample) else PreferenceExample
+    return result_type(prompt_input, completions[0], completions[1])
 
 
 # ------------------------------------------------------------------
@@ -257,7 +313,10 @@ def prepare_sft(
     add_eos_token: bool = True,
     chat_template_kwargs: Mapping[str, Any] | None = None,
     template: Any = None,
-) -> SupervisedExample:
+    media: Any = None,
+    processor: Any = None,
+    row_index: int | None = None,
+) -> SupervisedExample | ImageSupervisedExample:
     """Convert one supported SFT row to equal-length input_ids and labels.
 
     Args:
@@ -270,7 +329,10 @@ def prepare_sft(
         assistant_only_loss: Require a conversational template with assistant masks.
         add_eos_token: Append EOS only to raw non-conversational sequences if absent.
         chat_template_kwargs: Additional options passed to chat rendering.
-        template: Selected conversation template with render/encode_with_mask interfaces.
+        template: Selected conversation template for text inputs.
+        media: MediaConfig/mapping or shared MediaContext for image inputs.
+        processor: Native model processor sharing this tokenizer instance.
+        row_index: Optional index for errors on direct in-memory rows.
 
     Pretokenized rows retain their IDs and labels; no EOS is appended. They
     can provide labels (-100 masks targets), loss_mask (0/1), or both if the
@@ -279,8 +341,14 @@ def prepare_sft(
     supervised next-token target survives masking and truncation.
     """
 
-    row = _row(row)
+    row, context, location = _prepare_row(row, media=media, processor=processor, row_index=row_index)
     max_length = _max_length(max_length)
+    if has_images(row.get("messages")) or has_images(row.get("prompt")) or has_images(row.get("completion")):
+        return _prepare_image_sft(
+            row, tokenizer, context=context, location=location, template=template,
+            max_length=max_length, completion_only_loss=completion_only_loss,
+            assistant_only_loss=assistant_only_loss, chat_template_kwargs=chat_template_kwargs,
+        )
     if not isinstance(text_field, str) or not text_field.strip():
         raise ValueError("text_field must be a non-empty string.")
     conversational = False
@@ -426,6 +494,56 @@ def prepare_sft(
     return SupervisedExample(input_ids=tokens, labels=labels)
 
 
+def _prepare_image_sft(
+    row, tokenizer, *, context, location, template, max_length,
+    completion_only_loss, assistant_only_loss, chat_template_kwargs,
+):
+    if template is not None:
+        raise ValueError(f"{location}: image SFT requires the model's native processor template.")
+    paired = "prompt" in row and "completion" in row
+    if completion_only_loss and not paired:
+        raise ValueError(f"{location}: completion_only_loss requires prompt/completion rows.")
+    prefix_length = 0
+    if paired:
+        if not isinstance(row["prompt"], (list, tuple)) or not isinstance(row["completion"], (list, tuple)):
+            raise TypeError(f"{location}: image prompt and completion must both be message lists.")
+        # The prefix processor call below reuses validated image bytes, avoiding
+        # a second download or a change to submitted image content.
+        value = list(row["prompt"]) + list(row["completion"])
+    else:
+        value = row["messages"]
+    prepared, mask = render_images(
+        value, tokenizer, media=context, location=f"{location}.messages",
+        add_generation_prompt=False, assistant_mask=assistant_only_loss,
+        chat_template_kwargs=chat_template_kwargs,
+        message_locations=(
+            [f"{location}.prompt[{index}]" for index in range(len(row["prompt"]))]
+            + [f"{location}.completion[{index}]" for index in range(len(row["completion"]))]
+        ) if paired else None,
+    )
+    if paired:
+        # Reuse bytes to avoid a second URL download changing the prefix image.
+        resolved_prompt = _submitted_messages(row["prompt"], prepared)
+        prefix, _ = render_images(
+            resolved_prompt, tokenizer, media=context, location=f"{location}.prompt",
+            add_generation_prompt=True, chat_template_kwargs=chat_template_kwargs,
+        )
+        if not prepared.starts_with(prefix):
+            raise ValueError(f"{location}: native template changed the prompt/image prefix before completion.")
+        prefix_length = len(prefix)
+    labels = prepared.labels()
+    completion_only = paired if completion_only_loss is None else completion_only_loss
+    labels = [label if (not completion_only or index >= prefix_length)
+              and (mask is None or mask[index]) else IGNORE_INDEX
+              for index, label in enumerate(labels)]
+    if max_length is not None and len(prepared) > max_length:
+        # Do not silently discard even a whole image during text truncation.
+        if any(end > max_length for _, end in prepared.image_spans):
+            raise ValueError(f"{location}: max_length={max_length} would remove or split an image.")
+        prepared, labels = prepared.prefix(max_length), labels[:max_length]
+    return ImageSupervisedExample(prepared, labels)
+
+
 # ------------------------------------------------------------------
 # Dataset convenience entry point: load and collect prepared examples
 # ------------------------------------------------------------------
@@ -436,6 +554,9 @@ def prepare_rows(
     tokenizer: Any,
     *,
     format: str,
+    base_dir: str | None = None,
+    media: Any = None,
+    processor: Any = None,
     **kwargs: Any,
 ) -> list[PromptExample | SupervisedExample | PreferenceExample]:
     """Load rows and eagerly prepare them using an explicitly selected format.
@@ -444,6 +565,9 @@ def prepare_rows(
         rows: One mapping, a JSONL path, or an existing iterable accepted by load_rows.
         tokenizer: Tokenizer forwarded to the selected single-row processor.
         format: 'prompt', 'sft', or 'preference'; no content-based algorithm guessing.
+        base_dir: Absolute image base for memory rows; JSONL uses its own directory.
+        media: Media configuration or shared processor/limits context.
+        processor: Optional native processor forwarded through the shared context.
         **kwargs: Format-specific options forwarded to the selected processor.
 
     Returns:
@@ -461,13 +585,11 @@ def prepare_rows(
         "preference": prepare_preference,
     }
     try:
-        processor = processors[format]
+        row_processor = processors[format]
     except KeyError as error:
         raise ValueError("format must be 'prompt', 'sft', or 'preference'.") from error
+    context = media_context(media, processor=processor)
     prepared = []
-    for index, row in enumerate(load_rows(rows)):
-        if format in {"prompt", "preference"}:
-            prepared.append(processor(row, tokenizer, row_index=index, **kwargs))
-        else:
-            prepared.append(processor(row, tokenizer, **kwargs))
+    for index, row in enumerate(load_rows(rows, base_dir=base_dir or context.config.base_dir)):
+        prepared.append(row_processor(row, tokenizer, row_index=index, media=context, **kwargs))
     return prepared

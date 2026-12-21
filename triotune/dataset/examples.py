@@ -1,7 +1,8 @@
 """Canonical preparation results and their token/label invariants.
 
-PromptExample holds a generation input, SupervisedExample a labeled sequence,
-and PreferenceExample two responses sharing a prompt. These SDK-independent
+PromptExample holds text generation input, SupervisedExample a labeled sequence,
+and PreferenceExample two responses sharing a prompt. Image result counterparts
+retain real SDK chunks in PreparedInput without fabricating token IDs. These SDK-independent
 structures support inspection and caching without remote clients. Construction
 validates their fields; it does not load a dataset or invoke a tokenizer.
 """
@@ -178,4 +179,88 @@ class PreferenceExample:
     def rejected_loss_mask(self) -> list[int]:
         """Return the unshifted prompt + rejected mask, enabling response tokens."""
 
+        return self.sequence("rejected").loss_mask
+
+
+@dataclass(slots=True)
+class ImagePromptExample:
+    """Generation context with real image chunks, never synthetic integer IDs."""
+
+    input: Any
+
+    @property
+    def text(self):
+        return self.input.text
+
+    @property
+    def tokens(self):
+        return self.input.text_tokens()
+
+    @property
+    def input_ids(self):
+        return self.tokens
+
+
+@dataclass(slots=True)
+class ImageSupervisedExample:
+    """Expanded labels align with real mixed chunks; all image targets are masked."""
+
+    input: Any
+    labels: list[int]
+
+    def __post_init__(self):
+        self.labels = _labels(self.labels, field="labels")
+        if len(self.labels) != len(self.input) or len(self.labels) < 2:
+            raise ValueError("Image labels must align with the full expanded model input.")
+        for start, end in self.input.image_spans:
+            if any(label != IGNORE_INDEX for label in self.labels[start:end]):
+                raise ValueError("Image positions must not be supervised.")
+        if all(label == IGNORE_INDEX for label in self.labels[1:]):
+            raise ValueError("The example has no next-token labels after masking/truncation.")
+        # The causal final token cannot be removed from inside an image.
+        self.input.prefix(len(self.input) - 1)
+
+    @property
+    def input_ids(self):
+        return self.input.text_tokens()
+
+    @property
+    def loss_mask(self):
+        return [int(label != IGNORE_INDEX) for label in self.labels]
+
+    @property
+    def model_input(self):
+        return self.input.prefix(len(self.input) - 1).model_input
+
+    @property
+    def target_tokens(self):
+        return self.labels[1:]
+
+
+@dataclass(slots=True)
+class ImagePreferenceExample:
+    """A mixed prompt and two text continuations for public preparation APIs."""
+
+    prompt: Any
+    chosen: list[int]
+    rejected: list[int]
+
+    def __post_init__(self):
+        self.chosen = _token_ids(self.chosen, field="chosen")
+        self.rejected = _token_ids(self.rejected, field="rejected")
+
+    def sequence(self, preference):
+        if preference not in {"chosen", "rejected"}:
+            raise ValueError("preference must be 'chosen' or 'rejected'.")
+        completion = getattr(self, preference)
+        return ImageSupervisedExample(
+            self.prompt.append_text(completion), [IGNORE_INDEX] * len(self.prompt) + completion,
+        )
+
+    @property
+    def chosen_loss_mask(self):
+        return self.sequence("chosen").loss_mask
+
+    @property
+    def rejected_loss_mask(self):
         return self.sequence("rejected").loss_mask

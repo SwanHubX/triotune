@@ -12,17 +12,55 @@ from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
+from .images import resolve_image_paths
 
-def load_rows(source: Any) -> Iterable[Mapping[str, Any]]:
+
+class _ImageRows:
+    """Normalize on iteration while retaining the underlying replay semantics."""
+
+    def __init__(self, source, base_dir):
+        self.source = source
+        self.base_dir = base_dir
+
+    def __getattr__(self, name):
+        # Keep provenance/fingerprint information visible to checkpoints.
+        return getattr(self.source, name)
+
+    def __iter__(self):
+        for index, row in enumerate(self.source):
+            yield (
+                resolve_image_paths(row, base_dir=self.base_dir, location=f"Dataset row {index}")
+                if isinstance(row, Mapping) else row
+            )
+
+
+class _IndexedImageRows(_ImageRows):
+    """Retain random access only when the original source provides it."""
+
+    def __len__(self):
+        return len(self.source)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [self[position] for position in range(*index.indices(len(self)))]
+        position = index if index >= 0 else len(self) + index
+        row = self.source[index]
+        return (resolve_image_paths(row, base_dir=self.base_dir, location=f"Dataset row {position}")
+                if isinstance(row, Mapping) else row)
+
+
+def load_rows(source: Any, *, base_dir: str | Path | None = None) -> Iterable[Mapping[str, Any]]:
     """Expose a source as an iterable of raw dataset rows.
 
     Args:
         source: One mapping, a JSONL path, or a dataset iterable such as HF Dataset.
+        base_dir: Absolute base for relative images in memory. Files always use
+            their own directory. Image bytes are not loaded here.
 
     Returns:
-        A one-element tuple for a mapping, a lazy generator for a file, or the
-        original iterable. Rows from an existing iterable are validated later
-        by prepare. File contents are not collected into an in-memory list.
+        A one-element tuple for a mapping, a lazy generator for a file, or
+        a lazy view over an iterable. Non-mapping iterable rows are validated
+        later by prepare. File contents are not collected into an in-memory list.
 
     Raises:
         ValueError: A JSONL line contains invalid JSON; includes path and line.
@@ -35,9 +73,9 @@ def load_rows(source: Any) -> Iterable[Mapping[str, Any]]:
 
     if isinstance(source, Mapping):
         # Iterating a mapping yields keys, so wrap it to preserve the whole row.
-        return (source,)
+        return (resolve_image_paths(source, base_dir=base_dir, location="Dataset row 0"),)
     if isinstance(source, (str, bytes)) or hasattr(source, "__fspath__"):
-        path = Path(source)
+        path = Path(source).expanduser().resolve()
 
         def read_jsonl() -> Iterator[Mapping[str, Any]]:
             """Parse nonempty lines lazily and retain source locations in errors."""
@@ -56,10 +94,14 @@ def load_rows(source: Any) -> Iterable[Mapping[str, Any]]:
                         raise TypeError(
                             f"JSONL row at {path}:{line_number} must be an object."
                         )
-                    yield row
+                    yield resolve_image_paths(
+                        row, base_dir=path.parent, location=f"Dataset row at {path}:{line_number}"
+                    )
 
         return read_jsonl()
     if isinstance(source, Iterable):
-        # Preserve source semantics: lists are replayable; generators are not.
-        return source
+        if hasattr(source, "__len__") and hasattr(source, "__getitem__"):
+            return _IndexedImageRows(source, base_dir)
+        rows = _ImageRows(source, base_dir)
+        return iter(rows) if iter(source) is source else rows
     raise TypeError("Dataset source must be a mapping, JSONL path, or iterable.")

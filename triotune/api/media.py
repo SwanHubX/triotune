@@ -29,9 +29,9 @@ def inspect_local_media_adapter(
     """Load only a cached image processor and report template uncertainty.
 
     Transformers' ``local_files_only=True`` guarantees this preflight cannot
-    download model assets. The shared dataset renderer currently serializes
-    text only, so finding a processor does not establish end-to-end multimodal
-    template support.
+    download model assets. This is a structural probe; processor expansion and
+    supervision are validated against actual images during preparation, and
+    server-side support still requires separate capability evidence.
     """
 
     require_media_dependencies(component=component)
@@ -41,13 +41,13 @@ def inspect_local_media_adapter(
             "the configured template supports text-only message content."
         )
     try:
-        from transformers import AutoImageProcessor, AutoTokenizer
+        from transformers import AutoProcessor, AutoTokenizer
 
         options = {"local_files_only": True}
         if trust_remote_code is not None:
             options["trust_remote_code"] = trust_remote_code
-        processor = AutoImageProcessor.from_pretrained(model_id, **options)
         tokenizer = AutoTokenizer.from_pretrained(model_id, **options)
+        processor = AutoProcessor.from_pretrained(model_id, tokenizer=tokenizer, **options)
     except Exception as error:
         raise ValueError(
             f"{component} model {model_id!r} has no usable image processor "
@@ -58,7 +58,7 @@ def inspect_local_media_adapter(
     ):
         raise TypeError(f"{component} local image processor is not callable.")
 
-    apply_chat_template = getattr(tokenizer, "apply_chat_template", None)
+    apply_chat_template = getattr(processor, "apply_chat_template", None)
     if not callable(apply_chat_template):
         raise ValueError(f"{component} local tokenizer has no chat-template adapter.")
     try:
@@ -83,5 +83,5 @@ def inspect_local_media_adapter(
         "template": "image_probe_passed",
         "status": "unverified",
         "detail": "The local template rendered an image message and the processor "
-        "is available; end-to-end dataset serialization remains unverified.",
+        "is available; actual image expansion and remote execution remain unverified.",
     }

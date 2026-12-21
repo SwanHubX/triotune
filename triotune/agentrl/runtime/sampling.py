@@ -128,12 +128,16 @@ class PyTRIOAgentSampler:
 
         Transport errors are deliberately left for the runner to classify.
         """
-        validate_tokens(prompt_tokens, name="prompt_tokens")
+        from ...dataset.model_input import PreparedInput
+        from ...utils.datums import materialize_model_input
+
+        if not isinstance(prompt_tokens, PreparedInput):
+            validate_tokens(prompt_tokens, name="prompt_tokens")
         validate_samples_per_prompt(1)
         result = await call_async(
             self.client,
             "sample",
-            prompt=trio.ModelInput.from_ints(list(prompt_tokens)),
+            prompt=materialize_model_input(prompt_tokens),
             # Grouped exploration is expanded into independent episodes by the
             # collector; a single turn must have exactly one continuation.
             num_samples=1,

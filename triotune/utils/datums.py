@@ -59,6 +59,13 @@ def materialize_model_input(
         not require conversion.
     """
 
+    from ..dataset.model_input import PreparedInput
+
+    if isinstance(tokens, PreparedInput):
+        tokens = tokens.model_input
+    if hasattr(tokens, "chunks"):
+        return tokens
+
     # An injected factory takes precedence so tests and compatibility adapters
     # observe exactly the same input that the real SDK constructor would see.
     if model_input_factory is not None:

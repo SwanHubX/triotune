@@ -207,6 +207,11 @@ class OpenAIClient:
             )
             for alias in names[1:]:
                 payload.pop(alias, None)
+        from ....dataset.images import validate_openai_image_sources
+        try:
+            validate_openai_image_sources(endpoint, payload)
+        except (TypeError, ValueError) as error:
+            raise AgentContractError(str(error)) from None
         validate_request = getattr(self.backend, "validate_request", None)
         if callable(validate_request):
             validate_request(endpoint, payload, session=session)

@@ -262,6 +262,12 @@ class Qwen35ToolParser:
                 )
         if "<|im_start|>" in text or "<|endoftext|>" in text:
             raise ActionParseError("Unexpected Qwen3.5 message boundary in output.")
+        from ....dataset.model_input import PreparedInput
+        if isinstance(prompt_tokens, PreparedInput):
+            # Parsing needs only the final text suffix (e.g. an open think tag),
+            # never a fabricated token sequence for the image spans.
+            tail = prompt_tokens.model_input.chunks[-1]
+            prompt_tokens = tail.tokens if tail.type == "encoded_text" else []
         prompt = self.tokenizer.decode(list(prompt_tokens), skip_special_tokens=False)
         reasoning = ""
         if "</think>" in text:

@@ -211,7 +211,8 @@ seed、format、columns 和 loader_options。
 
 ### Triotune 和 OpenAI Messages
 
-每条消息包含 role 和 content。本版本保证支持文本 content。
+每条消息包含 role 和 content。数据加载层接受字符串或有序的
+text/image/image_url 内容块，并将两种图片块统一为内部 image 块。
 
     {
       "messages": [
@@ -221,7 +222,84 @@ seed、format、columns 和 loader_options。
       ]
     }
 
-该格式可以直接用于 SFT，也可以为 PPO、GRPO、OPD 和 Agent 训练提供提示词。
+包含图像时，将 content 写为内容块列表，按顺序放入文字和图片：
+
+    {
+      "messages": [
+        {"role": "system", "content": "You are a helpful assistant."},
+        {
+          "role": "user",
+          "content": [
+            {"type": "text", "text": "What is in this image?"},
+            {"type": "image", "image": "images/cat.jpg"}
+          ]
+        },
+        {"role": "assistant", "content": "A cat."}
+      ]
+    }
+
+image 字段指定图片来源。本地 JSON/JSONL 数据集中的相对图片路径以数据文件
+所在目录为基准，例如上例中的 images/cat.jpg。也可以使用 OpenAI 风格的图片块：
+
+    {"type": "image_url", "image_url": {"url": "images/cat.jpg"}}
+
+### 图像 SFT：CLI、Python 和 HTTP
+
+设置 data.media.enabled: true 启用图像输入。图片在 prepare 时读取，
+加载数据或预览配置不会下载图片。
+
+```yaml
+model:
+  name: your/image-training-model
+
+data:
+  train_dataset: [./train.jsonl]
+  media:
+    enabled: true
+    allow_remote: false
+  assistant_only_loss: false
+
+training:
+  max_steps: 1
+```
+
+```bash
+triotune sft --config vision.yaml
+```
+
+train.jsonl 使用上面的 messages 图文格式；也支持会话形式的 prompt/completion。
+每个本地数据文件独立解析相对图片路径。内存数据需提供 media.base_dir 或绝对路径。
+图片块支持路径、bytes、PIL、HF path/bytes 对象、data URL 和显式启用的 HTTP(S)。
+
+```python
+from transformers import AutoProcessor
+from triotune.api import MediaConfig, SFTConfig
+from triotune.dataset import MediaContext, prepare_sft
+from triotune.trainer import SFTTrainer
+
+async def train_images(rows, model_id):
+    config = SFTConfig.from_modules({
+        "model": {"name": model_id},
+        "data": {"media": {"enabled": True, "base_dir": "/absolute/data"}},
+        "training": {"max_steps": 1},
+    })
+    trainer = SFTTrainer(args=config, train_dataset=rows)
+    try:
+        return await trainer.train()
+    finally:
+        await trainer.close()
+
+# 独立 prepare：显式使用同一个 tokenizer 实例。
+def prepare_one(row, tokenizer, model_id):
+    processor = AutoProcessor.from_pretrained(
+        model_id, tokenizer=tokenizer, local_files_only=True,
+    )
+    media = MediaContext(
+        MediaConfig(enabled=True, base_dir="/absolute/data"), processor=processor,
+    )
+    return prepare_sft(row, tokenizer, media=media)
+```
+
 
 ### Alpaca
 
@@ -307,7 +385,7 @@ input_ids 必须同时提供 labels 或 loss_mask。预分词数据不会再次�
 format。dataset_strict 默认为 true，遇到无效数据时会在训练前失败；设置为
 false 后会过滤无效行，并将过滤数量记录到数据集 provenance 中。
 
-当前保证范围不包括多模态 content block、grounding objects、KTO 标签、
+当前保证范围不包括 grounding objects、KTO 标签、
 Embedding 数据集、Reranker 数据集以及任意远端 Python dataset script。
 
 ## 注册自定义数据集
