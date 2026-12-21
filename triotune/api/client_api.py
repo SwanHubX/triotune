@@ -8,6 +8,10 @@ not: each algorithm decides when a new checkpoint must be exposed through
 
 No trainer-specific loss, Datum field, checkpoint cadence, or client-refresh
 policy is defined here.
+
+Resolved responses pass through unchanged. In particular, sampling prompt
+logprobs retain ``None`` at their original first/image positions; positional
+selection and validity checks belong to the scoring boundary.
 """
 
 from __future__ import annotations

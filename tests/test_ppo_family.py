@@ -411,6 +411,38 @@ class PolicyLossTests(unittest.TestCase):
         loss.backward()
         self.assertEqual(values.grad.tolist(), [0, 0])
 
+    def test_invalid_ignored_scores_never_enter_custom_loss_or_gradients(self):
+        t = trajectory(loss_mask=[True, False])
+        batch = PreparedBatch(
+            [t, t], [[1, 0], [0, 0]], [[0, 0]] * 2,
+            [[True, False], [False, False]], [[-1, -1]] * 2,
+        )
+        for level in ("token", "sequence"):
+            tensors = [
+                torch.tensor([math.nan, -1.0, math.nan], requires_grad=True),
+                torch.tensor([math.nan, math.nan, math.nan], requires_grad=True),
+            ]
+            config = raw_config(importance_sampling_level=level)
+            loss, _ = make_loss_fn(batch, config)(batch_datums(batch), tensors)
+            self.assertTrue(torch.isfinite(loss))
+            loss.backward()
+            for tensor in tensors:
+                self.assertTrue(torch.isfinite(tensor.grad).all())
+            self.assertEqual(tensors[0].grad[[0, 2]].tolist(), [0.0, 0.0])
+            self.assertEqual(tensors[1].grad.tolist(), [0.0, 0.0, 0.0])
+        tensors[0] = torch.tensor([0.0, math.nan, 0.0], requires_grad=True)
+        with self.assertRaisesRegex(ValueError, "text targets require finite"):
+            make_loss_fn(batch, raw_config())(batch_datums(batch), tensors)
+
+    def test_value_loss_excludes_invalid_inactive_states_before_arithmetic(self):
+        values = torch.tensor([0.5, math.nan], requires_grad=True)
+        loss = value_loss(values, torch.tensor([0.0, math.nan]),
+                          torch.tensor([1.0, math.nan]), torch.tensor([True, False]))
+        self.assertTrue(torch.isfinite(loss))
+        loss.backward()
+        self.assertTrue(torch.isfinite(values.grad).all())
+        self.assertEqual(values.grad[1].item(), 0.0)
+
     def test_prompt_minibatch_scaling_with_uneven_group_count(self):
         ts = [trajectory(1, "a", n=1), trajectory(3, "b", n=3), trajectory(5, "c", n=2)]
         c = raw_config(loss_aggregation="prompt_mean")

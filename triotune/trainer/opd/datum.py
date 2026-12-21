@@ -6,7 +6,7 @@ import math
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from ...api.loss_api import PolicyLossInput
+from ...utils.datums import completion_datum
 from .contracts import validate_logprobs, validate_tokens
 
 
@@ -16,7 +16,7 @@ from .contracts import validate_logprobs, validate_tokens
 
 
 def build_opd_datum(
-    prompt: Sequence[int],
+    prompt: Sequence[int] | Any,
     completion: Sequence[int],
     student: Sequence[float],
     advantages: Sequence[float],
@@ -31,7 +31,10 @@ def build_opd_datum(
     neither gradients nor active-token normalization.
     """
 
-    prompt_tokens = validate_tokens(prompt, source="Prompt")
+    from ...dataset.model_input import PreparedInput
+
+    if not isinstance(prompt, PreparedInput) and not hasattr(prompt, "chunks"):
+        prompt = validate_tokens(prompt, source="Prompt")
     completion_tokens = validate_tokens(completion, source="Completion")
     student_logprobs = validate_logprobs(student, source="Student completion")
     advantage_values = [float(value) for value in advantages]
@@ -45,18 +48,9 @@ def build_opd_datum(
     if any(not math.isfinite(value) for value in advantage_values):
         raise ValueError("Distillation advantages must be finite.")
 
-    # For prompt=[p0, p1] and completion=[a0, a1], the causal model consumes
-    # [p0, p1, a0] and predicts [-100, a0, a1]. The ignored prompt target keeps
-    # prompt length from diluting completion-only loss normalization.
-    padding = len(prompt_tokens) - 1
-    return PolicyLossInput(
-        model_tokens=prompt_tokens + completion_tokens[:-1],
-        target_tokens=[-100] * padding + completion_tokens,
-        # Prompt positions are masked by target_tokens. Their neutral auxiliary
-        # values merely preserve the one-to-one wire-field alignment.
-        behavior_logprobs=[0.0] * padding + student_logprobs,
-        advantages=[0.0] * padding + advantage_values,
-    ).to_datum(
+    return completion_datum(
+        prompt, completion_tokens,
+        logprobs=student_logprobs, advantages=advantage_values,
         model_input_factory=model_input_factory,
         datum_factory=datum_factory,
     )

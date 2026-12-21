@@ -21,12 +21,17 @@ from .checkpoint import (
     save_checkpoint_async,
 )
 from .dataloader import EpochAwareRows, iter_batches, iter_training_batches
-from .datums import causal_datum, materialize_datum, materialize_model_input
+from .datums import causal_datum, completion_datum, materialize_datum, materialize_model_input
 from .lifecycle import RunReporter
 from .metrics import MetricsAPI, metric_name, normalize_metrics
 from .reporting import isolated_metrics
 from .scoring import completion_logprobs, score_completion, score_completion_async
-from .token_usage import SampleTokens, compute_sample_tokens, compute_train_tokens
+from .token_usage import (
+    SampleTokens,
+    compute_sample_tokens,
+    compute_target_tokens,
+    compute_train_tokens,
+)
 from .updates import UpdateResult, run_update, run_update_async
 
 # ``triotune.utils.client`` was public before client contracts moved into
@@ -47,8 +52,10 @@ __all__ = [
     "checkpoint_path",
     "load_training_checkpoint",
     "client",
+    "completion_datum",
     "completion_logprobs",
     "compute_sample_tokens",
+    "compute_target_tokens",
     "compute_train_tokens",
     "iter_batches",
     "iter_training_batches",

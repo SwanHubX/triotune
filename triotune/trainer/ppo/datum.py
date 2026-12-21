@@ -11,7 +11,8 @@ from collections.abc import Sequence
 
 import numpy as np
 
-from ...utils.datums import materialize_datum
+from ...utils.datums import completion_datum
+from ...utils.training_scores import training_logprobs
 from .trajectory import PreparedBatch, Trajectory
 
 IGNORE_INDEX = -100
@@ -92,14 +93,9 @@ def build_datum(
 
     t = trajectory
     mask = t.loss_mask if mask is None else mask
-    n, prefix = len(t.completion_tokens), len(t.prompt_tokens) - 1
+    n = len(t.completion_tokens)
     if len(mask) != n or not all(isinstance(active, bool) for active in mask):
         raise ValueError("Datum mask must align with completion tokens.")
-    targets = [IGNORE_INDEX] * prefix + [
-        token if active else IGNORE_INDEX
-        for token, active in zip(t.completion_tokens, mask, strict=True)
-    ]
-    fields = {"target_tokens": np.asarray(targets, dtype=np.int32)}
     if (advantages is None) != (old_logprobs is None):
         raise ValueError("Native PPO needs both advantages and old logprobs.")
     if advantages is not None:
@@ -107,11 +103,10 @@ def build_datum(
             raise ValueError("Native PPO inputs must align with completion tokens.")
         if any(not np.isfinite(value) for value in (*advantages, *old_logprobs)):
             raise ValueError("Native PPO fields must contain finite values.")
-        fields.update(
-            advantages=np.asarray([0.0] * prefix + list(advantages), dtype=np.float32),
-            logprobs=np.asarray([0.0] * prefix + list(old_logprobs), dtype=np.float32),
-        )
-    return materialize_datum(t.prompt_tokens + t.completion_tokens[:-1], fields)
+    return completion_datum(
+        t.prompt_tokens, t.completion_tokens, completion_mask=mask,
+        advantages=advantages, logprobs=old_logprobs,
+    )
 
 
 def batch_datums(batch: PreparedBatch, *, native: bool = False):
@@ -146,12 +141,10 @@ def completion_logprobs(
         raise ValueError("Forward output count must match trajectories.")
     rows = []
     for output, t in zip(result.loss_fn_outputs, trajectories, strict=True):
-        raw = output["logprobs"]
-        values = np.asarray(raw.tolist(), dtype=np.float64).reshape(-1)
-        if (
-            values.size != len(t.prompt_tokens) + len(t.completion_tokens) - 1
-            or not np.isfinite(values).all()
-        ):
-            raise ValueError("Forward logprobs must be finite and causally aligned.")
-        rows.append(values[len(t.prompt_tokens) - 1 :].tolist())
+        targets = [-100] * (len(t.prompt_tokens) - 1) + [
+            token if active else -100
+            for token, active in zip(t.completion_tokens, t.loss_mask, strict=True)
+        ]
+        values = training_logprobs(output.get("logprobs"), targets, source="PPO forward")
+        rows.append(values[len(t.prompt_tokens) - 1 :])
     return rows

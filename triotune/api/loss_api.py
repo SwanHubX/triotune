@@ -139,6 +139,12 @@ def _finite_sequence(
 def _length_of_model_input(model_input: Any) -> int:
     """Derive an SDK model-input length without importing PyTRIO eagerly."""
 
+    from ..dataset.model_input import PreparedInput
+
+    if isinstance(model_input, PreparedInput):
+        return model_input.length
+    if hasattr(model_input, "chunks"):
+        return PreparedInput(model_input).length
     try:
         return len(model_input)
     except TypeError:
@@ -148,11 +154,42 @@ def _length_of_model_input(model_input: Any) -> int:
     raise TypeError("datum.model_input must expose a length or to_ints().")
 
 
+def _validate_target_masks(
+    model_input: Any,
+    targets: Sequence[int],
+    *,
+    weights: Sequence[float] | None = None,
+    advantages: Sequence[float] | None = None,
+) -> None:
+    """Validate next-token image targets and neutral ignored-target fields.
+
+    Image spans describe input positions, whereas targets are shifted left by
+    one. The last image position may therefore predict a valid text token.
+    ``-100`` is the policy mask; zero advantages keep ignored positions neutral.
+    """
+
+    from ..dataset.model_input import PreparedInput
+
+    if isinstance(model_input, PreparedInput):
+        model_input = model_input.model_input
+    if hasattr(model_input, "chunks"):
+        for start, end in PreparedInput(model_input).image_spans:
+            if any(token != -100 for token in targets[max(0, start - 1):end - 1]):
+                raise ValueError("Image next-token targets must be masked with -100.")
+    for name, values in (("weights", weights), ("advantages", advantages)):
+        if values is not None and any(
+            value != 0 for target, value in zip(targets, values, strict=True)
+            if target == -100
+        ):
+            raise ValueError(f"{name} must be zero at ignored target positions.")
+
+
 def _validate_mapping_fields(
     fields: Mapping[str, Any],
     *,
     spec: "LossSpec",
     expected_length: int | None = None,
+    model_input: Any = None,
 ) -> None:
     """Validate a raw ``Datum.loss_fn_inputs`` mapping for one LossSpec."""
 
@@ -165,6 +202,7 @@ def _validate_mapping_fields(
         names = ", ".join(sorted(unknown))
         raise ValueError(f"{spec.name} loss inputs contain unsupported fields: {names}.")
 
+    normalized = {}
     for field_name, raw in fields.items():
         if field_name in {"target_tokens"}:
             values = _token_sequence(
@@ -174,11 +212,19 @@ def _validate_mapping_fields(
             values = _finite_sequence(raw, field_name=field_name, nonnegative=True)
         else:
             values = _finite_sequence(raw, field_name=field_name)
-        if expected_length is not None and len(values) != expected_length:
+        normalized[field_name] = values
+    if expected_length is None:
+        expected_length = len(normalized["target_tokens"])
+    for field_name, values in normalized.items():
+        if len(values) != expected_length:
             raise ValueError(
                 f"{field_name} length {len(values)} does not match model_input "
                 f"length {expected_length}."
             )
+    _validate_target_masks(
+        model_input, normalized["target_tokens"],
+        weights=normalized.get("weights"), advantages=normalized.get("advantages"),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -307,7 +353,8 @@ class LossSpec:
             _validate_mapping_fields(
                 loss_inputs.loss_fn_inputs,
                 spec=self,
-                expected_length=len(loss_inputs.model_tokens),
+                expected_length=_length_of_model_input(loss_inputs.model_tokens),
+                model_input=loss_inputs.model_tokens,
             )
             return
         if not isinstance(loss_inputs, Mapping):
@@ -322,7 +369,9 @@ class LossSpec:
             raise TypeError("datum.loss_fn_inputs must be a mapping.")
         model_input = getattr(datum, "model_input", None)
         expected_length = _length_of_model_input(model_input)
-        _validate_mapping_fields(fields, spec=self, expected_length=expected_length)
+        _validate_mapping_fields(
+            fields, spec=self, expected_length=expected_length, model_input=model_input
+        )
 
     def validate_datums(self, datums: Sequence[Any]) -> None:
         """Validate a non-empty batch of materialized Datums."""
@@ -357,6 +406,22 @@ class LossSpec:
 # ---------------------------------------------------------------------------
 
 
+def _resolve_model_tokens(
+    model_tokens: Any, *, multi_model_imputs: Any, input_ids: Any
+) -> Any:
+    """Resolve input spellings, treating None as omitted for compatibility."""
+
+    if model_tokens is not None and input_ids is not None:
+        raise TypeError("pass either model_tokens or input_ids, not both.")
+    if multi_model_imputs is not None:
+        if model_tokens is not None or input_ids is not None:
+            raise TypeError(
+                "pass only one of multi_model_imputs, model_tokens, or input_ids."
+            )
+        return multi_model_imputs
+    return model_tokens if model_tokens is not None else input_ids
+
+
 @dataclass(slots=True)
 class _AlignedLossInput:
     """Shared implementation for aligned CE and policy input contracts."""
@@ -381,8 +446,9 @@ class _AlignedLossInput:
         self.target_tokens = _token_sequence(
             self.target_tokens, field_name="target_tokens", allow_ignore=True
         )
-        if len(self.model_tokens) != len(self.target_tokens):
+        if _length_of_model_input(self.model_tokens) != len(self.target_tokens):
             raise ValueError("model_tokens and target_tokens must have equal lengths.")
+        _validate_target_masks(self.model_tokens, self.target_tokens)
 
     @property
     def loss_fn_inputs(self) -> dict[str, list[int] | list[float]]:
@@ -424,7 +490,22 @@ class _AlignedLossInput:
 
 @dataclass(init=False, slots=True)
 class SupervisedLossInput(_AlignedLossInput):
-    """Aligned CE input: targets plus optional per-token nonnegative weights."""
+    """Aligned CE input: targets plus optional per-token nonnegative weights.
+
+    All fields use expanded model positions. Image next-token targets use
+    ``-100`` and explicit weights at ignored targets must be zero.
+
+    Supply exactly one of ``multi_model_imputs``, ``model_tokens``, or ``input_ids``.
+    ``multi_model_imputs`` accepts PreparedInput, SDK ModelInput, or integer tokens;
+    existing positional arguments and aliases retain the same behavior.
+
+    For aligned image/text data returned by ``prepare_sft``::
+
+        datum = SupervisedLossInput(
+            multi_model_imputs=prepared.model_input,
+            target_tokens=prepared.target_tokens,
+        ).to_datum()
+    """
 
     weights: list[float] | None = None
     family: LossFamily = field(init=False, default="supervised", repr=False)
@@ -435,21 +516,23 @@ class SupervisedLossInput(_AlignedLossInput):
         target_tokens: Any | None = None,
         weights: Any | None = None,
         *,
+        multi_model_imputs: Any | None = None,
         input_ids: Any | None = None,
         target_ids: Any | None = None,
     ) -> None:
         """Accept cookbook names and the flat Trio-Train compatibility names."""
 
-        if model_tokens is None:
-            model_tokens = input_ids
-        elif input_ids is not None:
-            raise TypeError("pass either model_tokens or input_ids, not both.")
+        model_tokens = _resolve_model_tokens(
+            model_tokens, multi_model_imputs=multi_model_imputs, input_ids=input_ids
+        )
         if target_tokens is None:
             target_tokens = target_ids
         elif target_ids is not None:
             raise TypeError("pass either target_tokens or target_ids, not both.")
         if model_tokens is None or target_tokens is None:
-            raise TypeError("model_tokens/input_ids and target_tokens/target_ids are required.")
+            raise TypeError(
+                "multi_model_imputs/model_tokens/input_ids and target_tokens/target_ids are required."
+            )
         self.model_tokens = model_tokens
         self.target_tokens = target_tokens
         self.weights = weights
@@ -460,17 +543,15 @@ class SupervisedLossInput(_AlignedLossInput):
         """Validate CE targets and optional weights after base token checks."""
 
         _AlignedLossInput.__post_init__(self)
-        if hasattr(self.model_tokens, "chunks"):
-            from ..dataset.model_input import PreparedInput
-            for start, end in PreparedInput(self.model_tokens).image_spans:
-                if any(token != -100 for token in self.target_tokens[max(0, start - 1):end - 1]):
-                    raise ValueError("Image next-token targets must be masked with -100.")
         if self.weights is not None:
             self.weights = _finite_sequence(
                 self.weights, field_name="weights", nonnegative=True
             )
-            if len(self.weights) != len(self.model_tokens):
+            if len(self.weights) != _length_of_model_input(self.model_tokens):
                 raise ValueError("weights must align with model_tokens.")
+        _validate_target_masks(
+            self.model_tokens, self.target_tokens, weights=self.weights
+        )
 
     @property
     def loss_fn_inputs(self) -> dict[str, list[int] | list[float]]:
@@ -484,7 +565,15 @@ class SupervisedLossInput(_AlignedLossInput):
 
 @dataclass(init=False, slots=True)
 class PolicyLossInput(_AlignedLossInput):
-    """Aligned policy input shared by IS, PPO, CISPO, and DRO."""
+    """Aligned policy input shared by IS, PPO, CISPO, and DRO.
+
+    All fields use expanded model positions. Image and condition targets use
+    the ``-100`` policy mask; ignored targets must have zero advantages.
+
+    Supply exactly one of ``multi_model_imputs``, ``model_tokens``, or ``input_ids``.
+    ``multi_model_imputs`` accepts PreparedInput, SDK ModelInput, or integer tokens;
+    ``target_ids`` and ``behavior_logprobs`` remain compatibility aliases.
+    """
 
     logprobs: list[float]
     advantages: list[float]
@@ -497,16 +586,16 @@ class PolicyLossInput(_AlignedLossInput):
         logprobs: Any | None = None,
         advantages: Any | None = None,
         *,
+        multi_model_imputs: Any | None = None,
         input_ids: Any | None = None,
         target_ids: Any | None = None,
         behavior_logprobs: Any | None = None,
     ) -> None:
         """Accept ``logprobs`` and the descriptive ``behavior_logprobs`` name."""
 
-        if model_tokens is None:
-            model_tokens = input_ids
-        elif input_ids is not None:
-            raise TypeError("pass either model_tokens or input_ids, not both.")
+        model_tokens = _resolve_model_tokens(
+            model_tokens, multi_model_imputs=multi_model_imputs, input_ids=input_ids
+        )
         if target_tokens is None:
             target_tokens = target_ids
         elif target_ids is not None:
@@ -516,7 +605,9 @@ class PolicyLossInput(_AlignedLossInput):
         elif behavior_logprobs is not None:
             raise TypeError("pass either logprobs or behavior_logprobs, not both.")
         if model_tokens is None or target_tokens is None:
-            raise TypeError("model_tokens/input_ids and target_tokens/target_ids are required.")
+            raise TypeError(
+                "multi_model_imputs/model_tokens/input_ids and target_tokens/target_ids are required."
+            )
         if logprobs is None or advantages is None:
             raise TypeError("logprobs/behavior_logprobs and advantages are required.")
         self.model_tokens = model_tokens
@@ -532,11 +623,14 @@ class PolicyLossInput(_AlignedLossInput):
         _AlignedLossInput.__post_init__(self)
         self.logprobs = _finite_sequence(self.logprobs, field_name="logprobs")
         self.advantages = _finite_sequence(self.advantages, field_name="advantages")
-        expected = len(self.model_tokens)
+        expected = _length_of_model_input(self.model_tokens)
         if len(self.logprobs) != expected or len(self.advantages) != expected:
             raise ValueError(
                 "logprobs and advantages must align with model_tokens."
             )
+        _validate_target_masks(
+            self.model_tokens, self.target_tokens, advantages=self.advantages
+        )
 
     @property
     def loss_fn_inputs(self) -> dict[str, list[int] | list[float]]:

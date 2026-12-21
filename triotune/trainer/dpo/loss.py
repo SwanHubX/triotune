@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ...api.client_api import call, call_async
+from ...utils.training_scores import masked_training_logprobs
 
 
 def _pair_rewards(
@@ -83,6 +84,7 @@ def make_loss_fn(reference: Sequence[float], beta: float):
             labels = datum.loss_fn_inputs["target_tokens"].data
             if len(labels) != token_logprobs.numel():
                 raise ValueError("Policy logprobs and target tokens are not aligned.")
+            token_logprobs = masked_training_logprobs(token_logprobs, labels, source="DPO custom loss")
             mask = torch.tensor([token != -100 for token in labels], device=token_logprobs.device)
             scores.append(token_logprobs.reshape(-1)[mask].sum())
         policy_chosen = torch.stack(scores[::2])

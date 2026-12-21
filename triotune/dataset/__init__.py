@@ -9,10 +9,18 @@ Module responsibilities:
 ``prepare_rows`` loads a source and collects all prepared examples in memory.
 Trainers can also call ``prepare_*`` on individual rows after batching them.
 Batch scheduling and PyTRIO Datum materialization belong to the runtime layer.
+The same preparation functions and example types are also exported by
+``triotune.api``, together with the shared Datum and scoring helpers.
 """
 
 from .examples import (
-    IGNORE_INDEX, PreferenceExample, PromptExample, SupervisedExample,
+    IGNORE_INDEX,
+    ImagePreferenceExample,
+    ImagePromptExample,
+    ImageSupervisedExample,
+    PreferenceExample,
+    PromptExample,
+    SupervisedExample,
     get_prepared_input,
 )
 from .images import (
@@ -27,7 +35,6 @@ from .images import (
 )
 from .model_input import PreparedInput
 from .vision import MediaContext
-from .examples import ImagePromptExample, ImageSupervisedExample, ImagePreferenceExample
 from .load import load_rows
 from .prepare import prepare_preference, prepare_prompt, prepare_rows, prepare_sft
 from .prompt import RenderedPrompt, render_prompt

@@ -428,6 +428,16 @@ class SFTTrainerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.client.eval_calls, 1)
         self.assertEqual(self.client.optim_calls, 0)
 
+    async def test_eval_rejects_backend_count_that_includes_condition_positions(self):
+        trainer = self.trainer()
+        trainer.eval_dataset = [{"prompt": "context", "completion": "a"}]
+        with patch.object(self.client, "forward", return_value=SimpleNamespace(
+            metrics={"loss_mean": 0.25, "token_count": 999},
+        )):
+            with self.assertRaisesRegex(ValueError, "effective text targets"):
+                await trainer.evaluate()
+        self.assertEqual(self.client.optim_calls, 0)
+
     async def test_eval_steps_without_dataset_only_trains(self):
         trainer = self.trainer(eval_steps=1, max_steps=2, eval_before_train=True)
         trainer.train_dataset = [{"text": "train"}] * 2

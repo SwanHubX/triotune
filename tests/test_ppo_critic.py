@@ -30,6 +30,25 @@ class MarkerTokenizer(Tokenizer):
         return {"1": [1], "0": [0]}.get(text, [10, 11])
 
 
+class InvalidMarkerScoreTests(unittest.TestCase):
+    def test_condition_nan_is_excluded_from_value_loss_and_backward(self):
+        t = trajectory(values=[0.0, 0.0, 0.0])
+        config = PPOConfig()
+        tensors = [torch.tensor([math.nan, -0.5, -0.5, -0.5], requires_grad=True)
+                   for _ in range(2)]
+        loss, _ = make_value_loss_fn([t], [[1.0, 1.0]], [[True, True]], config, (1, 0))(
+            critic_datums([t], (1, 0)), tensors,
+        )
+        self.assertTrue(torch.isfinite(loss))
+        loss.backward()
+        for tensor in tensors:
+            self.assertTrue(torch.isfinite(tensor.grad).all())
+            self.assertEqual(tensor.grad[0].item(), 0.0)
+        tensors[0] = torch.tensor([0.0, math.nan, -0.5, -0.5])
+        with self.assertRaisesRegex(ValueError, "text targets require finite"):
+            values_from_logprobs(tensors, [t], config)
+
+
 class ActorClient(TrainingClient):
     def get_tokenizer(self):
         return MarkerTokenizer()

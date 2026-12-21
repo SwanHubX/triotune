@@ -22,6 +22,7 @@ from ...api.capabilities import (
     validate_samples_per_prompt,
 )
 from ...dataset import prepare_prompt
+from ...utils.scoring import completion_logprobs
 from ...utils.token_usage import (
     SampleUsageCallback,
     compute_sample_tokens,
@@ -195,11 +196,10 @@ async def score_reference(client, trajectories: list[Trajectory]) -> None:
             "compute_logprobs",
             prompt=trio.ModelInput.from_ints(t.prompt_tokens + t.completion_tokens),
         )
-        if len(full) != len(t.prompt_tokens) + len(t.completion_tokens):
-            raise ValueError(
-                "Reference logprobs must align with the full sequence (first entry None)."
-            )
-        t.reference_logprobs = list(full[len(t.prompt_tokens) :])
+        t.reference_logprobs = completion_logprobs(
+            full, prompt=t.prompt_tokens,
+            completion_length=len(t.completion_tokens), source="Reference",
+        )
         t.__post_init__()
 
     await gather_cancel_on_error(
