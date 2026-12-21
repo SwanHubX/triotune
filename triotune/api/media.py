@@ -24,6 +24,7 @@ def inspect_local_media_adapter(
     *,
     component: str,
     template_name: str | None,
+    processor_model_id: str | None = None,
     trust_remote_code: bool | None = None,
 ) -> dict[str, str]:
     """Load only a cached image processor and report template uncertainty.
@@ -35,22 +36,30 @@ def inspect_local_media_adapter(
     """
 
     require_media_dependencies(component=component)
-    if template_name == "qwen4_moe":
-        raise ValueError(
-            f"{component} image input cannot use template 'qwen4_moe': "
-            "the configured template supports text-only message content."
-        )
+    if processor_model_id is None:
+        return {
+            "server": "unknown",
+            "dependencies": "available",
+            "processor": "unresolved",
+            "template": "unresolved",
+            "status": "unverified",
+            "detail": "The PyTRIO tokenizer resource is resolved when its client is created. "
+            "Set data.media.processor_model_id to probe a distinct processor asset locally.",
+        }
     try:
         from transformers import AutoProcessor, AutoTokenizer
 
         options = {"local_files_only": True}
         if trust_remote_code is not None:
             options["trust_remote_code"] = trust_remote_code
-        tokenizer = AutoTokenizer.from_pretrained(model_id, **options)
-        processor = AutoProcessor.from_pretrained(model_id, tokenizer=tokenizer, **options)
+        tokenizer = AutoTokenizer.from_pretrained(processor_model_id, **options)
+        processor = AutoProcessor.from_pretrained(
+            processor_model_id, tokenizer=tokenizer, **options,
+        )
     except Exception as error:
         raise ValueError(
-            f"{component} model {model_id!r} has no usable image processor "
+            f"{component} processor resource {processor_model_id!r} for deployment "
+            f"{model_id!r} has no usable image processor "
             "and tokenizer/template in the local model cache."
         ) from error
     if processor is None or not (

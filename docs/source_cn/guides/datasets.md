@@ -257,6 +257,8 @@ data:
   media:
     enabled: true
     allow_remote: false
+    # 可选：部署 ID 与本地 tokenizer/processor 资源 ID 不同时显式填写。
+    # processor_model_id: organization/native-vision-processor
   assistant_only_loss: false
 
 training:
@@ -270,6 +272,11 @@ triotune sft --config vision.yaml
 train.jsonl 使用上面的 messages 图文格式；也支持会话形式的 prompt/completion。
 每个本地数据文件独立解析相对图片路径。内存数据需提供 media.base_dir 或绝对路径。
 图片块支持路径、bytes、PIL、HF path/bytes 对象、data URL 和显式启用的 HTTP(S)。
+Trainer 默认使用 PyTRIO Control 解析的 tokenizer 资源 ID（其次读取 tokenizer 的
+`name_or_path`）寻找本地 Transformers 兼容 processor；部署别名（例如带
+`:peft:256k` 后缀的 ID）不会被当作资源仓库。若使用另一个 Transformers 兼容资源，
+填写 `data.media.processor_model_id`；ModelScope 原生 processor 可通过 Python Trainer
+的 `processor=` 参数注入。没有可加载资源时会明确报错，不猜测映射。
 
 ```python
 from transformers import AutoProcessor
@@ -289,16 +296,31 @@ async def train_images(rows, model_id):
     finally:
         await trainer.close()
 
-# 独立 prepare：显式使用同一个 tokenizer 实例。
-def prepare_one(row, tokenizer, model_id):
+# 独立 prepare：使用与 tokenizer 配套的 Transformers 兼容资源 ID。
+def prepare_one(row, tokenizer, processor_model_id):
     processor = AutoProcessor.from_pretrained(
-        model_id, tokenizer=tokenizer, local_files_only=True,
+        processor_model_id, tokenizer=tokenizer, local_files_only=True,
     )
     media = MediaContext(
-        MediaConfig(enabled=True, base_dir="/absolute/data"), processor=processor,
+        MediaConfig(
+            enabled=True, base_dir="/absolute/data",
+            processor_model_id=processor_model_id,
+        ),
+        processor=processor,
     )
     return prepare_sft(row, tokenizer, media=media)
 ```
+
+该入口不按模型名称白名单筛选；目标模型仍须提供与自身部署匹配的原生 processor/template，且其图片位置和视觉 token 计量需要单独核验。当前适配进度如下：
+
+| PyTRIO 部署 | 图像 processor/template 状态 |
+| --- | --- |
+| Qwen/Qwen3.5-4B（64K） | 待核对部署原生接口及服务视觉计量 |
+| Qwen/Qwen3.5-4B（256K，`Qwen/Qwen3.5-4B:peft:256k`） | 待单独核对；不能由 64K 部署推断 |
+| Qwen/Qwen3.8-27B | 待核对部署原生接口及服务视觉计量 |
+| Qwen4-35B-A3B（`Qwen/Qwen4-35B-A3B`） | 已有 segment 模板及 mock 测试；真实 processor、部署和服务计量仍待验证 |
+
+这些状态区分代码适配与部署验收，不表示上述服务模型不可用；只有完成目标部署的原生 processor/template 与服务计量核对后，才记录为已验证图像训练配置。
 
 
 ### Alpaca

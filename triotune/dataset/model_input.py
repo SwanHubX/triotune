@@ -55,6 +55,13 @@ class PreparedInput:
             self.text,
         )
 
+    @classmethod
+    def from_tokens(cls, tokens: list[int], *, text: str = "") -> PreparedInput:
+        """Wrap a text-only token sequence in the SDK input contract."""
+        from pytrio.types import EncodedTextChunk, ModelInput
+
+        return cls(ModelInput(chunks=[EncodedTextChunk(tokens=list(tokens))]), text)
+
     def prefix(self, length: int) -> PreparedInput:
         """Slice on token boundaries, refusing to split or partially drop an image."""
         from pytrio.types import EncodedTextChunk, ModelInput

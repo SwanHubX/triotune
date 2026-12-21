@@ -42,7 +42,10 @@ class TrainerConfigTests(unittest.TestCase):
         from triotune.api import MediaConfig
         from triotune.api.cli_args import DatasetSourcesConfig
 
-        source = MediaConfig(enabled=True, base_dir="./images", allow_remote=True)
+        source = MediaConfig(
+            enabled=True, base_dir="./images", allow_remote=True,
+            processor_model_id="vendor/native-vision-assets",
+        )
         for kind in (SFTConfig, DPOConfig, OPDConfig, PPOConfig):
             with self.subTest(kind=kind.__name__):
                 config = kind(data={"media": source})
@@ -57,6 +60,7 @@ class TrainerConfigTests(unittest.TestCase):
                 self.assertTrue(readonly.data.media.enabled)
                 for invalid in (False, [], {"enabled": 1}, {"allow_remote": "false"},
                                 {"base_dir": " "}, {"base_dir": 7}, {"other": 1},
+                                {"processor_model_id": " "}, {"processor_model_id": 7},
                                 {"other": 1, 4: 2}):
                     with self.subTest(invalid=invalid), self.assertRaisesRegex((TypeError, ValueError), "data.media"):
                         kind.from_modules({"data": {"media": invalid}})

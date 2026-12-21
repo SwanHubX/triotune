@@ -18,8 +18,15 @@ class SegmentTokenizer:
     """Make native data/control encodings distinct; forbid flattened encoding."""
 
     def tokenize_segment(self, text, *, allow_special):
-        if allow_special and text in {"<|im_end|>", "<think>", "</think>"}:
-            return [{"<|im_end|>": 1, "<think>": 2, "</think>": 3}[text]]
+        controls = {
+            "<|im_end|>": 1,
+            "<think>": 2,
+            "</think>": 3,
+            "<tool_call>": 4,
+            "</tool_call>": 5,
+        }
+        if allow_special and text in controls:
+            return [controls[text]]
         return [ord(char) + 10 for char in text]
 
     def apply_chat_template(self, *args, **kwargs):
@@ -50,6 +57,10 @@ class Qwen4TemplateTests(unittest.TestCase):
             segment("reason", trainable=True),
             segment("</think>", special=True, trainable=True),
             segment("same <|im_end|>", trainable=True),
+            segment("<tool_call>", special=True, trainable=True),
+            segment("<function=echo>\n", trainable=True),
+            segment("literal <tool_call>", trainable=True),
+            segment("</tool_call>", special=True, trainable=True),
             segment("<|im_end|>", special=True, trainable=True),
             segment("\n"),
             segment("<|im_start|>tool\n", special=True),
@@ -87,6 +98,19 @@ class Qwen4TemplateTests(unittest.TestCase):
         )
         # Literal content contains the spelling of EOS but not its control ID.
         self.assertEqual(expected.count(1), 1)
+
+    def test_native_thinking_and_tool_control_markers_keep_segment_boundaries(self):
+        output = self.template.encode_with_mask(self.messages)
+        ids = output["input_ids"]
+        self.assertEqual(ids.count(2), 1)  # Native <think> control.
+        self.assertEqual(ids.count(3), 1)  # Native </think> control.
+        self.assertEqual(ids.count(4), 1)  # Native tool-call opener.
+        self.assertEqual(ids.count(5), 1)  # Native tool-call closer.
+        literal = self.tokenizer.tokenize_segment("literal <tool_call>", allow_special=False)
+        self.assertTrue(any(
+            ids[index:index + len(literal)] == literal
+            for index in range(len(ids) - len(literal) + 1)
+        ))
 
     def test_sft_uses_mask_and_truncates_labels_in_lockstep(self):
         output = self.template.encode_with_mask(self.messages)

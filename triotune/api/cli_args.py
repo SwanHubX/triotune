@@ -420,12 +420,14 @@ class MediaConfig:
 
     CLI file paths are resolved relative to the recipe. Python callers resolve
     relative paths once with ``resolved`` when establishing a prepare context.
-    No image resources are opened while constructing this configuration.
+    ``processor_model_id`` maps a deployment to separate local tokenizer/processor
+    assets when needed. No image resources are opened during config construction.
     """
 
     enabled: bool = False
     base_dir: str | None = None
     allow_remote: bool = False
+    processor_model_id: str | None = None
 
     def __post_init__(self) -> None:
         for name in ("enabled", "allow_remote"):
@@ -436,6 +438,8 @@ class MediaConfig:
             or "://" in self.base_dir
         ):
             raise ValueError("data.media.base_dir must be a non-empty local path or None.")
+        if self.processor_model_id is not None:
+            _non_empty_string("data.media.processor_model_id", self.processor_model_id)
 
     def resolved(self, directory=None) -> MediaConfig:
         """Return a copy with a fixed absolute base, without opening resources."""
@@ -455,7 +459,9 @@ def _coerce_media_config(value: Any) -> MediaConfig:
         return MediaConfig()
     if not isinstance(value, Mapping):
         raise TypeError("data.media must be a MediaConfig or mapping.")
-    unknown = [key for key in value if key not in {"enabled", "base_dir", "allow_remote"}]
+    unknown = [key for key in value if key not in {
+        "enabled", "base_dir", "allow_remote", "processor_model_id",
+    }]
     if unknown:
         raise TypeError(f"Unknown data.media field(s): {', '.join(map(repr, unknown))}.")
     return MediaConfig(**dict(value))

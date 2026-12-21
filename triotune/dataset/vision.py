@@ -21,23 +21,37 @@ class MediaContext:
     model_id: str | None = None
     trust_remote_code: bool | None = None
     limits: ImageLimits = field(default_factory=ImageLimits)
+    processor_model_id: str | None = None
 
     def get_processor(self, tokenizer):
         if not self.config.enabled:
             raise ValueError("Image content requires media.enabled=True (CLI: data.media.enabled).")
         if self.processor is None:
-            from transformers import AutoProcessor
-
-            model_id = self.model_id or getattr(tokenizer, "name_or_path", None)
-            if not model_id:
-                raise ValueError("Image preparation requires a native processor or a model_id.")
+            model_id = (
+                self.config.processor_model_id
+                or self.processor_model_id
+                or getattr(tokenizer, "name_or_path", None)
+            )
+            if not isinstance(model_id, str) or not model_id.strip():
+                deployment = f" for PyTRIO deployment {self.model_id!r}" if self.model_id else ""
+                raise ValueError(
+                    "Image preparation needs data.media.processor_model_id or a tokenizer "
+                    f"with a native name_or_path{deployment}; deployment IDs are not assumed to be asset IDs."
+                )
             options = {"local_files_only": True, "tokenizer": tokenizer}
             if self.trust_remote_code is not None:
                 options["trust_remote_code"] = self.trust_remote_code
+            from transformers import AutoProcessor
+
             try:
-                self.processor = AutoProcessor.from_pretrained(model_id, **options)
+                self.processor = AutoProcessor.from_pretrained(model_id.strip(), **options)
             except Exception:
-                raise ValueError("No native processor in the local model cache; prepare model assets first.") from None
+                raise ValueError(
+                    f"No native processor for resource {model_id.strip()!r} in the local cache; "
+                    "prepare a Transformers-compatible mapped asset or inject a processor "
+                    "loaded by the model's native backend. Set data.media.processor_model_id "
+                    "when a separate Transformers-compatible resource is available."
+                ) from None
         if not callable(getattr(self.processor, "apply_chat_template", None)):
             raise TypeError("The image processor must implement native apply_chat_template().")
         return self.processor
@@ -73,10 +87,65 @@ def _flat(value, name):
     return list(value)
 
 
+def _image_spans(tokens, image_id, image_count, native_counts, *, location):
+    """Map native image markers to source images, including adjacent images.
+
+    A flattened token stream can merge adjacent images into one marker run.
+    The native per-image estimator makes an expanded run splittable; a stream
+    with one marker per image can also be split by the known image order.
+    Without an estimator, only distinct marker runs can establish multi-image
+    boundaries when the processor expands each image to multiple markers.
+    """
+    runs, index = [], 0
+    while index < len(tokens):
+        if tokens[index] != image_id:
+            index += 1
+            continue
+        end = index + 1
+        while end < len(tokens) and tokens[end] == image_id:
+            end += 1
+        runs.append((index, end))
+        index = end
+
+    marker_count = sum(end - start for start, end in runs)
+    if native_counts is not None:
+        if marker_count == image_count:
+            lengths = [1] * image_count
+        elif marker_count == sum(native_counts):
+            lengths = native_counts
+        else:
+            raise ValueError(
+                f"{location}: native image marker count {marker_count} does not match "
+                f"{image_count} images or their estimated expanded length."
+            )
+        marker_positions = [index for start, end in runs for index in range(start, end)]
+        spans, cursor = [], 0
+        for length in lengths:
+            positions = marker_positions[cursor:cursor + length]
+            if len(positions) != length or any(
+                right != left + 1 for left, right in zip(positions, positions[1:])
+            ):
+                raise ValueError(
+                    f"{location}: expanded image span disagrees with native per-image token lengths."
+                )
+            spans.append((positions[0], positions[-1] + 1))
+            cursor += length
+        return spans
+
+    if len(runs) == image_count:
+        return runs
+    if marker_count == image_count:
+        return [(index, index + 1) for index in range(len(tokens)) if tokens[index] == image_id]
+    raise ValueError(
+        f"{location}: native image marker count {marker_count} does not match "
+        f"{image_count} images; adjacent expanded markers need native per-image token counts."
+    )
+
+
 def render_images(
     messages, tokenizer, *, media, processor=None, location="Dataset row 0.messages",
     add_generation_prompt=True, assistant_mask=False, chat_template_kwargs=None,
-    message_locations=None,
+    message_locations=None, segment_template=None,
 ) -> tuple[PreparedInput, list[int] | None]:
     """The native expanded token sequence determines image positions and lengths.
 
@@ -100,6 +169,11 @@ def render_images(
         raise type(error)(f"{location}: {error}") from None
     if getattr(native, "tokenizer", tokenizer) is not tokenizer:
         raise ValueError(f"{location}: processor and prepare must use the same tokenizer instance.")
+    if segment_template is not None and (
+        getattr(segment_template, "tokenizer", None) is not tokenizer
+        or not callable(getattr(segment_template, "encode_with_mask", None))
+    ):
+        raise ValueError(f"{location}: native segment template must share the processor tokenizer and provide encode_with_mask().")
     messages = normalize_messages(messages, location=location)
     options = dict(chat_template_kwargs or {})
     reserved = {"tokenize", "return_dict", "add_generation_prompt", "return_assistant_tokens_mask",
@@ -114,7 +188,8 @@ def render_images(
         raise ValueError(f"{location}: native image marker must map to one reserved token.")
     image_id = marker[0]
     native_mask_template = getattr(native, "chat_template", None)
-    use_tokenizer_mask = assistant_mask and native_mask_template is not None and callable(
+    use_segment_mask = assistant_mask and segment_template is not None
+    use_tokenizer_mask = assistant_mask and not use_segment_mask and native_mask_template is not None and callable(
         getattr(tokenizer, "apply_chat_template", None)
     )
     mask_output = None
@@ -153,9 +228,14 @@ def render_images(
             output = native.apply_chat_template(
                 messages, tokenize=True, return_dict=True,
                 add_generation_prompt=add_generation_prompt,
-                **({"return_assistant_tokens_mask": True} if assistant_mask and not use_tokenizer_mask else {}), **options,
+                **({"return_assistant_tokens_mask": True}
+                   if assistant_mask and not use_segment_mask and not use_tokenizer_mask else {}), **options,
             )
-            if use_tokenizer_mask:
+            if use_segment_mask:
+                mask_output = segment_template.encode_with_mask(
+                    messages, add_generation_prompt=add_generation_prompt, **options,
+                )
+            elif use_tokenizer_mask:
                 # Some processors expand image placeholders before assigning
                 # character offsets, shifting the template's generation spans.
                 # Get the native template mask before expansion, then align its
@@ -177,20 +257,8 @@ def render_images(
         mask = flat(source.get("assistant_masks", source.get("assistant_mask")), "assistant_masks")
         if len(mask) != len(mask_tokens) or any(bit not in (0, 1) for bit in mask) or not any(mask):
             raise ValueError(f"{location}: native template must return a nonempty aligned assistant mask.")
-    runs, i = [], 0
-    while i < len(tokens):
-        if tokens[i] != image_id:
-            i += 1
-            continue
-        end = i + 1
-        while end < len(tokens) and tokens[end] == image_id:
-            end += 1
-        runs.append((i, end))
-        i = end
-    if len(runs) != len(images):
-        raise ValueError(f"{location}: native image marker count {len(runs)} does not match {len(images)} images.")
-    counts = [end - start for start, end in runs]
     estimator = getattr(native, "_get_num_multimodal_tokens", None)
+    native_counts = None
     if callable(estimator):
         try:
             estimated = estimator(image_sizes=sizes)
@@ -200,24 +268,23 @@ def render_images(
             raise ValueError(f"{location}: native processor failed to determine image token lengths.") from None
         if len(native_counts) != len(images) or any(count <= 0 for count in native_counts):
             raise ValueError(f"{location}: native processor returned invalid image token lengths.")
-        for count, (start, end) in zip(native_counts, runs):
-            if end - start not in (1, count):
-                raise ValueError(f"{location}: expanded image span disagrees with native processor token length.")
-        counts = native_counts
-    if any(count <= 1 for count in counts) and not callable(estimator):
+    runs = _image_spans(tokens, image_id, len(images), native_counts, location=location)
+    counts = native_counts or [end - start for start, end in runs]
+    processor_expanded = (
+        segment_template is not None
+        and getattr(segment_template, "processor_expands_image_tokens", False)
+        and any(key.startswith("pixel_values") or key.endswith("_grid_thw") for key in output)
+    )
+    if any(count <= 1 for count in counts) and not callable(estimator) and not processor_expanded:
         raise ValueError(f"{location}: a single image placeholder needs native per-image token counts.")
     mask_runs = runs
     if mask_output is not None:
-        mask_runs, index = [], 0
-        while index < len(mask_tokens):
-            if mask_tokens[index] != image_id:
-                index += 1
-                continue
-            end = index + 1
-            while end < len(mask_tokens) and mask_tokens[end] == image_id:
-                end += 1
-            mask_runs.append((index, end))
-            index = end
+        try:
+            mask_runs = _image_spans(
+                mask_tokens, image_id, len(images), native_counts, location=location,
+            )
+        except ValueError:
+            raise ValueError(f"{location}: native template mask has different image markers from the processor.") from None
         if len(mask_runs) != len(runs):
             raise ValueError(f"{location}: native template mask has different image markers from the processor.")
     chunks, expanded_mask, last, mask_last = [], ([] if mask is not None else None), 0, 0

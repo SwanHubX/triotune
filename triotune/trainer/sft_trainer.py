@@ -18,7 +18,7 @@ from ..api.client_api import optimizer_params, submit_async, wait_async
 from ..api.capabilities import validate_image_config_capability, validate_operation_sync
 from ..api.media import inspect_local_media_adapter, require_media_dependencies
 from ..api.loss_api import BuiltinPyTrioObjective, LossSpec, SupervisedLossInput
-from ..api.tokenizer_api import load_tokenizer
+from ..api.tokenizer_api import load_tokenizer, tokenizer_resource_id
 from ..dataset import SupervisedExample, dataset_provenance_metadata, prepare_sft
 from ..template import select_template
 from ..utils.artifacts import RunArtifacts
@@ -162,6 +162,7 @@ class SFTTrainer:
                                 self.model,
                                 component="actor",
                                 template_name=self.args.data.template_name,
+                                processor_model_id=self.args.data.media.processor_model_id,
                                 trust_remote_code=getattr(
                                     self.args.model, "trust_remote_code", None
                                 ),
@@ -174,10 +175,15 @@ class SFTTrainer:
             )
             trust_remote_code = getattr(self.args.model, "trust_remote_code", None)
             self._tokenizer = load_tokenizer(self._client, trust_remote_code)
+            processor_model_id = (
+                self.args.data.media.processor_model_id
+                or tokenizer_resource_id(self._client, self._tokenizer)
+            )
             self._template = select_template(self._tokenizer, self.args.data.template_name)
             from ..dataset.vision import MediaContext
             self._media_context = MediaContext(
                 self.args.data.media, processor=processor, model_id=self.model,
+                processor_model_id=processor_model_id,
                 trust_remote_code=trust_remote_code,
             )
             self._objective = BuiltinPyTrioObjective(LossSpec("cross_entropy"))

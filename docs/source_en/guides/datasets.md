@@ -268,6 +268,8 @@ data:
   media:
     enabled: true
     allow_remote: false
+    # Optional when the deployment ID differs from the local tokenizer/processor asset ID.
+    # processor_model_id: organization/native-vision-processor
   assistant_only_loss: false
 
 training:
@@ -282,6 +284,12 @@ Use the messages example above in train.jsonl, or conversational prompt/completi
 pairs. Each local data file supplies its own image directory. Memory rows require
 media.base_dir or absolute paths. Sources include paths, bytes, PIL, HF path/bytes
 objects, data URLs, and explicitly enabled HTTP(S).
+The trainer resolves a local Transformers-compatible processor from the tokenizer
+asset ID selected by PyTRIO Control (then from tokenizer `name_or_path`). It never
+treats a deployment alias, such as one ending in `:peft:256k`, as a repository ID.
+Set `data.media.processor_model_id` for a separate Transformers-compatible asset;
+inject a native ModelScope processor through the Python trainer's `processor=`
+argument. Preparation reports an error when no usable mapping is available.
 
 ```python
 from transformers import AutoProcessor
@@ -301,15 +309,30 @@ async def train_images(rows, model_id):
     finally:
         await trainer.close()
 
-def prepare_one(row, tokenizer, model_id):
+def prepare_one(row, tokenizer, processor_model_id):
     processor = AutoProcessor.from_pretrained(
-        model_id, tokenizer=tokenizer, local_files_only=True,
+        processor_model_id, tokenizer=tokenizer, local_files_only=True,
     )
     media = MediaContext(
-        MediaConfig(enabled=True, base_dir="/absolute/data"), processor=processor,
+        MediaConfig(
+            enabled=True, base_dir="/absolute/data",
+            processor_model_id=processor_model_id,
+        ),
+        processor=processor,
     )
     return prepare_sft(row, tokenizer, media=media)
 ```
+
+This entry point does not filter model names with an allowlist. Each target deployment still needs its matching native processor/template, with image positions and visual-token counts checked separately. Current adapter status:
+
+| PyTRIO deployment | Image processor/template status |
+| --- | --- |
+| Qwen/Qwen3.5-4B (64K) | Pending validation of the deployment's native interface and service visual-token counts |
+| Qwen/Qwen3.5-4B (256K, `Qwen/Qwen3.5-4B:peft:256k`) | Pending separate validation; the 64K deployment does not establish this status |
+| Qwen/Qwen3.8-27B | Pending validation of the deployment's native interface and service visual-token counts |
+| Qwen4-35B-A3B (`Qwen/Qwen4-35B-A3B`) | Segment template and mock tests are available; the real processor, deployment, and service counts remain unverified |
+
+These states distinguish code adaptation from deployment acceptance; they do not indicate that the service models are unavailable. Record an image-training configuration as verified only after checking its target deployment's native processor/template and service token counts.
 
 
 ### Alpaca

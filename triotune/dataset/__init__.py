@@ -11,7 +11,10 @@ Trainers can also call ``prepare_*`` on individual rows after batching them.
 Batch scheduling and PyTRIO Datum materialization belong to the runtime layer.
 """
 
-from .examples import IGNORE_INDEX, PreferenceExample, PromptExample, SupervisedExample
+from .examples import (
+    IGNORE_INDEX, PreferenceExample, PromptExample, SupervisedExample,
+    get_prepared_input,
+)
 from .images import (
     ImageLimits,
     ResolvedImage,
@@ -54,6 +57,7 @@ __all__ = [
     "ImagePromptExample",
     "ImageSupervisedExample",
     "ImagePreferenceExample",
+    "get_prepared_input",
     "ImageLimits",
     "ResolvedImage",
     "normalize_content",
