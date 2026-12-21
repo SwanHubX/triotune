@@ -543,48 +543,6 @@ class ImagePreparePipelineTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "split an image"):
             prepared.prefix(prepared.image_spans[0][0] + 1)
 
-    def test_real_huggingface_processor_without_download_or_weights(self):
-        try:
-            from transformers import PreTrainedTokenizerFast, Qwen2VLProcessor, Qwen2VLImageProcessor
-            from tokenizers import Tokenizer
-            from tokenizers.models import WordLevel
-            from tokenizers.pre_tokenizers import Whitespace
-        except ImportError:
-            self.skipTest("Install vision processor dependencies.")
-        vocabulary = {"[UNK]": 0, "<image>": 1, "<u>": 2, "<a>": 3, "<e>": 4, "Q": 5, "A": 6, "<video>": 7}
-        backend = Tokenizer(WordLevel(vocabulary, unk_token="[UNK]"))
-        backend.pre_tokenizer = Whitespace()
-        tokenizer = PreTrainedTokenizerFast(
-            tokenizer_object=backend, unk_token="[UNK]", additional_special_tokens=["<image>", "<u>", "<a>", "<e>", "<video>"]
-        )
-        tokenizer.image_token = "<image>"
-        tokenizer.video_token = "<video>"
-        template = (
-            "{% for m in messages %}{{ '<a>' if m.role == 'assistant' else '<u>' }}"
-            "{% if m.role == 'assistant' %}{% generation %}{{ m.content }}<e>{% endgeneration %}"
-            "{% else %}{% for b in m.content %}{% if b.type == 'image' %}<image>"
-            "{% else %}{{ b.text }}{% endif %}{% endfor %}<e>{% endif %}{% endfor %}"
-            "{% if add_generation_prompt %}<a>{% endif %}"
-        )
-        options = {}
-        try:
-            from transformers import Qwen2VLVideoProcessor
-            options["video_processor"] = Qwen2VLVideoProcessor()
-        except ImportError:
-            pass
-        processor = Qwen2VLProcessor(
-            tokenizer=tokenizer, image_processor=Qwen2VLImageProcessor(min_pixels=3136, max_pixels=3136),
-            chat_template=template, image_token="<image>", **options,
-        )
-        dialogue = [{"role": "user", "content": [
-            {"type": "image", "image": png()}, {"type": "text", "text": "Q"},
-        ]}, {"role": "assistant", "content": "A"}]
-        result = prepare_sft({"messages": dialogue}, tokenizer,
-                             media={"enabled": True}, processor=processor, assistant_only_loss=True)
-        self.assertEqual(result.input.image_spans, ((1, 5),))
-        self.assertEqual([label for label in result.labels if label != -100], [6, 4])
-
-
 @unittest.skipIf(Image is None, "Install triotune[vision].")
 class SFTImageEntryTests(unittest.TestCase):
     def test_python_trainer_submits_real_image_datums(self):

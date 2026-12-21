@@ -13,6 +13,7 @@ from datasets import Dataset
 from examples.dpo import gsm8k_dpo
 from examples.opd import gsm8k_opd
 from examples.sft import gsm8k_sft
+from triotune.dataset import prepare_sft
 from triotune.trainer import DatasetConfig, DPOConfig, OPDConfig, SFTConfig
 from triotune.utils.config import load_yaml_config
 
@@ -88,6 +89,25 @@ class TrainingExampleTests(unittest.TestCase):
                     self.assertTrue(config.data.completion_only_loss)
                     self.assertFalse(config.data.assistant_only_loss)
                     self.assertEqual(config.execution.max_in_flight, 32)
+
+    def test_plain_text_sft_recipe_keeps_legacy_token_and_eos_behavior(self):
+        config = SFTConfig(**load_yaml_config(ROOT / "examples/sft/gsm8k_sft_args.yaml"))
+        self.assertFalse(config.data.media.enabled)
+        self.assertIsNone(config.data.template_name)
+
+        class Tokenizer:
+            eos_token_id = 2
+
+            @staticmethod
+            def encode(text, **kwargs):
+                return [ord(char) for char in text]
+
+        prepared = prepare_sft({"text": "plain"}, Tokenizer())
+        full = [ord(char) for char in "plain"] + [Tokenizer.eos_token_id]
+        self.assertEqual(prepared.input_ids, full)
+        self.assertEqual(prepared.labels, full)
+        self.assertEqual(prepared.model_input, full[:-1])
+        self.assertEqual(prepared.target_tokens, full[1:])
 
     def test_jsonl_loader_applies_shuffle_before_limit_and_honors_paths(self):
         rows = [{"text": f"row {i}"} for i in range(8)]
