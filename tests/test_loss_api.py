@@ -3,15 +3,158 @@
 from __future__ import annotations
 
 import asyncio
+import itertools
 import unittest
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from pytrio.types import EncodedTextChunk, ImageChunk, ModelInput
 
 from triotune.api.loss_api import (
     BuiltinPyTrioObjective,
+    LossInputCISPO,
+    LossInputCrossEntropy,
+    LossInputDRO,
+    LossInputImportanceSampling,
+    LossInputPPO,
+    LossInputPolicy,
     LossSpec,
     PolicyLossInput,
     SupervisedLossInput,
 )
+from triotune.dataset import PreparedInput
+
+
+_SUPERVISED_INPUTS = (SupervisedLossInput, LossInputCrossEntropy)
+_POLICY_INPUTS = (
+    PolicyLossInput, LossInputPolicy, LossInputImportanceSampling,
+    LossInputPPO, LossInputCISPO, LossInputDRO,
+)
+_ALL_INPUTS = _SUPERVISED_INPUTS + _POLICY_INPUTS
+
+
+def _policy_fields(input_type, length=2):
+    if issubclass(input_type, PolicyLossInput):
+        return {"logprobs": [-0.5] * length, "advantages": [1.0] * length}
+    return {}
+
+
+class ModelInputKeywordTests(unittest.TestCase):
+    def test_new_keyword_and_existing_aliases_produce_identical_text_datums(self):
+        for input_type in _ALL_INPUTS:
+            for name in ("multi_model_imputs", "model_tokens", "input_ids"):
+                with self.subTest(input_type=input_type, name=name):
+                    value = input_type(
+                        **{name: [10, 11]}, target_ids=[11, 12],
+                        **_policy_fields(input_type),
+                    )
+                    positional = input_type(
+                        [10, 11], [11, 12], **_policy_fields(input_type)
+                    )
+                    self.assertEqual(value.loss_fn_inputs, positional.loss_fn_inputs)
+                    self.assertEqual(value.input_ids, [10, 11])
+                    datum = value.to_datum()
+                    self.assertEqual(datum.model_input.to_ints(), [10, 11])
+                    spec = LossSpec("ppo" if value.family == "policy" else "cross_entropy")
+                    spec.validate_loss_inputs(value)
+                    spec.validate_datum(datum)
+
+    def test_input_spellings_are_mutually_exclusive_even_for_equal_values(self):
+        names = ("multi_model_imputs", "model_tokens", "input_ids")
+        for input_type in _ALL_INPUTS:
+            for count in (2, 3):
+                for supplied in itertools.combinations(names, count):
+                    with self.subTest(input_type=input_type, supplied=supplied):
+                        with self.assertRaisesRegex(TypeError, "pass either|pass only one"):
+                            input_type(
+                                **{name: [10, 11] for name in supplied},
+                                target_tokens=[11, 12], **_policy_fields(input_type),
+                            )
+
+    def test_none_still_means_omitted_and_missing_inputs_fail(self):
+        for input_type in _ALL_INPUTS:
+            for selected in ("multi_model_imputs", "model_tokens", "input_ids"):
+                with self.subTest(input_type=input_type, selected=selected):
+                    inputs = dict.fromkeys(("multi_model_imputs", "model_tokens", "input_ids"))
+                    inputs[selected] = [10, 11]
+                    value = input_type(
+                        **inputs, target_tokens=[11, 12], **_policy_fields(input_type)
+                    )
+                    self.assertEqual(value.model_tokens, [10, 11])
+            with self.subTest(input_type=input_type):
+                with self.assertRaisesRegex(TypeError, "are required"):
+                    input_type(target_tokens=[11, 12], **_policy_fields(input_type))
+                with self.assertRaisesRegex(TypeError, "are required"):
+                    input_type(multi_model_imputs=[10, 11], **_policy_fields(input_type))
+
+    def test_other_alias_conflicts_still_fail_with_new_keyword(self):
+        for input_type in _ALL_INPUTS:
+            with self.subTest(input_type=input_type):
+                with self.assertRaisesRegex(TypeError, "target_tokens or target_ids"):
+                    input_type(
+                        multi_model_imputs=[10, 11], target_tokens=[11, 12], target_ids=[11, 12],
+                        **_policy_fields(input_type),
+                    )
+        for input_type in _POLICY_INPUTS:
+            with self.subTest(input_type=input_type):
+                value = input_type(
+                    multi_model_imputs=[10, 11], target_ids=[11, 12],
+                    behavior_logprobs=[-0.5, -0.5], advantages=[1.0, 1.0],
+                )
+                self.assertEqual(value.logprobs, [-0.5, -0.5])
+                with self.assertRaisesRegex(TypeError, "logprobs or behavior_logprobs"):
+                    input_type(
+                        multi_model_imputs=[10, 11], target_tokens=[11, 12],
+                        behavior_logprobs=[-0.5, -0.5], **_policy_fields(input_type),
+                    )
+
+    def test_prepared_and_sdk_image_inputs_preserve_chunks_and_expanded_length(self):
+        model_input = ModelInput(chunks=[
+            EncodedTextChunk(tokens=[10]),
+            ImageChunk(data=b"image", format="png", expected_tokens=3),
+            EncodedTextChunk(tokens=[11]),
+        ])
+        prepared = PreparedInput(model_input)
+        targets = [-100, -100, -100, 11, 12]
+        for input_type in _ALL_INPUTS:
+            for source in (prepared, model_input):
+                with self.subTest(input_type=input_type, prepared=source is prepared):
+                    factory = Mock(side_effect=AssertionError("Must preserve chunks"))
+                    with (
+                        patch.object(ModelInput, "from_ints", side_effect=AssertionError),
+                        patch.object(ModelInput, "to_ints", side_effect=AssertionError),
+                    ):
+                        value = input_type(
+                            multi_model_imputs=source, target_tokens=targets,
+                            **_policy_fields(input_type, 5),
+                        )
+                        datum = value.to_datum(model_input_factory=factory)
+                        spec = LossSpec("ppo" if value.family == "policy" else "cross_entropy")
+                        spec.validate_loss_inputs(value)
+                        spec.validate_datum(datum)
+                    factory.assert_not_called()
+                    self.assertIs(datum.model_input, model_input)
+                    self.assertEqual(datum.loss_fn_inputs["target_tokens"].data, targets)
+                    with self.assertRaisesRegex(ValueError, "equal lengths"):
+                        input_type(
+                            multi_model_imputs=source, target_tokens=[11, 12],
+                            **_policy_fields(input_type, 5),
+                        )
+                    bad_fields = ("weights",) if value.family == "supervised" else ("logprobs", "advantages")
+                    for name in bad_fields:
+                        fields = {**_policy_fields(input_type, 5), name: [1.0, 1.0]}
+                        with self.assertRaisesRegex(ValueError, "align with model_tokens"):
+                            input_type(multi_model_imputs=source, target_tokens=targets, **fields)
+
+    def test_new_keyword_retains_token_validation(self):
+        for input_type in _ALL_INPUTS:
+            for tokens, error in (([], ValueError), ([True, 11], TypeError), ([-1, 11], ValueError)):
+                with self.subTest(input_type=input_type, tokens=tokens):
+                    with self.assertRaises(error):
+                        input_type(
+                            multi_model_imputs=tokens, target_tokens=[11, 12],
+                            **_policy_fields(input_type),
+                        )
 
 
 class _Future:

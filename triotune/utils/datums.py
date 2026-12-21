@@ -39,20 +39,20 @@ def materialize_model_input(
     *,
     model_input_factory: Callable[[Sequence[int]], Any] | None = None,
 ) -> Any:
-    """Materialize token IDs as a PyTRIO ``ModelInput`` when needed.
+    """Materialize prepared input, SDK input, or raw integer token IDs.
 
-    With no explicit factory, lists and tuples are converted through the
-    installed PyTRIO SDK, while an existing model-input object passes through
-    unchanged. An explicit factory is always applied and therefore owns all
-    compatibility conversion for that call.
+    ``PreparedInput`` is unwrapped and SDK inputs pass through unchanged,
+    including their exact image chunks. Neither path calls ``from_ints`` or
+    ``to_ints``, even when a factory is supplied. Raw integer sequences use the
+    factory when supplied, otherwise the installed PyTRIO SDK constructor.
 
     Keeping this operation in one place gives training datums and
     inference-only scoring the same conversion semantics.
 
     Args:
-        tokens: Raw token IDs or an already materialized model-input object.
-        model_input_factory: Optional constructor used instead of the installed
-            PyTRIO ``ModelInput.from_ints`` implementation.
+        tokens: ``PreparedInput``, an SDK ``ModelInput``, or raw token IDs.
+        model_input_factory: Optional constructor for raw token IDs, used
+            instead of PyTRIO ``ModelInput.from_ints``.
 
     Returns:
         A materialized model-input object, or the original object when it does
@@ -66,14 +66,13 @@ def materialize_model_input(
     if hasattr(tokens, "chunks"):
         return tokens
 
-    # An injected factory takes precedence so tests and compatibility adapters
-    # observe exactly the same input that the real SDK constructor would see.
+    # Factories only convert raw inputs; chunk-based inputs above are complete.
     if model_input_factory is not None:
         return model_input_factory(tokens)
 
     # Plain token containers use the default PyTRIO representation. Other
     # objects are assumed to already satisfy the SDK model-input contract.
-    if isinstance(tokens, (list, tuple)):
+    if isinstance(tokens, Sequence) and not isinstance(tokens, (str, bytes, bytearray)):
         return _default_model_input(tokens)
     return tokens
 
@@ -95,13 +94,14 @@ def materialize_datum(
 ) -> Any:
     """Materialize one aligned PyTRIO Datum through optional factories.
 
-    ``model_input`` may already be an SDK ``ModelInput``. When a token
-    sequence is supplied, the default PyTRIO conversion is used. Factories
+    ``model_input`` may be a ``PreparedInput`` or an SDK ``ModelInput``; its
+    chunks are preserved. When a token sequence is supplied, PyTRIO conversion
+    or the explicit model-input factory is used. Factories
     keep this helper usable with fake clients and avoid importing PyTRIO in
     modules that only inspect the contract.
 
     Args:
-        model_input: Raw model token IDs or an existing SDK model-input object.
+        model_input: Prepared input, raw model token IDs, or an SDK model input.
         loss_fn_inputs: Already aligned fields consumed by the selected loss,
             such as ``target_tokens``, ``logprobs``, or ``advantages``.
         model_input_factory: Optional constructor for the model-input object.

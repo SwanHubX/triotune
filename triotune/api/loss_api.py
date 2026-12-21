@@ -357,6 +357,22 @@ class LossSpec:
 # ---------------------------------------------------------------------------
 
 
+def _resolve_model_tokens(
+    model_tokens: Any, *, multi_model_imputs: Any, input_ids: Any
+) -> Any:
+    """Resolve input spellings, treating None as omitted for compatibility."""
+
+    if model_tokens is not None and input_ids is not None:
+        raise TypeError("pass either model_tokens or input_ids, not both.")
+    if multi_model_imputs is not None:
+        if model_tokens is not None or input_ids is not None:
+            raise TypeError(
+                "pass only one of multi_model_imputs, model_tokens, or input_ids."
+            )
+        return multi_model_imputs
+    return model_tokens if model_tokens is not None else input_ids
+
+
 @dataclass(slots=True)
 class _AlignedLossInput:
     """Shared implementation for aligned CE and policy input contracts."""
@@ -424,7 +440,19 @@ class _AlignedLossInput:
 
 @dataclass(init=False, slots=True)
 class SupervisedLossInput(_AlignedLossInput):
-    """Aligned CE input: targets plus optional per-token nonnegative weights."""
+    """Aligned CE input: targets plus optional per-token nonnegative weights.
+
+    Supply exactly one of ``multi_model_imputs``, ``model_tokens``, or ``input_ids``.
+    ``multi_model_imputs`` accepts PreparedInput, SDK ModelInput, or integer tokens;
+    existing positional arguments and aliases retain the same behavior.
+
+    For aligned image/text data returned by ``prepare_sft``::
+
+        datum = SupervisedLossInput(
+            multi_model_imputs=prepared.model_input,
+            target_tokens=prepared.target_tokens,
+        ).to_datum()
+    """
 
     weights: list[float] | None = None
     family: LossFamily = field(init=False, default="supervised", repr=False)
@@ -435,21 +463,23 @@ class SupervisedLossInput(_AlignedLossInput):
         target_tokens: Any | None = None,
         weights: Any | None = None,
         *,
+        multi_model_imputs: Any | None = None,
         input_ids: Any | None = None,
         target_ids: Any | None = None,
     ) -> None:
         """Accept cookbook names and the flat Trio-Train compatibility names."""
 
-        if model_tokens is None:
-            model_tokens = input_ids
-        elif input_ids is not None:
-            raise TypeError("pass either model_tokens or input_ids, not both.")
+        model_tokens = _resolve_model_tokens(
+            model_tokens, multi_model_imputs=multi_model_imputs, input_ids=input_ids
+        )
         if target_tokens is None:
             target_tokens = target_ids
         elif target_ids is not None:
             raise TypeError("pass either target_tokens or target_ids, not both.")
         if model_tokens is None or target_tokens is None:
-            raise TypeError("model_tokens/input_ids and target_tokens/target_ids are required.")
+            raise TypeError(
+                "multi_model_imputs/model_tokens/input_ids and target_tokens/target_ids are required."
+            )
         self.model_tokens = model_tokens
         self.target_tokens = target_tokens
         self.weights = weights
@@ -484,7 +514,12 @@ class SupervisedLossInput(_AlignedLossInput):
 
 @dataclass(init=False, slots=True)
 class PolicyLossInput(_AlignedLossInput):
-    """Aligned policy input shared by IS, PPO, CISPO, and DRO."""
+    """Aligned policy input shared by IS, PPO, CISPO, and DRO.
+
+    Supply exactly one of ``multi_model_imputs``, ``model_tokens``, or ``input_ids``.
+    ``multi_model_imputs`` accepts PreparedInput, SDK ModelInput, or integer tokens;
+    ``target_ids`` and ``behavior_logprobs`` remain compatibility aliases.
+    """
 
     logprobs: list[float]
     advantages: list[float]
@@ -497,16 +532,16 @@ class PolicyLossInput(_AlignedLossInput):
         logprobs: Any | None = None,
         advantages: Any | None = None,
         *,
+        multi_model_imputs: Any | None = None,
         input_ids: Any | None = None,
         target_ids: Any | None = None,
         behavior_logprobs: Any | None = None,
     ) -> None:
         """Accept ``logprobs`` and the descriptive ``behavior_logprobs`` name."""
 
-        if model_tokens is None:
-            model_tokens = input_ids
-        elif input_ids is not None:
-            raise TypeError("pass either model_tokens or input_ids, not both.")
+        model_tokens = _resolve_model_tokens(
+            model_tokens, multi_model_imputs=multi_model_imputs, input_ids=input_ids
+        )
         if target_tokens is None:
             target_tokens = target_ids
         elif target_ids is not None:
@@ -516,7 +551,9 @@ class PolicyLossInput(_AlignedLossInput):
         elif behavior_logprobs is not None:
             raise TypeError("pass either logprobs or behavior_logprobs, not both.")
         if model_tokens is None or target_tokens is None:
-            raise TypeError("model_tokens/input_ids and target_tokens/target_ids are required.")
+            raise TypeError(
+                "multi_model_imputs/model_tokens/input_ids and target_tokens/target_ids are required."
+            )
         if logprobs is None or advantages is None:
             raise TypeError("logprobs/behavior_logprobs and advantages are required.")
         self.model_tokens = model_tokens
