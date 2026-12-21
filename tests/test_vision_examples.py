@@ -5,6 +5,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -45,6 +46,7 @@ class VisionExamplePreviewTests(unittest.TestCase):
         settings = yaml.safe_load(output.getvalue())
         self.assertTrue(settings["data"]["media"]["enabled"])
         self.assertFalse(settings["data"]["media"]["allow_remote"])
+        self.assertEqual(settings["data"]["media"]["base_dir"], str(EXAMPLE / "generated"))
         self.assertEqual(settings["training"]["batch_size"], 1)
         self.assertEqual(settings["training"]["max_steps"], 1)
         for dependency in (datasets, trainer, service, image):
@@ -126,7 +128,7 @@ class VisionExampleTrainingTests(unittest.TestCase):
             contextlib.redirect_stderr(io.StringIO()),
         ):
             self.assertEqual(main(["sft", "--config", str(self.recipe)]), 0)
-            asyncio.run(python_example.train(python_example.load_config(self.recipe), self.data_dir))
+            asyncio.run(python_example.train(python_example.load_config(self.recipe)))
 
         expected_images = [(self.data_dir / "images" / f"{color}.png").read_bytes()
                            for color in colors]
@@ -143,8 +145,42 @@ class VisionExampleTrainingTests(unittest.TestCase):
             self.assertEqual(len(datum.model_input), len(targets))
         self.assertEqual(cli.model_dump(), python.model_dump())
         self.assertEqual(self.evaluations[0][0].model_dump(), self.evaluations[1][0].model_dump())
+        self.assertEqual(self.trainers[0].args.optimizer, self.trainers[1].args.optimizer)
         self.assertTrue(all(t.state.global_step == 1 for t in self.trainers))
         self.trainers[1].close.assert_awaited_once()
+
+    def test_python_resolves_yaml_base_dir_from_another_working_directory(self):
+        self.image_lengths = (3,)
+        recipe_dir = self.root / "config"
+        recipe_dir.mkdir()
+        settings = yaml.safe_load(self.recipe.read_text(encoding="utf-8"))
+        settings["data"]["media"]["base_dir"] = "../generated"
+        recipe = recipe_dir / "sft.yaml"
+        recipe.write_text(yaml.safe_dump(settings), encoding="utf-8")
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(recipe_dir)
+        with (
+            patch.object(python_example, "SFTTrainer", side_effect=self.trainer),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            asyncio.run(python_example.train(python_example.load_config(recipe)))
+        self.assertEqual(self.trainers[0].args.data.media.base_dir, str(self.data_dir))
+        self.assertEqual(self.trainers[0].state.global_step, 1)
+        self.trainers[0].close.assert_awaited_once()
+
+    def test_explicit_data_dir_overrides_yaml_base_dir(self):
+        self.image_lengths = (3,)
+        config = python_example.load_config(self.recipe)
+        config.data.media.base_dir = str(self.root / "missing")
+        with (
+            patch.object(python_example, "SFTTrainer", side_effect=self.trainer),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            asyncio.run(python_example.train(config, self.data_dir))
+        self.assertEqual(self.trainers[0].state.global_step, 1)
+        self.trainers[0].close.assert_awaited_once()
 
     def test_generator_rows_match_files_and_images_decode(self):
         rows = [json.loads(line) for line in (self.data_dir / "train.jsonl").read_text().splitlines()]

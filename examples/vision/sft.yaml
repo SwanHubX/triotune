@@ -1,4 +1,4 @@
-# Candidate model ID; verify image training support on your deployment.
+# Image training verified with PyTRIO 0.2.13 on 2026-12-21.
 model:
   name: Qwen/Qwen3.5-4B
   lora_rank: 8
@@ -8,6 +8,8 @@ training:
   seed: 42
 optimizer:
   learning_rate: 0.0001
+  scheduler:
+    type: constant
 data:
   train_dataset: [./generated/train.jsonl]
   valid_dataset: [./generated/valid.jsonl]
@@ -16,6 +18,7 @@ data:
   chat_template_kwargs: {enable_thinking: false}
   media:
     enabled: true
+    base_dir: ./generated
     allow_remote: false
 execution:
   max_in_flight: 1

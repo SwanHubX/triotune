@@ -17,9 +17,10 @@ def load_config(path: Path) -> SFTConfig:
     return SFTConfig(**load_sft_settings(path.expanduser().resolve()))
 
 
-async def train(config: SFTConfig, data_dir: Path) -> None:
+async def train(config: SFTConfig, data_dir: Path | None = None) -> None:
     # In-memory relative image paths need an explicit base, unlike JSONL rows.
-    config.data.media.base_dir = str(data_dir.expanduser().resolve())
+    if data_dir is not None:
+        config.data.media.base_dir = str(data_dir.expanduser().resolve())
     rows = make_rows()
     trainer = SFTTrainer(args=config, train_dataset=rows, eval_dataset=rows[:1])
     try:
@@ -33,7 +34,10 @@ def main() -> None:
     root = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=root / "sft.yaml")
-    parser.add_argument("--data-dir", type=Path, default=root / "generated")
+    parser.add_argument(
+        "--data-dir", type=Path,
+        help="Override data.media.base_dir for in-memory image paths.",
+    )
     options = parser.parse_args()
     asyncio.run(train(load_config(options.config), options.data_dir))
 
