@@ -86,6 +86,16 @@ def _max_length(value: int | None) -> int | None:
     return None if value is None else int(value)
 
 
+def _length_summary(prepared) -> str:
+    """Describe exact text and visual token contributions in a mixed input."""
+    visual_tokens = sum(end - start for start, end in prepared.image_spans)
+    text_tokens = len(prepared) - visual_tokens
+    return (
+        f"text tokens={text_tokens}, visual tokens={visual_tokens}, "
+        f"total tokens={len(prepared)}"
+    )
+
+
 def _append_eos(tokens: list[int], tokenizer: Any, *, enabled: bool) -> None:
     """Append EOS in place when requested and not already present."""
 
@@ -159,13 +169,20 @@ def prepare_prompt(
         media=context, location=f"{location}.{prompt_key}",
     )
     example = rendered
-    if max_length is not None and len(example.input if isinstance(example, ImagePromptExample) else example.input_ids) + min_completion_tokens > max_length:
+    prepared_input = example.input if isinstance(example, ImagePromptExample) else None
+    prompt_length = len(prepared_input) if prepared_input is not None else len(example.input_ids)
+    if max_length is not None and prompt_length + min_completion_tokens > max_length:
         suffix = (
             " and leaves no completion space"
             if min_completion_tokens
             else ""
         )
-        raise ValueError(f"{location}.{prompt_key} exceeds max_length={max_length}{suffix}.")
+        detail = (
+            f" ({_length_summary(prepared_input)})" if prepared_input is not None else ""
+        )
+        raise ValueError(
+            f"{location}.{prompt_key} exceeds max_length={max_length}{suffix}{detail}."
+        )
     return example
 
 
@@ -294,7 +311,12 @@ def prepare_preference(
         _append_eos(tokens, tokenizer, enabled=add_eos_token)
         if max_length is not None and len(prompt_input) + len(tokens) > max_length:
             location = "Dataset row" if row_index is None else f"Dataset row {row_index}"
-            raise ValueError(f"{location} {key} exceeds max_length={max_length}.")
+            detail = (
+                f" ({_length_summary(prompt_input)} + completion tokens={len(tokens)}, "
+                f"total tokens={len(prompt_input) + len(tokens)})"
+                if has_prompt_images else ""
+            )
+            raise ValueError(f"{location} {key} exceeds max_length={max_length}{detail}.")
         completions.append(tokens)
     if has_prompt_images:
         return ImagePreferenceExample(prompt_input, completions[0], completions[1])
@@ -547,10 +569,10 @@ def _prepare_image_sft(
               and (mask is None or mask[index]) else IGNORE_INDEX
               for index, label in enumerate(labels)]
     if max_length is not None and len(prepared) > max_length:
-        # Do not silently discard even a whole image during text truncation.
-        if any(end > max_length for _, end in prepared.image_spans):
-            raise ValueError(f"{location}: max_length={max_length} would remove or split an image.")
-        prepared, labels = prepared.prefix(max_length), labels[:max_length]
+        raise ValueError(
+            f"{location}: image input exceeds max_length={max_length} "
+            f"({_length_summary(prepared)}); multimodal input is not truncated automatically."
+        )
     return ImageSupervisedExample(prepared, labels)
 
 

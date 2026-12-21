@@ -291,7 +291,7 @@ class ImagePreparePipelineTests(unittest.TestCase):
         full = prepare_sft(row, self.tokenizer, media=self.media)
         start, end = full.input.image_spans[0]
         for maximum in (start + 1, end - 1):
-            with self.assertRaisesRegex(ValueError, "split an image"):
+            with self.assertRaisesRegex(ValueError, r"text tokens=.*visual tokens=.*not truncated"):
                 prepare_sft(row, self.tokenizer, media=self.media, max_length=maximum)
         self.processor.image_tokens = 0
         with self.assertRaisesRegex(ValueError, "marker count"):
@@ -427,12 +427,11 @@ class ImagePreparePipelineTests(unittest.TestCase):
         self.assertTrue(all(label == -100 for label in combined.labels[:len(prompt.input)]))
         self.assertEqual(combined.labels[len(prompt.input):], result.labels[len(prompt.input):])
 
-        truncated = prepare_sft(
-            row, tokenizer, media=media, template=template,
-            assistant_only_loss=True, max_length=len(result.input) - 1,
-        )
-        self.assertEqual(len(truncated.input), len(result.input) - 1)
-        self.assertEqual(len(truncated.target_tokens), len(truncated.model_input))
+        with self.assertRaisesRegex(ValueError, r"text tokens=.*visual tokens=.*total tokens=.*not truncated"):
+            prepare_sft(
+                row, tokenizer, media=media, template=template,
+                assistant_only_loss=True, max_length=len(result.input) - 1,
+            )
 
         processor.image_tokens = 1
         one_token_image = prepare_sft(
@@ -466,6 +465,43 @@ class ImagePreparePipelineTests(unittest.TestCase):
         ]}
         with self.assertRaisesRegex(ValueError, "split an image"):
             prepare_sft(row, self.tokenizer, media=media)
+
+    def test_image_length_limits_report_text_and_visual_counts(self):
+        image_row = {"messages": messages(png())}
+        prompt = prepare_prompt(image_row, self.tokenizer, media=self.media)
+        text_tokens = len(prompt.input) - sum(end - start for start, end in prompt.input.image_spans)
+        visual_tokens = sum(end - start for start, end in prompt.input.image_spans)
+        total = len(prompt.input)
+        with self.assertRaisesRegex(
+            ValueError,
+            rf"text tokens={text_tokens}, visual tokens={visual_tokens}, total tokens={total}",
+        ):
+            prepare_prompt(image_row, self.tokenizer, media=self.media, max_length=total - 1)
+
+        sft_row = {"messages": messages(png())}
+        full = prepare_sft(sft_row, self.tokenizer, media=self.media)
+        sft_visual = sum(end - start for start, end in full.input.image_spans)
+        sft_text = len(full.input) - sft_visual
+        sft_total = len(full.input)
+        with self.assertRaisesRegex(
+            ValueError,
+            rf"text tokens={sft_text}, visual tokens={sft_visual}, total tokens={sft_total}.*not truncated",
+        ):
+            prepare_sft(sft_row, self.tokenizer, media=self.media, max_length=sft_total - 1)
+
+        preference_row = {
+            "messages": messages(png()), "chosen": "chosen", "rejected": "rejected",
+        }
+        completion_tokens = len(self.tokenizer.encode("chosen")) + 1  # appended EOS
+        with self.assertRaisesRegex(
+            ValueError,
+            rf"text tokens={text_tokens}, visual tokens={visual_tokens}, total tokens={total} "
+            rf"\+ completion tokens={completion_tokens}, total tokens={total + completion_tokens}",
+        ):
+            prepare_preference(
+                preference_row, self.tokenizer, media=self.media,
+                max_length=total + completion_tokens - 1,
+            )
 
     def test_prepared_input_never_loses_images_during_append_or_slice(self):
         example = prepare_sft({"messages": messages(png())}, self.tokenizer, media=self.media)
