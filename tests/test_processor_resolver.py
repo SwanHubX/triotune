@@ -12,7 +12,9 @@ from unittest.mock import Mock, patch
 from test_dataset_processing import Tokenizer as TextTokenizer
 from test_multimodal_prepare import ContractProcessor, ContractTokenizer, Image, png
 from triotune.dataset import prepare_preference, prepare_prompt, prepare_rows, prepare_sft
-from triotune.dataset.processor_resolver import ProcessorResolver
+from triotune.dataset.processor_resolver import (
+    ProcessorAdapterMapping, ProcessorAdapterRegistry, ProcessorIdentity, ProcessorResolver,
+)
 
 
 class ResolverBindingTests(unittest.TestCase):
@@ -89,8 +91,8 @@ class ResolverBindingTests(unittest.TestCase):
         self.assertIs(resolved.tokenizer, tokenizer)
         self.assertEqual(resolver.resolution["mapping"], "qwen4-moe-sdk-image-component")
         self.assertEqual(resolver.resolution["template"], "qwen4_moe")
-        self.assertEqual(resolver.identity["workspace_id"], "workspace-a")
-        self.assertEqual(resolver.identity["deployment_id"], qwen4_model)
+        self.assertEqual(resolver.identity.workspace_id, "workspace-a")
+        self.assertEqual(resolver.identity.deployment_id, qwen4_model)
 
     def test_incomplete_sdk_component_reports_attempted_sources_and_scope(self):
         self.client.get_image_processor.return_value = SimpleNamespace(image_token="<image>")
@@ -102,6 +104,22 @@ class ResolverBindingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "get_image_processor.*No matching framework.*workspace='workspace-a'.*revision='rev-a'"):
             resolver.resolve_processor()
         self.assertIsNone(resolver.resolution)
+
+    def test_registry_rejects_catch_all_and_duplicate_mapping_names(self):
+        with self.assertRaisesRegex(ValueError, "at least one scope"):
+            ProcessorAdapterMapping("catch-all", lambda component, tokenizer: component)
+        registry = ProcessorAdapterRegistry()
+        mapping = ProcessorAdapterMapping(
+            "scoped", lambda component, tokenizer: component, model_ids=("custom/model",),
+        )
+        registry.register(mapping)
+        with self.assertRaisesRegex(ValueError, "already registered"):
+            registry.register(mapping)
+        self.assertIs(
+            registry.resolve(ProcessorIdentity("custom/model")).adapter_factory,
+            mapping.adapter_factory,
+        )
+        self.assertIsNone(registry.resolve(ProcessorIdentity("other/model")))
 
 
 @unittest.skipIf(Image is None, "Install triotune[vision].")

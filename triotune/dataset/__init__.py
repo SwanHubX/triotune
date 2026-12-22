@@ -38,6 +38,7 @@ from .processor_resolver import (
     PROCESSOR_ADAPTERS,
     ProcessorAdapterMapping,
     ProcessorAdapterRegistry,
+    ProcessorIdentity,
     ProcessorResolver,
     register_processor_mapping,
 )
@@ -69,6 +70,7 @@ __all__ = [
     "PreparedInput",
     "ProcessorAdapterMapping",
     "ProcessorAdapterRegistry",
+    "ProcessorIdentity",
     "ProcessorResolver",
     "PROCESSOR_ADAPTERS",
     "MediaContext",

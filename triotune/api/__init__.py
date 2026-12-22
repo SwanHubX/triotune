@@ -88,6 +88,7 @@ from ..dataset import (
     PreparedInput,
     ProcessorAdapterMapping,
     ProcessorAdapterRegistry,
+    ProcessorIdentity,
     ProcessorResolver,
     PromptExample,
     SupervisedExample,
