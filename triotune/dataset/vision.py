@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+from collections.abc import Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from typing import Any
@@ -24,8 +25,8 @@ class MediaContext:
     processor_model_id: str | None = None
 
     def get_processor(self, tokenizer):
-        if not self.config.enabled:
-            raise ValueError("Image content requires media.enabled=True (CLI: data.media.enabled).")
+        if self.config.enabled is False:
+            raise ValueError("Image content is disabled by media.enabled=False (CLI: data.media.enabled).")
         if self.processor is None:
             model_id = (
                 self.config.processor_model_id
@@ -70,11 +71,26 @@ def media_context(media=None, *, processor=None, tokenizer=None) -> MediaContext
 
 def has_images(messages) -> bool:
     return isinstance(messages, (list, tuple)) and any(
-        isinstance(message, dict) and isinstance(message.get("content", message.get("value")), (list, tuple))
-        and any(isinstance(block, dict) and block.get("type") in {"image", "image_url"}
+        isinstance(message, Mapping) and isinstance(message.get("content", message.get("value")), (list, tuple))
+        and any(isinstance(block, Mapping) and block.get("type") in {"image", "image_url"}
                 for block in message.get("content", message.get("value")))
         for message in messages
     )
+
+
+def row_has_images(row) -> bool:
+    """Inspect supported row fields without opening sources or consuming rows."""
+    if not isinstance(row, Mapping):
+        return False
+    if any(has_images(row.get(key)) for key in (
+        "messages", "prompt", "completion", "chosen", "rejected",
+    )):
+        return True
+    value = row.get("model_input")
+    if isinstance(value, PreparedInput):
+        value = value.model_input
+    return any(getattr(chunk, "type", None) == "image"
+               for chunk in getattr(value, "chunks", ()))
 
 
 def _flat(value, name):
@@ -159,14 +175,14 @@ def render_images(
         except ValueError as error:
             raise ValueError(f"{location}: {error}") from None
 
-    from PIL import Image
-    from pytrio.types import EncodedTextChunk, ImageChunk, ModelInput
-
     context = media_context(media, processor=processor, tokenizer=tokenizer)
     try:
         native = context.get_processor(tokenizer)
     except (ValueError, TypeError, ImportError) as error:
         raise type(error)(f"{location}: {error}") from None
+    from PIL import Image
+    from pytrio.types import EncodedTextChunk, ImageChunk, ModelInput
+
     if getattr(native, "tokenizer", tokenizer) is not tokenizer:
         raise ValueError(f"{location}: processor and prepare must use the same tokenizer instance.")
     if segment_template is not None and (

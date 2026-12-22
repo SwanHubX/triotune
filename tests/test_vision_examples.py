@@ -44,7 +44,7 @@ class VisionExamplePreviewTests(unittest.TestCase):
         ):
             self.assertEqual(main(["sft", "--config", str(EXAMPLE / "sft.yaml"), "--print-config"]), 0)
         settings = yaml.safe_load(output.getvalue())
-        self.assertTrue(settings["data"]["media"]["enabled"])
+        self.assertIsNone(settings["data"]["media"]["enabled"])
         self.assertFalse(settings["data"]["media"]["allow_remote"])
         self.assertEqual(settings["data"]["media"]["base_dir"], str(EXAMPLE / "generated"))
         self.assertEqual(settings["training"]["batch_size"], 1)

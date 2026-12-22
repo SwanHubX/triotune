@@ -34,6 +34,15 @@ from .images import (
     resolve_image_paths,
 )
 from .model_input import PreparedInput
+from .processor_resolver import (
+    PROCESSOR_ADAPTERS,
+    ProcessorAdapterMapping,
+    ProcessorAdapterRegistry,
+    ProcessorIdentity,
+    ProcessorResolutionError,
+    ProcessorResolver,
+    register_processor_mapping,
+)
 from .vision import MediaContext
 from .load import load_rows
 from .prepare import prepare_preference, prepare_prompt, prepare_rows, prepare_sft
@@ -60,6 +69,12 @@ from .syntax import DatasetReference, parse_dataset_reference
 __all__ = [
     "IGNORE_INDEX",
     "PreparedInput",
+    "ProcessorAdapterMapping",
+    "ProcessorAdapterRegistry",
+    "ProcessorIdentity",
+    "ProcessorResolutionError",
+    "ProcessorResolver",
+    "PROCESSOR_ADAPTERS",
     "MediaContext",
     "ImagePromptExample",
     "ImageSupervisedExample",
@@ -97,5 +112,6 @@ __all__ = [
     "prepare_sft",
     "register_dataset_converter",
     "register_dataset_info",
+    "register_processor_mapping",
     "render_prompt",
 ]

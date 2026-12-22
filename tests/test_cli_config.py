@@ -15,6 +15,39 @@ from triotune.cli.main import build_parser, main
 
 
 class CLIConfigTests(unittest.TestCase):
+    def test_default_media_preview_preserves_auto_without_loading_resources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            recipe = Path(directory) / "auto.yaml"
+            recipe.write_text("model: {name: custom/vision-deployment}\n", encoding="utf-8")
+            stdout = io.StringIO()
+            with patch("pytrio.ServiceClient") as service, \
+                 patch("triotune.cli.sft.SFTTrainer") as trainer, \
+                 patch("triotune.dataset.vision.MediaContext.get_processor") as processor, \
+                 contextlib.redirect_stdout(stdout):
+                self.assertEqual(main(["sft", "--config", str(recipe), "--print-config"]), 0)
+            media = yaml.safe_load(stdout.getvalue())["data"]["media"]
+            self.assertIsNone(media["enabled"])
+            self.assertIs(media["allow_remote"], False)
+            service.assert_not_called()
+            trainer.assert_not_called()
+            processor.assert_not_called()
+
+    def test_auto_image_preview_declares_lazy_resolution_without_loading_resources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            recipe = Path(directory) / "auto.yaml"
+            recipe.write_text("model: {name: custom/vision-deployment}\ndata: {media: {}}\n", encoding="utf-8")
+            stdout = io.StringIO()
+            with patch("pytrio.ServiceClient") as service, \
+                 patch("pytrio.TrainingClient.get_image_processor") as processor, \
+                 patch("transformers.AutoProcessor.from_pretrained") as loader, \
+                 contextlib.redirect_stdout(stdout):
+                self.assertEqual(main(["sft", "--config", str(recipe), "--print-config"]), 0)
+            rendered = stdout.getvalue()
+            self.assertIn("_image_processor: automatic; resolved only when an image row is prepared", rendered)
+            service.assert_not_called()
+            processor.assert_not_called()
+            loader.assert_not_called()
+
     def test_media_preview_resolves_paths_without_resources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

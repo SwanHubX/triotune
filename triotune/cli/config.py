@@ -444,6 +444,11 @@ def render_config(config, **sections: Any) -> str:
         key: asdict(value) if is_dataclass(value) else value
         for key, value in sections.items()
     }))
+    media = payload.get("data", {}).get("media", {})
+    if isinstance(media, dict) and media.get("enabled") is None:
+        payload.setdefault("data", {})["_image_processor"] = (
+            "automatic; resolved only when an image row is prepared"
+        )
     automatic_run = False
     if isinstance(config, BaseTrainerConfig):
         output = payload["output"]

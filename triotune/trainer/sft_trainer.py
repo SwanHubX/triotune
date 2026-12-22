@@ -15,12 +15,15 @@ from tqdm import tqdm
 
 from ..api.cli_args import SFTConfig, _resolve_media_config_context
 from ..api.client_api import optimizer_params, submit_async, wait_async
-from ..api.capabilities import validate_image_config_capability, validate_operation_sync
+from ..api.capabilities import (
+    validate_image_config_capability, validate_image_operation, validate_operation_sync,
+)
 from ..api.media import inspect_local_media_adapter, require_media_dependencies
 from ..api.loss_api import BuiltinPyTrioObjective, LossSpec
-from ..api.tokenizer_api import load_tokenizer, tokenizer_resource_id
+from ..api.tokenizer_api import load_tokenizer
 from ..dataset import (
     ImageSupervisedExample,
+    ProcessorResolver,
     SupervisedExample,
     dataset_provenance_metadata,
     prepare_sft,
@@ -64,7 +67,7 @@ class SFTTrainer:
     on all next tokens. Input rows may contain text, messages, a
     prompt/completion pair, or pre-tokenized IDs. ``assistant_only_loss``
     requires a chat template that returns assistant token masks. Image rows
-    require media.enabled and a compatible native processor; real image chunks
+    are detected automatically and need a compatible native processor; real image chunks
     are retained and image targets are masked. Packing is unsupported. Public
     training methods are coroutines.
 
@@ -174,6 +177,8 @@ class SFTTrainer:
             }
         with self._artifacts.preparing():
             service = trio.ServiceClient(**self._checkpoint.config.session_kwargs())
+            self._media_service = service
+            self._image_input_validated = False
             image_statuses = {}
             if self.args.data.media.enabled:
                 capability = validate_operation_sync(service, self.model, "training")
@@ -196,21 +201,20 @@ class SFTTrainer:
                             ),
                         }
                     }
+            self._image_input_validated = self.args.data.media.enabled is True
             self._client = self._checkpoint.create_client(
                 service,
                 base_model=self.model, rank=lora_rank, seed=self.args.seed,
             )
             trust_remote_code = getattr(self.args.model, "trust_remote_code", None)
             self._tokenizer = load_tokenizer(self._client, trust_remote_code)
-            processor_model_id = (
-                self.args.data.media.processor_model_id
-                or tokenizer_resource_id(self._client, self._tokenizer)
-            )
             self._template = select_template(self._tokenizer, self.args.data.template_name)
-            from ..dataset.vision import MediaContext
-            self._media_context = MediaContext(
-                self.args.data.media, processor=processor, model_id=self.model,
-                processor_model_id=processor_model_id,
+            self._processor_resolver = ProcessorResolver(
+                self._client,
+                self.model,
+                self._tokenizer,
+                media=self.args.data.media,
+                processor=processor,
                 trust_remote_code=trust_remote_code,
             )
             self._objective = BuiltinPyTrioObjective(LossSpec("cross_entropy"))
@@ -289,6 +293,39 @@ class SFTTrainer:
         """
         return self._tokenizer
 
+    def _validate_detected_images(self, row) -> None:
+        """Validate automatic image mode lazily, including late validation rows."""
+        from ..dataset.vision import row_has_images
+
+        if self.args.data.media.enabled is not None or not row_has_images(row):
+            return
+        if self.args.checkpoint.state_dir or self.args.checkpoint.resume_from:
+            raise ValueError(
+                "Image SFT checkpoint recovery is not supported: automatically detected "
+                "images cannot be combined with checkpoint.state_dir or checkpoint.resume_from. "
+                "Image source content is not verified on resume."
+            )
+        if self._image_input_validated:
+            return
+        capability = validate_operation_sync(self._media_service, self.model, "training")
+        statuses = {"training": validate_image_operation(capability, "training", component="actor")}
+        report = {"operations": statuses}
+        if (
+            "unknown" in statuses.values()
+            and self._processor_resolver.context.processor is None
+        ):
+            report.update(inspect_local_media_adapter(
+                self.model, component="actor", template_name=self.args.data.template_name,
+                processor_model_id=self.args.data.media.processor_model_id,
+                trust_remote_code=getattr(self.args.model, "trust_remote_code", None),
+            ))
+        self._artifacts.metadata["image_validation"] = {"actor": report}
+        self._artifacts.metadata["image_checkpoint_resume"] = {
+            "status": "unsupported",
+            "reason": "Image source content is not verified on resume.",
+        }
+        self._image_input_validated = True
+
     def _prepare_example(
         self, row: Mapping[str, Any], *, row_index: int = 0
     ) -> SupervisedExample | ImageSupervisedExample:
@@ -299,6 +336,7 @@ class SFTTrainer:
         before any remote batch is submitted.
         """
 
+        self._validate_detected_images(row)
         return prepare_sft(
             row,
             self._tokenizer,
@@ -309,7 +347,7 @@ class SFTTrainer:
             add_eos_token=self.args.add_eos_token,
             chat_template_kwargs=self.args.chat_template_kwargs,
             template=self._template,
-            media=self._media_context, row_index=row_index,
+            resolver=self._processor_resolver, row_index=row_index,
         )
 
     def _prepare_datums(

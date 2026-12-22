@@ -53,12 +53,17 @@ class TrainerConfigTests(unittest.TestCase):
                 self.assertIsNot(config.data.media, source)
                 rebuilt = kind.from_modules(asdict(config))
                 self.assertEqual(asdict(rebuilt.data.media), asdict(source))
-                self.assertFalse(kind().data.media.enabled)
+                self.assertIsNone(kind().data.media.enabled)
+                for mode in (None, True, False):
+                    original = kind(data={"media": {"enabled": mode}})
+                    rebuilt = kind.from_modules(asdict(original))
+                    self.assertIs(rebuilt.data.media.enabled, mode)
                 readonly = kind(data=MappingProxyType({
                     "media": MappingProxyType({"enabled": True}),
                 }))
                 self.assertTrue(readonly.data.media.enabled)
-                for invalid in (False, [], {"enabled": 1}, {"allow_remote": "false"},
+                for invalid in (False, [], {"enabled": 1}, {"enabled": "auto"},
+                                {"enabled": "false"}, {"allow_remote": "false"},
                                 {"base_dir": " "}, {"base_dir": 7}, {"other": 1},
                                 {"processor_model_id": " "}, {"processor_model_id": 7},
                                 {"other": 1, 4: 2}):

@@ -90,7 +90,10 @@ class PreparedSFTInputTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds max_length"):
             self.prepare(row, max_length=len(self.full) - 1)
         with self.assertRaisesRegex(ValueError, "media.enabled"):
-            prepare_sft(row, self.tokenizer)
+            prepare_sft(row, self.tokenizer, media={"enabled": False})
+        automatic = prepare_sft(row, self.tokenizer)
+        self.assertEqual(automatic.labels, self.labels)
+        self.assertIs(automatic.input.model_input, self.full.model_input)
         with self.assertRaisesRegex(ValueError, "raw conversational"):
             self.prepare(row, assistant_only_loss=True)
         example = self.prepare(row, completion_only_loss=True)

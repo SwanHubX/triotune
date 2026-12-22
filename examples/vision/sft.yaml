@@ -17,9 +17,7 @@ data:
   completion_only_loss: true
   chat_template_kwargs: {enable_thinking: false}
   media:
-    enabled: true
     base_dir: ./generated
-    allow_remote: false
 execution:
   max_in_flight: 1
 evaluation:

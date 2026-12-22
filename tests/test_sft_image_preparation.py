@@ -79,6 +79,35 @@ class SFTImagePreparationTests(unittest.TestCase):
                 else:
                     self.assertEqual(active, answer)
 
+    def test_automatic_images_match_explicit_enablement(self):
+        row = {"prompt": self.prompt, "completion": self.completion}
+        expected, _ = self.trainer()._prepare_datums([row])
+        trainer = SFTTrainer(
+            "test-model", args=SFTConfig(output={"enabled": False}),
+            processor=ContractProcessor(self.tokenizer, (3,)),
+        )
+        examples, datums = trainer._prepare_datums([row])
+        self.assert_alignment(examples[0], datums[0], [self.image])
+        self.assertEqual(examples[0].labels, expected[0].labels)
+        self.assertIsNone(trainer.args.data.media.enabled)
+
+    def test_automatic_text_does_not_probe_image_support_or_processor(self):
+        trainer = self.trainer(media_enabled=None)
+        with patch("triotune.trainer.sft_trainer.validate_operation_sync") as capability, \
+             patch("triotune.dataset.vision.MediaContext.get_processor") as processor:
+            trainer._prepare_datums([{"text": "QA"}])
+        capability.assert_not_called()
+        processor.assert_not_called()
+
+    def test_automatic_images_reject_unsupported_service_before_decoding(self):
+        trainer = self.trainer(media_enabled=None)
+        with patch("triotune.trainer.sft_trainer.validate_image_operation",
+                   side_effect=ValueError("image_training=unsupported")), \
+             patch("triotune.dataset.vision.resolve_image") as resolve:
+            with self.assertRaisesRegex(ValueError, "image_training=unsupported"):
+                trainer._prepare_datums([{"messages": self.prompt + self.completion}])
+        resolve.assert_not_called()
+
     def test_messages_preserve_full_sequence_or_assistant_only_policy(self):
         row = {"messages": self.prompt + self.completion}
         for assistant_only in (False, True):

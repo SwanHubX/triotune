@@ -541,6 +541,11 @@ class TrainingCheckpoint:
         if train_dataset is None:
             raise ValueError("Complete checkpoints require a training dataset.")
         values = asdict(config)
+        # Automatic mode is text-equivalent for resumable runs: image SFT
+        # recovery is rejected by the trainer. Retain pre-auto text identities.
+        media = values["data"].get("media")
+        if isinstance(media, dict) and media.get("enabled") is None:
+            media["enabled"] = False
         # Preserve existing text-only resume identities after moving template
         # ownership. Media settings affect identity only when non-default.
         if values["data"].get("media") == {
