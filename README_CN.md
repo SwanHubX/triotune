@@ -174,6 +174,8 @@ uv run triotune sft \
 
 如果要换成自己的数据，可将 --train-dataset 指向本地 JSONL 文件、Hugging Face 数据集 ID，或加上 ms:: 前缀的 ModelScope 数据集 ID，如果想知道数据集如何构建，可以参考[数据集指南](./docs/source_cn/guides/datasets.md) 。
 
+SFT 会自动识别图片输入。CLI 命令为 triotune sft --config examples/vision/sft.yaml；Python 用法见[图像 SFT 示例](./examples/vision/README.md)。
+
 训练正常完成后，Train 默认保存一次最终权重和优化器状态。checkpoint.save_every: 0 表示关闭周期保存，设为正整数才会在训练中每隔指定步数保存。
 
 用 --sampler-enabled true 开启 sampler 权重导出，再用 --sampler-save-steps 0 只在训练成功结束时导出一次。

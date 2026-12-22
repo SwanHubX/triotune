@@ -20,9 +20,10 @@ from ..api.capabilities import (
 )
 from ..api.media import inspect_local_media_adapter, require_media_dependencies
 from ..api.loss_api import BuiltinPyTrioObjective, LossSpec
-from ..api.tokenizer_api import load_tokenizer, tokenizer_resource_id
+from ..api.tokenizer_api import load_tokenizer
 from ..dataset import (
     ImageSupervisedExample,
+    ProcessorResolver,
     SupervisedExample,
     dataset_provenance_metadata,
     prepare_sft,
@@ -207,15 +208,13 @@ class SFTTrainer:
             )
             trust_remote_code = getattr(self.args.model, "trust_remote_code", None)
             self._tokenizer = load_tokenizer(self._client, trust_remote_code)
-            processor_model_id = (
-                self.args.data.media.processor_model_id
-                or tokenizer_resource_id(self._client, self._tokenizer)
-            )
             self._template = select_template(self._tokenizer, self.args.data.template_name)
-            from ..dataset.vision import MediaContext
-            self._media_context = MediaContext(
-                self.args.data.media, processor=processor, model_id=self.model,
-                processor_model_id=processor_model_id,
+            self._processor_resolver = ProcessorResolver(
+                self._client,
+                self.model,
+                self._tokenizer,
+                media=self.args.data.media,
+                processor=processor,
                 trust_remote_code=trust_remote_code,
             )
             self._objective = BuiltinPyTrioObjective(LossSpec("cross_entropy"))
@@ -311,7 +310,10 @@ class SFTTrainer:
         capability = validate_operation_sync(self._media_service, self.model, "training")
         statuses = {"training": validate_image_operation(capability, "training", component="actor")}
         report = {"operations": statuses}
-        if "unknown" in statuses.values() and self._media_context.processor is None:
+        if (
+            "unknown" in statuses.values()
+            and self._processor_resolver.context.processor is None
+        ):
             report.update(inspect_local_media_adapter(
                 self.model, component="actor", template_name=self.args.data.template_name,
                 processor_model_id=self.args.data.media.processor_model_id,
@@ -345,7 +347,7 @@ class SFTTrainer:
             add_eos_token=self.args.add_eos_token,
             chat_template_kwargs=self.args.chat_template_kwargs,
             template=self._template,
-            media=self._media_context, row_index=row_index,
+            resolver=self._processor_resolver, row_index=row_index,
         )
 
     def _prepare_datums(

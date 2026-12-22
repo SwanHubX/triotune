@@ -170,6 +170,8 @@ uv run triotune sft \
 
 To use your own data, pass a local JSONL file, a Hugging Face dataset ID, or a ModelScope dataset ID prefixed with ms:: to --train-dataset. [Dataset preparation guide](./docs/source_en/guides/datasets.md)
 
+SFT detects image inputs automatically. Run triotune sft --config examples/vision/sft.yaml for the CLI example; see the [image SFT guide](./examples/vision/README.md) for Python usage.
+
 When training completes successfully, Triotune saves one final Train checkpoint with model weights and optimizer state by default. Set checkpoint.save_every to 0 to disable periodic saves, or to a positive integer to save at that update interval.
 
 Use --sampler-enabled true to enable sampler weight export and --sampler-save-steps 0 to export once at successful completion.
