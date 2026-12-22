@@ -48,6 +48,7 @@ Triotune 提供 Python 训练器和命令行配方，支持 sft 、rlvf 、rlhf 
 
 ## 📰 项目动态
 
+- **0.1.8，2026-12-22** 新增原生图像 SFT，支持自动识别图像、共享 processor 解析、预处理输入与图文混合批次，并提供 Qwen4 原生多轮 SFT 模板；兼容 PyTRIO 0.2.13，统一多模态 loss、评分与 token 计量，完善服务限额、采样预算和超时校验。[发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.8)
 - **0.1.7，2026-12-17** 新增单步训练 token 数展示、默认导出最终 sampler 权重，以及通过 Python API 和 CLI 控制 tokenizer 远程自定义代码；改进 PPO 尾批训练、版本化运行产物与检查点续训，并支持从渲染后的协议发现原生工具。[发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.7)
 - **0.1.6，2026-12-16** 新增 GSM8K 和 MMLU 基准评测套件、独立配置 PyTRIO 资源名称的能力，以及按数据集轮数控制训练的功能。 [发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.6)
 - **0.1.5，2026-12-11** 新增 RL 和 AgentRL 训练、推理与评测命令，支持 PPO 和 AgentRL 的异步 rollout 调度、TensorBoard 报告，以及从采样权重启动训练。 [发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.5)
