@@ -418,21 +418,25 @@ def _coerce_dataset_list(value: Any, *, name: str) -> list[DatasetConfig]:
 class MediaConfig:
     """Shared image-source policy; enabling it does not assert model support.
 
+    ``enabled=None`` detects image rows automatically; booleans retain explicit
+    opt-in/opt-out behavior. Remote image access remains opt-in.
+
     CLI file paths are resolved relative to the recipe. Python callers resolve
     relative paths once with ``resolved`` when establishing a prepare context.
     ``processor_model_id`` maps a deployment to separate local tokenizer/processor
     assets when needed. No image resources are opened during config construction.
     """
 
-    enabled: bool = False
+    enabled: bool | None = None
     base_dir: str | None = None
     allow_remote: bool = False
     processor_model_id: str | None = None
 
     def __post_init__(self) -> None:
-        for name in ("enabled", "allow_remote"):
-            if type(getattr(self, name)) is not bool:
-                raise ValueError(f"data.media.{name} must be boolean.")
+        if self.enabled is not None and type(self.enabled) is not bool:
+            raise ValueError("data.media.enabled must be boolean or None (automatic).")
+        if type(self.allow_remote) is not bool:
+            raise ValueError("data.media.allow_remote must be boolean.")
         if self.base_dir is not None and (
             not isinstance(self.base_dir, str) or not self.base_dir.strip()
             or "://" in self.base_dir

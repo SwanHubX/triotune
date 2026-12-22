@@ -25,6 +25,10 @@ RL 和 Agent 训练通过顶层 algorithm 选择算法，例如 grpo、dpo 或 o
 
 训练自动分配运行目录时，--print-config 会显示目录规则；显式 output_dir 默认按运行创建版本目录。eval 和 infer 的输出文件及目录在预览中显示为绝对路径；infer 的 - 表示标准输出。
 
+## 图像输入
+
+SFT 会自动识别 image、image_url 内容块和包含图片的 model_input。普通配置可以省略 media.enabled；设置为 false 可禁用图片。远程图片需要将 data.media.allow_remote 设为 true。本地相对路径按数据文件目录解析，内存数据需要绝对路径或 base_dir。配置预览不会读取图片或加载处理器。
+
 ## 服务能力与请求边界
 
 创建服务客户端后，TrioTune 使用 PyTRIO 的 `get_server_capabilities()` 查询当前工作区可见模型的训练/采样可用性、上下文和已公布容量，并短时缓存结果。只有服务明确报告操作不可用时才会提前拒绝；模型未列出、字段为空、权限不足、查询接口不可用或暂时失败时，能力按未知处理，保留 PyTRIO 的最终校验和结构化错误。自定义模型 ID 不依赖本地模型名表。

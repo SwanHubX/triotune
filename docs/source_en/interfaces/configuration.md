@@ -15,6 +15,10 @@ Pass a YAML file with --config. Start with the [shared training settings](#share
 
 [Inference, evaluation, and Agent probe](#standalone-commands) have their own YAML settings. [CLI flags](./cli.md)
 
+## Image input
+
+SFT automatically detects image, image_url, and image-bearing model_input content. Omit media.enabled for automatic selection; set it to false to disable images. Remote images require data.media.allow_remote to be true. Relative paths use the data file directory, while in-memory rows require an absolute path or base_dir. Config previews do not read images or load processors.
+
 ## Override order
 
 For RL, Agent, and standalone commands, values from the file are applied first, then repeated --set SECTION.KEY=VALUE overrides in order, then explicit CLI flags. SFT accepts YAML or JSON and applies explicit CLI flags after the file.
