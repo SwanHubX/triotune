@@ -73,9 +73,6 @@ def prepare_image_datum(messages, tokenizer, processor):
 
 prepared.model_input and prepared.target_tokens are already shifted and aligned. Submit through PyTRIO TrainingClient.forward_backward with auto_shift=False, then optim_step. The example uses the existing positional input argument without changing the loss input keyword contract.
 
-When resolution fails, `ProcessorResolutionError` lists the model name, attempted SDK/framework sources, missing capabilities, and workspace/deployment/revision, then stops before an image request is submitted. Advanced Python callers can inject a compatible processor or set `data.media.processor_model_id` for an explicitly cached resource. `--print-config` only displays “automatic; resolved only when an image row is prepared”; it does not load a tokenizer, processor, image, or remote resource.
-
-
 The CLI delegates training to the same Trainer: SFT uses prepare_sft and causal_datum; DPO, OPD, and PPO Datum construction uses completion_datum. Direct Python API calls share these preparation and alignment implementations. Public helper support for image inputs does not imply image support throughout every Trainer rollout; capability checks still apply.
 
 ## Build a completion Datum

@@ -25,11 +25,9 @@ RL 和 Agent 训练通过顶层 algorithm 选择算法，例如 grpo、dpo 或 o
 
 训练自动分配运行目录时，--print-config 会显示目录规则；显式 output_dir 默认按运行创建版本目录。eval 和 infer 的输出文件及目录在预览中显示为绝对路径；infer 的 - 表示标准输出。
 
-## 图像输入开关
+## 图像输入
 
-SFT 和共享数据准备入口默认逐行识别 `image` / `image_url` 内容块及含图片的 `model_input`；普通配方可省略 `data.media.enabled`。省略或设为 `null` 表示自动检测，旧配置中的 `true` 保留显式启用和初始化检查，`false` 明确禁止图片。纯文本行继续走原有路径，配置预览不读取图片、加载 processor 或请求远端资源。
-
-远程图片仍需显式设置 `data.media.allow_remote: true`，自动识别不会放开网络访问。本地数据文件中的相对图片路径沿用文件目录；无来源的内存数据需要绝对路径或显式 `base_dir`。自动识别不代表 processor 自动解析已完成；当前仍需可用的原生 processor 资源或高级注入。自动模式首次遇到图片时检查服务图像能力，明确不支持时报错，未知状态保留为未验证。图片 SFT 仍不支持完整状态恢复，自动模式在准备图片行时拒绝相关 checkpoint 配置。
+SFT 会自动识别 image、image_url 内容块和包含图片的 model_input。普通配置可以省略 media.enabled；设置为 false 可禁用图片。远程图片需要将 data.media.allow_remote 设为 true。本地相对路径按数据文件目录解析，内存数据需要绝对路径或 base_dir。配置预览不会读取图片或加载处理器。
 
 ## 服务能力与请求边界
 

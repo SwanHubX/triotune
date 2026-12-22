@@ -15,11 +15,9 @@ Pass a YAML file with --config. Start with the [shared training settings](#share
 
 [Inference, evaluation, and Agent probe](#standalone-commands) have their own YAML settings. [CLI flags](./cli.md)
 
-## Image input selection
+## Image input
 
-SFT and shared dataset preparation detect `image` / `image_url` blocks and image-bearing `model_input` rows automatically. Omit `data.media.enabled` or set it to `null` for automatic selection. Existing `true` settings retain explicit initialization checks; `false` rejects images. Text rows keep their existing path. Config previews do not read images, load processors, or fetch remote resources.
-
-Remote images still require `data.media.allow_remote: true`. Relative image paths use the data file's directory; in-memory rows without a source require absolute paths or an explicit `base_dir`. Detection still requires usable native processor assets or advanced processor injection; automatic processor resolution is a separate implementation step. Automatic mode checks server image capabilities when preparing the first image row, rejects explicit lack of support, and leaves unknown support unverified. Full image SFT state recovery remains unsupported; automatic mode rejects checkpoint recovery settings when preparing image rows.
+SFT automatically detects image, image_url, and image-bearing model_input content. Omit media.enabled for automatic selection; set it to false to disable images. Remote images require data.media.allow_remote to be true. Relative paths use the data file directory, while in-memory rows require an absolute path or base_dir. Config previews do not read images or load processors.
 
 ## Override order
 

@@ -73,9 +73,6 @@ def prepare_image_datum(messages, tokenizer, processor):
 
 prepared.model_input 和 prepared.target_tokens 已右移对齐；后续仍通过 PyTRIO TrainingClient.forward_backward（auto_shift=False）和 optim_step 执行。示例使用现有位置参数，不改变 loss input 的关键字契约。
 
-如果解析失败，`ProcessorResolutionError` 会列出模型名、尝试过的 SDK/内部映射来源、缺失能力和当前 workspace/deployment/revision，并在提交图片请求前停止。高级 Python 调用可以注入兼容 processor，或显式提供 `data.media.processor_model_id` 使用本地缓存资源。`--print-config` 只显示“automatic; resolved only when an image row is prepared”，不会加载 tokenizer、processor、图片或远程资源。
-
-
 CLI 将训练交给同一个 Trainer：SFT 使用 prepare_sft 和 causal_datum；DPO、OPD、PPO 的 Datum 构造使用 completion_datum。直接调用 Python API 使用相同的准备和对齐实现。公共函数支持图文输入不代表各 Trainer 的完整 rollout 均已支持图片，仍以能力检查为准。
 
 ## 构造 completion Datum
