@@ -23,7 +23,11 @@ CASES = (
     (gsm8k_sft, "sft", "gsm8k", SFTConfig, "SFTTrainer", "train"),
 )
 ROOT = gsm8k_dpo.ROOT
-SUPPORTED_PYTRIO_MODELS = {"Qwen/Qwen3.5-4B", "Qwen/Qwen3.8-27B"}
+SUPPORTED_PYTRIO_MODELS = {
+    "Qwen/Qwen3.5-4B",
+    "Qwen/Qwen3.8-27B",
+    "Qwen/" + "Qwen4-35B-A3B",
+}
 MS_SWIFT_PREVIEW_MODEL = "Qwen/" + "Qwen2.5-0.5B-Instruct"
 QWEN4_TOKENIZER_MODEL = "Qwen/" + "Qwen4-35B-A3B"
 EXTERNAL_MODEL_REFERENCES = {
@@ -35,6 +39,12 @@ EXTERNAL_MODEL_REFERENCES = {
     "tests/scripts/qwen4_moe_sft.py": {QWEN4_TOKENIZER_MODEL},
     "tests/test_qwen4_native_tokenizer.py": {QWEN4_TOKENIZER_MODEL},
     "tests/test_media.py": {QWEN4_TOKENIZER_MODEL},
+    # These are deliberate negative scope-matching fixtures, not deployments.
+    "tests/test_processor_resolver.py": {
+        "Qwen/Qwen3.8-27B" + "-fork",
+        QWEN4_TOKENIZER_MODEL + "-custom",
+        QWEN4_TOKENIZER_MODEL + "-fork",
+    },
     "docs/source_cn/guides/datasets.md": {QWEN4_TOKENIZER_MODEL},
     "docs/source_en/guides/datasets.md": {QWEN4_TOKENIZER_MODEL},
     "docs/source_cn/algorithms/sft.md": {QWEN4_TOKENIZER_MODEL},
