@@ -93,8 +93,9 @@ jobs:
           UV_DEFAULT_INDEX: https://pypi.org/simple
         run: |
           uv sync --locked --extra openai-proxy --extra tensorboard
-          # Loss 单元测试需要 torch；CPU wheel 即可，无需 CUDA 或远端训练服务。
-          uv pip install 'torch>=2.3' --index-url https://download.pytorch.org/whl/cpu
+          # 与普通 CI 保持一致，覆盖 loss 和图像处理测试；无需 CUDA 或远端训练服务。
+          uv pip install 'Pillow>=10.0.1' 'transformers>=4.57.3'
+          uv pip install 'torch>=2.3' 'torchvision>=0.18' --index-url https://download.pytorch.org/whl/cpu
 
       - name: Run unit tests
         # 只收集 test_*.py，避免执行 tests/trio_test.py 等需要云端凭据的脚本。
