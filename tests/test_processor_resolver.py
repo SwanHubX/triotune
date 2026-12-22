@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+from test_dataset_processing import Tokenizer as TextTokenizer
 from test_multimodal_prepare import ContractProcessor, ContractTokenizer, Image, png
 from triotune.dataset import prepare_preference, prepare_prompt, prepare_rows, prepare_sft
 from triotune.dataset.processor_resolver import ProcessorResolver
@@ -17,7 +18,7 @@ from triotune.dataset.processor_resolver import ProcessorResolver
 class ResolverBindingTests(unittest.TestCase):
     def setUp(self):
         self.client = Mock(spec=["get_tokenizer", "get_image_processor"])
-        self.tokenizer = ContractTokenizer()
+        self.tokenizer = TextTokenizer()
         self.resolver = ProcessorResolver(self.client, "custom/deployment", self.tokenizer)
 
     def test_text_paths_match_existing_preparation_without_image_initialization(self):

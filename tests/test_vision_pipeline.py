@@ -276,7 +276,7 @@ class ImagePreparePipelineTests(unittest.TestCase):
     def test_masks_truncation_policy_and_limits_fail_with_context(self):
         row = {"messages": messages(png())}
         with self.assertRaisesRegex(ValueError, "Dataset row 8.messages.*media.enabled"):
-            prepare_sft(row, self.tokenizer, row_index=8)
+            prepare_sft(row, self.tokenizer, row_index=8, media={"enabled": False})
         with self.assertRaisesRegex(ValueError, "Dataset row 9.messages.*max_bytes=1"):
             prepare_sft(row, self.tokenizer, row_index=9,
                         media=MediaContext(MediaConfig(enabled=True), self.processor, limits=ImageLimits(max_bytes=1)))
