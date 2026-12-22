@@ -107,7 +107,9 @@ jobs:
           UV_DEFAULT_INDEX: https://pypi.org/simple
         run: |
           uv sync --locked --extra openai-proxy --extra tensorboard
-          uv pip install 'torch>=2.3' --index-url https://download.pytorch.org/whl/cpu
+          # 与发布前验证及普通 CI 保持一致，覆盖 loss 和图像处理测试。
+          uv pip install 'Pillow>=10.0.1' 'transformers>=4.57.3'
+          uv pip install 'torch>=2.3' 'torchvision>=0.18' --index-url https://download.pytorch.org/whl/cpu
 
       - name: Run unit tests
         # PR 创建前已测试过 release HEAD；这里重测 merge SHA，覆盖期间 main 新增提交的组合结果。
