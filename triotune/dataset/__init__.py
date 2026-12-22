@@ -39,6 +39,7 @@ from .processor_resolver import (
     ProcessorAdapterMapping,
     ProcessorAdapterRegistry,
     ProcessorIdentity,
+    ProcessorResolutionError,
     ProcessorResolver,
     register_processor_mapping,
 )
@@ -71,6 +72,7 @@ __all__ = [
     "ProcessorAdapterMapping",
     "ProcessorAdapterRegistry",
     "ProcessorIdentity",
+    "ProcessorResolutionError",
     "ProcessorResolver",
     "PROCESSOR_ADAPTERS",
     "MediaContext",

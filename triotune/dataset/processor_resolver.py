@@ -48,6 +48,33 @@ def register_processor_mapping(mapping: ProcessorAdapterMapping) -> ProcessorAda
     return PROCESSOR_ADAPTERS.register(mapping)
 
 
+class ProcessorResolutionError(ValueError):
+    """Actionable failure raised before an image request is submitted."""
+
+    def __init__(
+        self,
+        model_id: str,
+        *,
+        attempts: tuple[str, ...],
+        missing: tuple[str, ...],
+        identity: ProcessorIdentity,
+    ) -> None:
+        self.model_id = model_id
+        self.attempts = attempts
+        self.missing = missing
+        self.identity = identity
+        attempted = "; ".join(attempts) if attempts else "none"
+        missing_fields = "; ".join(missing) if missing else "unknown processor capability"
+        super().__init__(
+            f"Unable to resolve an image processor for model {model_id!r}. "
+            f"Attempted: {attempted}. Missing or incompatible capabilities: {missing_fields}. "
+            "Provide a compatible Python processor injection or set "
+            "data.media.processor_model_id for an explicitly cached resource. "
+            f"Scope: workspace={identity.workspace_id!r}, "
+            f"deployment={identity.deployment_id!r}, revision={identity.revision!r}."
+        )
+
+
 @dataclass(slots=True)
 class _ResolverContext(MediaContext):
     """Keep resolver-owned contexts from guessing asset repositories."""
@@ -63,7 +90,18 @@ class _ResolverContext(MediaContext):
         if self.processor is not None:
             processor = self.processor
         elif self.config.processor_model_id is not None:
-            processor = MediaContext.get_processor(self, tokenizer)
+            try:
+                processor = MediaContext.get_processor(self, tokenizer)
+            except Exception as error:
+                raise ProcessorResolutionError(
+                    self.model_id,
+                    attempts=(
+                        "explicit data.media.processor_model_id",
+                        "Transformers AutoProcessor.from_pretrained(local_files_only=True)",
+                    ),
+                    missing=(str(error),),
+                    identity=self.resolver.identity,
+                ) from error
         else:
             processor = self.resolver.resolve_processor()
             self.processor = processor
@@ -125,6 +163,8 @@ class ProcessorResolver:
         )
         self._resolution: dict[str, Any] | None = None
         self._sdk_error: str | None = None
+        self._attempts: list[str] = []
+        self._missing: list[str] = []
 
     @property
     def resolution(self) -> dict[str, Any] | None:
@@ -142,17 +182,21 @@ class ProcessorResolver:
         )
 
     def _get_sdk_component(self) -> Any:
+        self._attempts.append("PyTRIO client.get_image_processor()")
         getter = getattr(self.client, "get_image_processor", None)
         if not callable(getter):
             self._sdk_error = "client has no get_image_processor()"
+            self._missing.append(self._sdk_error)
             return None
         try:
             component = getter()
         except Exception as error:
             self._sdk_error = f"get_image_processor failed: {type(error).__name__}: {error}"
+            self._missing.append(self._sdk_error)
             return None
         if component is None:
             self._sdk_error = "get_image_processor returned no component"
+            self._missing.append(self._sdk_error)
             return None
         return component
 
@@ -169,10 +213,12 @@ class ProcessorResolver:
             }
             return component
         if component is not None:
+            self._attempts.append("shared SDK image-component adapter")
             try:
                 adapter = _sdk_component_adapter(component, self.tokenizer)
             except (TypeError, ValueError) as error:
                 self._sdk_error = str(error)
+                self._missing.append(self._sdk_error)
             else:
                 self._resolution = {
                     "source": "sdk.get_image_processor", "adapter": "shared-sdk-component",
@@ -182,15 +228,18 @@ class ProcessorResolver:
                 }
                 return adapter
         mapping = PROCESSOR_ADAPTERS.resolve(self.identity)
+        self._attempts.append("scoped framework processor mapping")
         if mapping is not None:
             try:
                 adapter = mapping.adapter_factory(component, self.tokenizer)
             except Exception as error:
+                self._missing.append(str(error))
                 raise ValueError(
                     f"Processor mapping {mapping.name!r} for model {self.model_id!r} "
                     f"could not adapt the SDK image component: {error}"
                 ) from error
             if not self._complete_processor(adapter):
+                self._missing.append("mapping returned no complete chat/template processor")
                 raise ValueError(f"Processor mapping {mapping.name!r} returned an incomplete processor.")
             self._resolution = {
                 "source": mapping.processor_source, "adapter": mapping.name,
@@ -200,14 +249,13 @@ class ProcessorResolver:
                 "tokenizer_source": mapping.tokenizer_source,
             }
             return adapter
-        attempted = self._sdk_error or "SDK component was unavailable"
-        raise ValueError(
-            f"Unable to resolve an image processor for model {self.model_id!r}. "
-            f"Tried PyTRIO client get_image_processor(): {attempted}. "
-            "No matching framework processor mapping is registered for "
-            f"workspace={self.identity.workspace_id!r}, "
-            f"deployment={self.identity.deployment_id!r}, "
-            f"revision={self.identity.revision!r}."
+        if not mapping:
+            self._missing.append("no scoped framework mapping matched the deployment identity")
+        raise ProcessorResolutionError(
+            self.model_id,
+            attempts=tuple(self._attempts),
+            missing=tuple(dict.fromkeys(self._missing)),
+            identity=self.identity,
         )
 
     def prepare_row(self, row, *, tokenizer, location="Dataset row 0"):
@@ -225,5 +273,6 @@ class ProcessorResolver:
 
 __all__ = [
     "PROCESSOR_ADAPTERS", "ProcessorAdapterMapping", "ProcessorAdapterRegistry",
-    "ProcessorIdentity", "ProcessorResolver", "register_processor_mapping",
+    "ProcessorIdentity", "ProcessorResolutionError", "ProcessorResolver",
+    "register_processor_mapping",
 ]

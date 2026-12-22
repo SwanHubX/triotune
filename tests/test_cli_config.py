@@ -32,6 +32,22 @@ class CLIConfigTests(unittest.TestCase):
             trainer.assert_not_called()
             processor.assert_not_called()
 
+    def test_auto_image_preview_declares_lazy_resolution_without_loading_resources(self):
+        with tempfile.TemporaryDirectory() as directory:
+            recipe = Path(directory) / "auto.yaml"
+            recipe.write_text("model: {name: custom/vision-deployment}\ndata: {media: {}}\n", encoding="utf-8")
+            stdout = io.StringIO()
+            with patch("pytrio.ServiceClient") as service, \
+                 patch("pytrio.TrainingClient.get_image_processor") as processor, \
+                 patch("transformers.AutoProcessor.from_pretrained") as loader, \
+                 contextlib.redirect_stdout(stdout):
+                self.assertEqual(main(["sft", "--config", str(recipe), "--print-config"]), 0)
+            rendered = stdout.getvalue()
+            self.assertIn("_image_processor: automatic; resolved only when an image row is prepared", rendered)
+            service.assert_not_called()
+            processor.assert_not_called()
+            loader.assert_not_called()
+
     def test_media_preview_resolves_paths_without_resources(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -13,7 +13,8 @@ from test_dataset_processing import Tokenizer as TextTokenizer
 from test_multimodal_prepare import ContractProcessor, ContractTokenizer, Image, png
 from triotune.dataset import prepare_preference, prepare_prompt, prepare_rows, prepare_sft
 from triotune.dataset.processor_resolver import (
-    ProcessorAdapterMapping, ProcessorAdapterRegistry, ProcessorIdentity, ProcessorResolver,
+    ProcessorAdapterMapping, ProcessorAdapterRegistry, ProcessorIdentity,
+    ProcessorResolutionError, ProcessorResolver,
 )
 
 
@@ -101,9 +102,22 @@ class ResolverBindingTests(unittest.TestCase):
             workspace_id="workspace-a", deployment_id="deployment-a", revision="rev-a",
         )
 
-        with self.assertRaisesRegex(ValueError, "get_image_processor.*No matching framework.*workspace='workspace-a'.*revision='rev-a'"):
+        with self.assertRaisesRegex(ProcessorResolutionError, "Attempted:.*get_image_processor.*scoped framework.*workspace='workspace-a'.*revision='rev-a'"):
             resolver.resolve_processor()
         self.assertIsNone(resolver.resolution)
+
+    def test_explicit_processor_resource_failure_reports_override_and_model(self):
+        resolver = ProcessorResolver(
+            self.client, "custom/deployment", self.tokenizer,
+            media={"processor_model_id": "cached/processor"},
+        )
+        with patch.dict(sys.modules, {"transformers": SimpleNamespace(
+            AutoProcessor=SimpleNamespace(
+                from_pretrained=Mock(side_effect=OSError("missing cache")),
+            ),
+        )}):
+            with self.assertRaisesRegex(ProcessorResolutionError, "custom/deployment.*processor_model_id"):
+                resolver.context.get_processor(self.tokenizer)
 
     def test_registry_rejects_catch_all_and_duplicate_mapping_names(self):
         with self.assertRaisesRegex(ValueError, "at least one scope"):
