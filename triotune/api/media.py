@@ -1,4 +1,4 @@
-"""Local preflight checks for opt-in image input."""
+"""Local preflight checks for detected or explicitly enabled image input."""
 
 from __future__ import annotations
 

@@ -353,8 +353,8 @@ def _prepare_sft_input(row, *, context, location, max_length, assistant_only_los
             f"{location}: model_input must be a PreparedInput or SDK ModelInput, "
             "not serialized data or token IDs."
         )
-    if value.image_spans and not context.config.enabled:
-        raise ValueError(f"{location}: image model_input requires media.enabled=True.")
+    if value.image_spans and context.config.enabled is False:
+        raise ValueError(f"{location}: image model_input is disabled by media.enabled=False.")
     if len(value) < 2:
         raise ValueError(f"{location}: full model_input must contain at least two positions.")
     if any(end == len(value) for _, end in value.image_spans):
