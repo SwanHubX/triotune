@@ -1,7 +1,8 @@
 # Image training verified with PyTRIO 0.2.13 on 2026-12-21.
 model:
-  name: Qwen/Qwen3.5-4B
+  name: Qwen/Qwen4-35B-A3B
   lora_rank: 8
+  trust_remote_code: true
 training:
   batch_size: 1
   max_steps: 1
@@ -30,7 +31,9 @@ evaluation:
 checkpoint:
   save_every: 0
   sampler:
-    enabled: false
+    enabled: true
+    save_every: 0
+    ttl_seconds: null
 reporting:
   report_to: null
   logging_steps: 1

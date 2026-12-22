@@ -12,7 +12,7 @@ and final answers are used as completions and included in the loss.
 | --- | --- |
 | gsm8k_sft_args.yaml | Complete training configuration |
 | gsm8k_sft.py | Python API entry point |
-| run_cli.sh | triotune sft CLI entry point |
+| run.sh | Python SFT entry point |
 | baseline.yaml | Minimal baseline configuration without a dataset source |
 | samples/tiny_prompt_completion.jsonl | Three prompt/completion sample rows |
 
@@ -54,23 +54,17 @@ and an available training service.
 
 ## CLI Usage
 
-Run from the repository root:
+Run the CLI directly from the repository root:
 
 ```bash
-bash examples/sft/run_cli.sh
+triotune sft --config examples/sft/gsm8k_sft_args.yaml
 ```
 
 Command-line options override the corresponding YAML values. For example:
 
 ```bash
-bash examples/sft/run_cli.sh --max-steps 10 --dataset-max-examples 40
-```
-
-The script is equivalent to the following command and forwards any additional
-arguments to the CLI:
-
-```bash
-triotune sft --config examples/sft/gsm8k_sft_args.yaml
+triotune sft --config examples/sft/gsm8k_sft_args.yaml \
+  --max-steps 10 --dataset-max-examples 40
 ```
 
 The referenced YAML enables `checkpoint.sampler` so inference weights are
@@ -86,13 +80,13 @@ overrides. This command does not create a PyTRIO client or submit training
 requests:
 
 ```bash
-bash examples/sft/run_cli.sh --print-config
+triotune sft --config examples/sft/gsm8k_sft_args.yaml --print-config
 ```
 
 With access to a PyTRIO training service, run a single-step smoke test:
 
 ```bash
-bash examples/sft/run_cli.sh \
+triotune sft --config examples/sft/gsm8k_sft_args.yaml \
   --max-steps 1 \
   --dataset-max-examples 2 \
   --eval-max-examples 2 \
@@ -111,7 +105,7 @@ To keep stdout available for scripts while also saving the complete final
 remain on stderr, and the parent directory is created when needed:
 
 ```bash
-bash examples/sft/run_cli.sh \
+triotune sft --config examples/sft/gsm8k_sft_args.yaml \
   --result-path output/gsm8k-sft/train_results.json
 ```
 
@@ -122,11 +116,10 @@ current working directory.
 
 ## Python API Usage
 
-The Python entry point remains available:
+Run the Python entry point through `run.sh`:
 
 ```bash
-uv run python examples/sft/gsm8k_sft.py \
-  --config examples/sft/gsm8k_sft_args.yaml
+bash examples/sft/run.sh
 ```
 
 See the [SFT documentation](../../docs/source_en/algorithms/sft.md) for configuration

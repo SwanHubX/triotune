@@ -8,16 +8,23 @@ from pathlib import Path
 
 
 def make_rows():
-    """Return fresh rows with image paths relative to the data root."""
+    """Return fresh rows covering local ``image`` and ``image_url`` paths."""
     return [
         {
             "prompt": [{"role": "user", "content": [
-                {"type": "image", "image": f"./images/{color}.png"},
-                {"type": "text", "text": "图片是什么颜色？"},
+                {"type": "image", "image": "./images/red.png"},
+                {"type": "text", "text": "第一张图片是什么颜色？"},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "./images/blue.png"},
+                },
+                {"type": "text", "text": "第二张图片是什么颜色？"},
             ]}],
-            "completion": [{"role": "assistant", "content": answer}],
+            "completion": [{
+                "role": "assistant",
+                "content": "第一张红色，第二张蓝色。",
+            }],
         }
-        for color, answer in (("red", "红色。"), ("blue", "蓝色。"))
     ]
 
 
