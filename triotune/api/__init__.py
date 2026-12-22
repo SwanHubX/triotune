@@ -86,6 +86,9 @@ from ..dataset import (
     MediaContext,
     PreferenceExample,
     PreparedInput,
+    ProcessorAdapterMapping,
+    ProcessorAdapterRegistry,
+    ProcessorResolver,
     PromptExample,
     SupervisedExample,
     get_prepared_input,
@@ -93,6 +96,7 @@ from ..dataset import (
     prepare_prompt,
     prepare_rows,
     prepare_sft,
+    register_processor_mapping,
 )
 from ..utils.datums import (
     causal_datum,

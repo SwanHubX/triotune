@@ -73,7 +73,6 @@ def prepare_image_datum(messages, tokenizer, processor):
 
 prepared.model_input and prepared.target_tokens are already shifted and aligned. Submit through PyTRIO TrainingClient.forward_backward with auto_shift=False, then optim_step. The example uses the existing positional input argument without changing the loss input keyword contract.
 
-Internal integrations can bind an existing client tokenizer with `triotune.dataset.processor_resolver.ProcessorResolver(client, model_id, tokenizer, processor=processor)`, then pass `resolver=resolver` to `prepare_prompt`, `prepare_sft`, `prepare_preference`, or `prepare_rows`. Configure media policy on the resolver rather than also passing `media` / `processor` to prepare. Reuse the resolver across training and validation sources; each file retains its image path base, and text rows do not load image components. This stage provides the shared entry point and explicit processor / cached asset overrides only. SDK adaptation, deployment mappings, and automatic Trainer/CLI wiring remain pending, so model-name-only image resolution is not implemented yet.
 
 The CLI delegates training to the same Trainer: SFT uses prepare_sft and causal_datum; DPO, OPD, and PPO Datum construction uses completion_datum. Direct Python API calls share these preparation and alignment implementations. Public helper support for image inputs does not imply image support throughout every Trainer rollout; capability checks still apply.
 

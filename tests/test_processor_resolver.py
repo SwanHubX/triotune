@@ -56,6 +56,53 @@ class ResolverBindingTests(unittest.TestCase):
                 self.resolver.context.get_processor(self.tokenizer)
         self.client.get_tokenizer.assert_not_called()
 
+    def test_sdk_image_processor_is_preferred_and_reuses_client_tokenizer(self):
+        component = ContractProcessor(self.tokenizer, [3])
+        self.client.get_image_processor.return_value = component
+        resolver = ProcessorResolver(self.client, "custom/deployment", self.tokenizer)
+
+        resolved = resolver.resolve_processor()
+
+        self.assertIs(resolved, component)
+        self.client.get_image_processor.assert_called_once_with()
+        self.assertEqual(resolver.resolution["source"], "sdk.get_image_processor")
+        self.assertEqual(resolver.resolution["adapter"], "native")
+        self.assertIs(resolved.tokenizer, self.tokenizer)
+
+    def test_qwen4_mapping_adapts_sdk_component_with_model_scoped_metadata(self):
+        qwen4_model = "Qwen/" + "Qwen4-35B-A3B"
+        component = SimpleNamespace(
+            image_token="<|image_pad|>",
+            get_num_image_tokens=lambda *, image_sizes: {"num_image_tokens": [4]},
+        )
+        tokenizer = ContractTokenizer()
+        tokenizer.image_token = "<|image_pad|>"
+        client = SimpleNamespace(
+            get_image_processor=lambda: component,
+            workspace_cuid="workspace-a",
+            deployment_id=qwen4_model,
+        )
+        resolver = ProcessorResolver(client, qwen4_model, tokenizer)
+
+        resolved = resolver.resolve_processor()
+
+        self.assertIs(resolved.tokenizer, tokenizer)
+        self.assertEqual(resolver.resolution["mapping"], "qwen4-moe-sdk-image-component")
+        self.assertEqual(resolver.resolution["template"], "qwen4_moe")
+        self.assertEqual(resolver.identity["workspace_id"], "workspace-a")
+        self.assertEqual(resolver.identity["deployment_id"], qwen4_model)
+
+    def test_incomplete_sdk_component_reports_attempted_sources_and_scope(self):
+        self.client.get_image_processor.return_value = SimpleNamespace(image_token="<image>")
+        resolver = ProcessorResolver(
+            self.client, "custom/deployment", self.tokenizer,
+            workspace_id="workspace-a", deployment_id="deployment-a", revision="rev-a",
+        )
+
+        with self.assertRaisesRegex(ValueError, "get_image_processor.*No matching framework.*workspace='workspace-a'.*revision='rev-a'"):
+            resolver.resolve_processor()
+        self.assertIsNone(resolver.resolution)
+
 
 @unittest.skipIf(Image is None, "Install triotune[vision].")
 class ResolverImageTests(unittest.TestCase):

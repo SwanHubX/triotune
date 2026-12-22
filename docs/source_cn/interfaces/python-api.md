@@ -73,7 +73,6 @@ def prepare_image_datum(messages, tokenizer, processor):
 
 prepared.model_input 和 prepared.target_tokens 已右移对齐；后续仍通过 PyTRIO TrainingClient.forward_backward（auto_shift=False）和 optim_step 执行。示例使用现有位置参数，不改变 loss input 的关键字契约。
 
-内部接入可用 `triotune.dataset.processor_resolver.ProcessorResolver(client, model_id, tokenizer, processor=processor)` 绑定已有 client tokenizer，再向 `prepare_prompt`、`prepare_sft`、`prepare_preference` 或 `prepare_rows` 传入 `resolver=resolver`。不要同时传入 `media` / `processor`；相关策略在 resolver 构造时统一指定。同一 resolver 可准备训练和验证数据，文件各自保留图片路径基准，文本行不加载图像组件。当前阶段仅提供共享入口及显式 processor / 缓存资源覆盖；SDK 自动适配、部署映射及 Trainer/CLI 自动接线仍待后续实现，此接口尚未完成仅凭模型名的图文自动解析。
 
 CLI 将训练交给同一个 Trainer：SFT 使用 prepare_sft 和 causal_datum；DPO、OPD、PPO 的 Datum 构造使用 completion_datum。直接调用 Python API 使用相同的准备和对齐实现。公共函数支持图文输入不代表各 Trainer 的完整 rollout 均已支持图片，仍以能力检查为准。
 
