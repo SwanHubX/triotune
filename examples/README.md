@@ -9,6 +9,7 @@ The environment-specific README files are currently maintained in English. The d
 | Task | Recipe | Guide |
 | --- | --- | --- |
 | First SFT run | [Tiny dataset and CLI](./sft/README.md) | [SFT quickstart](../docs/source_en/get-started/quickstart.md) |
+| Local image SFT | [Data generation and CLI/Python examples (中文)](./vision/README.md) | [Minimal recipe](./vision/sft.yaml) |
 | GSM8K PPO | [Script and YAML](./ppo/gsm8k_ppo.py) | [PPO-family algorithms](../docs/source_en/algorithms/ppo-family.md) |
 | GSM8K GRPO | [Script and YAML](./grpo/gsm8k_grpo.py) | [GRPO guide](../docs/source_en/algorithms/grpo.md) |
 | GSM8K DPO | [Script and YAML](./dpo/gsm8k_dpo.py) | [DPO guide](../docs/source_en/algorithms/dpo.md) |

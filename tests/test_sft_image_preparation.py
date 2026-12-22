@@ -143,6 +143,23 @@ class SFTImagePreparationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "exceeds max_length"):
             self.trainer(image_lengths=(1,), max_length=len(initial.input) - 1)._prepare_datums([row])
 
+    def test_mixed_image_and_text_batch_preserves_each_input_kind(self):
+        image_row = {"prompt": self.prompt, "completion": self.completion}
+        text_row = {"text": "plain text"}
+        trainer = self.trainer(image_lengths=(2,), completion_only_loss=False)
+        examples, datums = trainer._prepare_datums([image_row, text_row])
+
+        self.assertEqual(len(examples), 2)
+        self.assertTrue(datums[0].model_input.has_images)
+        self.assertFalse(datums[1].model_input.has_images)
+        image_chunks = [chunk for chunk in datums[0].model_input.chunks if chunk.type == "image"]
+        self.assertEqual(len(image_chunks), 1)
+        self.assertEqual(image_chunks[0].data, self.image)
+        self.assertEqual(
+            [token for token in datums[1].loss_fn_inputs["target_tokens"].data if token != -100],
+            [token for token in examples[1].target_tokens if token != -100],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
