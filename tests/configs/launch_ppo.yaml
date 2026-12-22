@@ -1,0 +1,45 @@
+model:
+  name: Qwen/Qwen3.5-4B
+  lora_rank: 8
+data:
+  train_dataset: [../data/launch-rl.jsonl]
+  valid_dataset: [../data/launch-rl.jsonl]
+  default_hub: huggingface
+training:
+  batch_size: 1
+  max_steps: 2
+  seed: 42
+optimizer:
+  learning_rate: 0.00004
+rollout:
+  num_generations: 2
+  max_tokens: 128
+  temperature: 1.0
+  top_p: 1.0
+  prompt_key: messages
+  chat_template_kwargs:
+    enable_thinking: false
+actor:
+  kl_ctl: 0.0
+critic:
+  enabled: true
+  lora_rank: 8
+  optimizer:
+    learning_rate: 0.00004
+evaluation:
+  before_train: false
+  after_train: true
+  steps: 1
+  batch_size: 1
+checkpoint:
+  save_every: 1
+  sampler:
+    enabled: true
+    save_every: 1
+    ttl_seconds: null
+reporting:
+  report_to: null
+  project: triotune-launch-smoke
+  run_name: ppo
+output:
+  output_dir: ../../output/launch-smoke/ppo

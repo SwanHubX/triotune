@@ -1,0 +1,86 @@
+output_dir: ../../output/gigpo-launch-smoke
+algorithm: gigpo
+data:
+  repo_id: YWZBrandon/webshop-data
+  revision: ce990fff5aee388db2706f07820c578ab68e0453
+  local_files_only: true
+  split_protocol: official
+  seed: 42
+  eval_limit: 8
+environment:
+  source_dir: ../../.cache/webshop
+  seed: 42
+trainer:
+  model:
+    name: Qwen/Qwen3.5-4B
+    lora_rank: 8
+  training:
+    epochs: 1
+    batch_size: 1
+    max_steps: 2
+    seed: 42
+  rollout:
+    num_generations: 2
+    max_tokens: 1024
+    temperature: 1.0
+    top_p: 1.0
+    chat_template_kwargs:
+      enable_thinking: false
+  actor:
+    reward_norm: null
+    adv_norm: null
+    gae_timestep_unit: turn
+    kl_ctl: 0.0
+    reference_kl_coef: 0.01
+    loss_backend: custom
+    dynamic_sampling: false
+  optimizer:
+    learning_rate: 0.000001
+  evaluation:
+    before_train: false
+    after_train: true
+    steps: 1
+    batch_size: 1
+  checkpoint:
+    save_every: 1
+    sampler:
+      enabled: true
+      save_every: 1
+      ttl_seconds: null
+  reporting:
+    report_to: null
+    log_dir: ../../output/gigpo-launch-smoke/metrics
+agent:
+  parser: strict_json
+  renderer: token_append
+  advertise_tools: false
+  template_kwargs:
+    enable_thinking: false
+  export_mode: concat
+  async_rollouts: false
+  max_concurrency: 1
+  on_system_failure: raise
+  limits:
+    max_turns: 3
+    max_tokens_per_turn: 128
+    max_generated_tokens: 384
+    max_context_tokens: 4096
+    sampling_timeout: 120
+    tool_timeout: 60
+    episode_timeout: 300
+  retry:
+    max_attempts: 1
+    retry_tools: false
+  evaluation:
+    num_generations: 1
+    seed: 1729
+    pass_ks: [1]
+gigpo:
+  step_advantage_weight: 1.0
+  discount: 0.95
+  mode: mean_norm
+  enable_similarity: false
+  episode_statistic_weighting: trajectory
+reward:
+  mode: sparse
+  success_reward: 10.0

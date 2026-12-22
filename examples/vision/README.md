@@ -60,3 +60,20 @@ rows directly to `SFTTrainer` and prints the Train checkpoint and sampler
 weight URIs on success. If the processor resources do not match the deployment
 ID, set `data.media.processor_model_id` in `sft.yaml` to the local processor
 resource.
+
+For `Qwen/Qwen3.8-27B`, an SDK image processor exposing only
+`get_number_of_image_patches()` is adapted using its native patch count divided
+by its configured `merge_size ** 2`. This mapping is scoped to that model and
+reuses the SDK processor and training client's tokenizer. Processor resolution
+errors retain the dataset row location, attempted sources, and missing
+capabilities.
+
+默认按精确模型 ID 直接选择 SDK 组件适配器：Qwen3.5-4B 的普通和
+`:peft:256k` 部署、Qwen3.8-27B、Qwen4-35B-A3B 使用各自的专用类。
+三个 Qwen 适配器都支持 SDK 的原生 patch 计数接口和 merge 配置。
+选中的适配器不兼容时直接报错，不回退到通用类。Qwen4 对话模板需要另外配置
+`data.template_name: qwen4_moe`。详见[图片数据处理说明](../../docs/source_cn/guides/datasets.md)。
+
+2026-12-22 使用 PyTRIO 0.2.13、LoRA rank 8，对 Qwen/Qwen3.5-4B 和
+Qwen/Qwen4-35B-A3B 分别完成一次真实图像 SFT 更新、评估和 checkpoint 保存。
+验证设置为 `--max-steps 1 --sampler-enabled false --save-steps 0`。

@@ -13,6 +13,8 @@ workflow:
 agent:
   parser: strict_json
   renderer: token_append
+  template_kwargs:
+    enable_thinking: false
   max_concurrency: 4
   limits:
     max_turns: 20

@@ -179,7 +179,13 @@ def render_images(
     try:
         native = context.get_processor(tokenizer)
     except (ValueError, TypeError, ImportError) as error:
-        raise type(error)(f"{location}: {error}") from None
+        # Custom exceptions may require more than a message in __init__.
+        # Keep the original instance, diagnostic attributes and traceback.
+        message = f"{location}: {error}"
+        error.args = (message, *error.args[1:])
+        if isinstance(error, ImportError):
+            error.msg = message
+        raise
     from PIL import Image
     from pytrio.types import EncodedTextChunk, ImageChunk, ModelInput
 

@@ -11,8 +11,12 @@ training:
 rollout:
   num_generations: 2
   max_tokens: 1024
+  chat_template_kwargs:
+    enable_thinking: false
 agent:
   async_rollouts: true
+  template_kwargs:
+    enable_thinking: false
   max_concurrency: 4
   limits:
     max_turns: 6
