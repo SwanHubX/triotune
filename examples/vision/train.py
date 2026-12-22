@@ -26,6 +26,8 @@ async def train(config: SFTConfig, data_dir: Path | None = None) -> None:
     try:
         state = await trainer.train()
         print(f"Completed {state.global_step} updates")
+        print(f"Train checkpoint: {state.checkpoint_path or 'not saved'}")
+        print(f"Sampler weights: {state.sampler_checkpoint_path or 'not exported'}")
     finally:
         await trainer.close()
 

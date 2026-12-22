@@ -201,35 +201,18 @@ class ProcessorResolver:
         return component
 
     def resolve_processor(self) -> Any:
-        """Resolve once, preferring SDK and then the scoped internal mapping."""
+        """Select a scoped adapter directly; use the SDK default for other models."""
         if self._resolution is not None and self.context.processor is not None:
             return self.context.processor
-        component = self._get_sdk_component()
-        if component is not None and self._complete_processor(component):
-            self._resolution = {
-                "source": "sdk.get_image_processor", "adapter": "native", "mapping": None,
-                "model_id": self.model_id, "revision": self.identity.revision or "unknown",
-                "template": "native",
-            }
-            return component
-        if component is not None:
-            self._attempts.append("shared SDK image-component adapter")
-            try:
-                adapter = _sdk_component_adapter(component, self.tokenizer)
-            except (TypeError, ValueError) as error:
-                self._sdk_error = str(error)
-                self._missing.append(self._sdk_error)
-            else:
-                self._resolution = {
-                    "source": "sdk.get_image_processor", "adapter": "shared-sdk-component",
-                    "mapping": None, "model_id": self.model_id,
-                    "revision": self.identity.revision or "unknown",
-                    "template": "tokenizer.chat_template",
-                }
-                return adapter
         mapping = PROCESSOR_ADAPTERS.resolve(self.identity)
-        self._attempts.append("scoped framework processor mapping")
+        component = self._get_sdk_component()
         if mapping is not None:
+            self._attempts.append(f"scoped framework processor mapping: {mapping.name}")
+            if component is None:
+                raise ValueError(
+                    f"Processor mapping {mapping.name!r} for model {self.model_id!r} "
+                    f"could not obtain the SDK image component: {self._sdk_error}"
+                )
             try:
                 adapter = mapping.adapter_factory(component, self.tokenizer)
             except Exception as error:
@@ -248,9 +231,34 @@ class ProcessorResolver:
                 "template": mapping.template_name or "unknown",
                 "tokenizer_source": mapping.tokenizer_source,
             }
+            self.context.processor = adapter
             return adapter
-        if not mapping:
-            self._missing.append("no scoped framework mapping matched the deployment identity")
+        if component is not None and self._complete_processor(component):
+            self._resolution = {
+                "source": "sdk.get_image_processor", "adapter": "native", "mapping": None,
+                "model_id": self.model_id, "revision": self.identity.revision or "unknown",
+                "template": "native",
+            }
+            self.context.processor = component
+            return component
+        if component is not None:
+            self._attempts.append("shared SDK image-component adapter")
+            try:
+                adapter = _sdk_component_adapter(component, self.tokenizer)
+            except (TypeError, ValueError) as error:
+                self._sdk_error = str(error)
+                self._missing.append(self._sdk_error)
+            else:
+                self._resolution = {
+                    "source": "sdk.get_image_processor", "adapter": "shared-sdk-component",
+                    "mapping": None, "model_id": self.model_id,
+                    "revision": self.identity.revision or "unknown",
+                    "template": "tokenizer.chat_template",
+                }
+                self.context.processor = adapter
+                return adapter
+        self._attempts.append("scoped framework processor mapping")
+        self._missing.append("no scoped framework mapping matched the deployment identity")
         raise ProcessorResolutionError(
             self.model_id,
             attempts=tuple(self._attempts),

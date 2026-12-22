@@ -124,13 +124,16 @@ class _SDKImageProcessorAdapter:
             raise ValueError("SDK image processor and client tokenizer expose no image marker.")
         if not callable(getattr(tokenizer, "apply_chat_template", None)):
             raise ValueError("SDK image processor needs the client tokenizer chat-template adapter.")
-        estimator = (
-            getattr(component, "_get_num_multimodal_tokens", None)
-            or getattr(component, "get_num_multimodal_tokens", None)
-        )
+        estimator = self._resolve_estimator(component)
         if not callable(estimator):
             raise ValueError("SDK image processor exposes no image token length estimator.")
         self._estimator = estimator
+
+    def _resolve_estimator(self, component: Any):
+        return (
+            getattr(component, "_get_num_multimodal_tokens", None)
+            or getattr(component, "get_num_multimodal_tokens", None)
+        )
 
     def apply_chat_template(
         self, messages, *, tokenize=True, return_dict=False,
@@ -156,40 +159,99 @@ class _SDKImageProcessorAdapter:
         return self._estimator(image_sizes=image_sizes)
 
 
-class _Qwen4SDKImageProcessorAdapter(_SDKImageProcessorAdapter):
-    """Qwen4 adapter accepting its native estimator method aliases."""
+class _QwenSDKImageProcessorAdapter(_SDKImageProcessorAdapter):
+    """Use Qwen's native patch estimator and spatial merge configuration."""
 
-    def __init__(self, component: Any, tokenizer: Any) -> None:
-        self.component = component
-        self.tokenizer = tokenizer
-        self.image_token = getattr(component, "image_token", None) or getattr(tokenizer, "image_token", None)
-        self.chat_template = getattr(tokenizer, "chat_template", None)
-        if not isinstance(self.image_token, str) or not self.image_token:
-            raise ValueError("Qwen4 adapter has no native image marker.")
-        if not callable(getattr(tokenizer, "apply_chat_template", None)):
-            raise ValueError("Qwen4 adapter needs the client tokenizer chat-template adapter.")
+    model_name = "Qwen"
+
+    def _resolve_estimator(self, component: Any):
+        estimator = super()._resolve_estimator(component)
+        if callable(estimator):
+            return estimator
+        patches = getattr(component, "get_number_of_image_patches", None)
+        merge_size = getattr(component, "merge_size", None)
+        if not callable(patches) or type(merge_size) is not int or merge_size <= 0:
+            raise ValueError(
+                f"{self.model_name} SDK image processor needs get_number_of_image_patches() "
+                "and a positive integer merge_size."
+            )
+
+        def estimate(*, image_sizes):
+            counts = []
+            for height, width in image_sizes:
+                count = patches(height, width)
+                if type(count) is not int or count <= 0 or count % merge_size**2:
+                    raise ValueError(
+                        f"{self.model_name} native image patch count must be positive "
+                        "and divisible by merge_size**2."
+                    )
+                counts.append(count // merge_size**2)
+            return {"num_image_tokens": counts}
+
+        return estimate
+
+
+class _Qwen35SDKImageProcessorAdapter(_QwenSDKImageProcessorAdapter):
+    """Adapt the Qwen3.5 SDK image component."""
+
+    model_name = "Qwen3.5"
+
+
+class _Qwen38SDKImageProcessorAdapter(_QwenSDKImageProcessorAdapter):
+    """Adapt the Qwen3.8 SDK image component."""
+
+    model_name = "Qwen3.8"
+
+
+class _Qwen4SDKImageProcessorAdapter(_QwenSDKImageProcessorAdapter):
+    """Adapt Qwen4 patch sizing and its native estimator method aliases."""
+
+    model_name = "Qwen4"
+
+    def _resolve_estimator(self, component: Any):
         estimator = next((getattr(component, name, None) for name in (
             "_get_num_multimodal_tokens", "get_num_multimodal_tokens", "get_num_image_tokens",
         ) if callable(getattr(component, name, None))), None)
-        if estimator is None:
-            raise ValueError("Qwen4 SDK image processor exposes no image token length estimator.")
-        self._estimator = estimator
+        if estimator is not None:
+            return estimator
+        return super()._resolve_estimator(component)
 
 
 def _sdk_component_adapter(component: Any, tokenizer: Any) -> Any:
     return _SDKImageProcessorAdapter(component, tokenizer)
 
 
+def _qwen35_component_adapter(component: Any, tokenizer: Any) -> Any:
+    return _Qwen35SDKImageProcessorAdapter(component, tokenizer)
+
+
 def _qwen4_component_adapter(component: Any, tokenizer: Any) -> Any:
     return _Qwen4SDKImageProcessorAdapter(component, tokenizer)
 
 
+def _qwen38_component_adapter(component: Any, tokenizer: Any) -> Any:
+    return _Qwen38SDKImageProcessorAdapter(component, tokenizer)
+
+
 BUILTIN_PROCESSOR_MAPPINGS = (
+    ProcessorAdapterMapping(
+        name="qwen35-sdk-image-component",
+        adapter_factory=_qwen35_component_adapter,
+        model_ids=("qwen/qwen3.5-4b", "qwen/qwen3.5-4b:peft:256k"),
+        template_name="tokenizer.chat_template",
+    ),
+    ProcessorAdapterMapping(
+        name="qwen38-sdk-image-component",
+        adapter_factory=_qwen38_component_adapter,
+        model_ids=("qwen/qwen3.8-27b",),
+        processor_source="sdk.get_image_processor",
+        tokenizer_source="client.tokenizer",
+        template_name="tokenizer.chat_template",
+    ),
     ProcessorAdapterMapping(
         name="qwen4-moe-sdk-image-component",
         adapter_factory=_qwen4_component_adapter,
         model_ids=("qwen/qwen4-35b-a3b",),
-        deployment_ids=("qwen/qwen4-35b-a3b",),
         processor_source="sdk.get_image_processor",
         tokenizer_source="client.tokenizer",
         template_name="qwen4_moe",

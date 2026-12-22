@@ -1,38 +1,79 @@
-# 本地图片 SFT 最小示例
+# Image SFT Example
 
-使用本地纯色图片进行 prompt/completion 训练，仅监督颜色回答。
+This example trains on two generated local images using both supported content
+forms. Install the vision dependencies, configure PyTRIO credentials, and set
+`model.name` in `sft.yaml` to a deployment confirmed to support image training.
+Run the commands below from the repository root.
 
-先配置 PyTRIO 凭据，将 sft.yaml 中的 model.name 设为部署中已确认支持图像训练的模型 ID。
-以下命令从仓库根目录运行：
+## Data Format
+
+The user prompt contains an `image` path and an `image_url` path in sequence;
+the assistant completion describes both images. The accepted `image_url` forms
+are shown here:
+
+```json
+{"type":"image","image":"./images/red.png"}
+{"type":"image_url","image_url":{"url":"./images/blue.png"}}
+```
+
+Both paths are local and relative to `data.media.base_dir`. Remote image loading
+is disabled. The data generator writes the images and train/validation JSONL:
 
 ```bash
 python -m pip install -e '.[vision]'
 python examples/vision/generate_data.py
-
-# 配置预览
-triotune sft --config examples/vision/sft.yaml --print-config
-
-# CLI 训练
-triotune sft --config examples/vision/sft.yaml
-
-# Python 训练
-python examples/vision/train.py --config examples/vision/sft.yaml
 ```
 
-配置预览不读取图片或发起训练，可在生成数据前运行。SFT 自动识别图片并解析
-processor；本例的两种训练方式各运行一步，batch_size=1、max_steps=1。
+## CLI Smoke Test
 
-生成数据位于 examples/vision/generated/。JSONL 中的图片路径相对数据文件，
-YAML 中的数据和输出路径相对配置文件。valid 重用一条训练样例，仅用于检查评估流程。
+Preview the config without creating a PyTRIO client or submitting requests:
 
-Python 直接传入内存 rows，通过 data.media.base_dir 指定图片目录，
-相对路径以 YAML 所在目录为基准，并在 finally 中执行 await trainer.close()。
+```bash
+triotune sft --config examples/vision/sft.yaml --print-config
+```
 
-自定义生成目录时，生成脚本使用 --output-dir，Python 使用 --data-dir，
-CLI 使用 --train-dataset 和 --valid-dataset 指向对应 JSONL。
+With access to an image-capable PyTRIO training service, run the one-step
+training and forward-only validation:
 
-更换模型时，替换 sft.yaml 中的 model.name。processor 资源与部署 ID 不同时，
-可设置 data.media.processor_model_id 指向本地缓存资源。
+```bash
+triotune sft \
+  --config examples/vision/sft.yaml \
+  --output-format json
+```
 
-已验证：2026-12-21，PyTRIO 0.2.13，模型 Qwen/Qwen3.5-4B；
-CLI 与 Python 均完成一次训练更新、评估和 checkpoint 保存。
+The config sets `batch_size: 1` and `max_steps: 1`. Training saves a Train
+checkpoint and exports sampler weights after successful completion; both URIs
+appear in the CLI JSON result. Validation reuses one training row to exercise
+the forward path. SFT detects image inputs automatically and resolves the
+processor for the selected deployment.
+
+## Python SFTTrainer
+
+Run the same one-step training and validation through `SFTTrainer`:
+
+```bash
+bash examples/vision/run.sh
+```
+
+The script regenerates the local images first. The Python entry point passes
+rows directly to `SFTTrainer` and prints the Train checkpoint and sampler
+weight URIs on success. If the processor resources do not match the deployment
+ID, set `data.media.processor_model_id` in `sft.yaml` to the local processor
+resource.
+
+For `Qwen/Qwen3.8-27B`, an SDK image processor exposing only
+`get_number_of_image_patches()` is adapted using its native patch count divided
+by its configured `merge_size ** 2`. This mapping is scoped to that model and
+reuses the SDK processor and training client's tokenizer. Processor resolution
+errors retain the dataset row location, attempted sources, and missing
+capabilities.
+
+默认按精确模型 ID 直接选择 SDK 组件适配器：Qwen3.5-4B 的普通和
+`:peft:256k` 部署、Qwen3.8-27B、Qwen4-35B-A3B 使用各自的专用类。
+三个 Qwen 适配器都支持 SDK 的原生 patch 计数接口和 merge 配置。
+选中的适配器不兼容时直接报错，不回退到通用类。Qwen4 对话模板需要另外配置
+`data.template_name: qwen4_moe`。详见[图片数据处理说明](../../docs/source_cn/guides/datasets.md)。
+
+2026-12-22 使用 PyTRIO 0.2.13、LoRA rank 8，对 Qwen/Qwen3.5-4B 和
+Qwen/Qwen4-35B-A3B 分别完成一次真实图像 SFT 更新、评估和 checkpoint 保存。
+验证设置为 `--max-steps 1 --sampler-enabled false --save-steps 0`。

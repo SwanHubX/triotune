@@ -28,7 +28,9 @@ evaluation:
 checkpoint:
   save_every: 0
   sampler:
-    enabled: false
+    enabled: true
+    save_every: 0
+    ttl_seconds: null
 reporting:
   report_to: null
   logging_steps: 1

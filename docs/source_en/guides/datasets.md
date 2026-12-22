@@ -316,12 +316,30 @@ or answers automatically.
 Each local data file supplies its own image directory. Memory rows require
 media.base_dir or absolute paths. Sources include paths, bytes, PIL, HF path/bytes
 objects, data URLs, and explicitly enabled HTTP(S).
-The trainer resolves a local Transformers-compatible processor from the tokenizer
-asset ID selected by PyTRIO Control (then from tokenizer `name_or_path`). It never
-treats a deployment alias, such as one ending in `:peft:256k`, as a repository ID.
-Set `data.media.processor_model_id` for a separate Transformers-compatible asset;
-inject a native ModelScope processor through the Python trainer's `processor=`
-argument. Preparation reports an error when no usable mapping is available.
+On the first image row, the trainer selects an adapter by exact model ID, then
+obtains the SDK component once through `client.get_image_processor()` and reuses
+the client's existing tokenizer.
+
+| Model ID | SDK component adapter |
+| --- | --- |
+| `Qwen/Qwen3.5-4B`, `Qwen/Qwen3.5-4B:peft:256k` | `_Qwen35SDKImageProcessorAdapter` |
+| `Qwen/Qwen3.8-27B` | `_Qwen38SDKImageProcessorAdapter` |
+| `Qwen/Qwen4-35B-A3B` | `_Qwen4SDKImageProcessorAdapter` |
+
+ID matching ignores case and surrounding whitespace; model-name substrings do not
+select an adapter. A matching mapping uses only its selected adapter. SDK lookup
+or adapter incompatibility raises an error without falling back to another adapter.
+Models without a matching mapping use a complete SDK processor or the shared
+adapter combining the SDK image component with the tokenizer. The three Qwen
+adapters share native patch counting: `get_number_of_image_patches(height, width)`
+divided by the component's own `merge_size ** 2`, without hardcoded resizing settings.
+Successful resolution is cached, and text-only rows never resolve image components.
+
+Set `data.media.processor_model_id` for a separate local Transformers-compatible
+asset, or inject a native processor through the Python trainer's `processor=`
+argument. These explicit settings take precedence over SDK routing; deployment IDs
+are never automatically treated as repository IDs. Conversation templates remain
+independently selected through `data.template_name`, such as `qwen4_moe` for Qwen4.
 
 ```python
 from transformers import AutoProcessor
@@ -359,10 +377,18 @@ This entry point does not filter model names with an allowlist. Each target depl
 
 | PyTRIO deployment | Image processor/template status |
 | --- | --- |
-| Qwen/Qwen3.5-4B (64K) | Pending validation of the deployment's native interface and service visual-token counts |
+| Qwen/Qwen3.5-4B (64K) | One image SFT update, evaluation and checkpoint save passed on PyTRIO 0.2.13; per-image service counts still need separate verification |
 | Qwen/Qwen3.5-4B (256K, `Qwen/Qwen3.5-4B:peft:256k`) | Pending separate validation; the 64K deployment does not establish this status |
-| Qwen/Qwen3.8-27B | Pending validation of the deployment's native interface and service visual-token counts |
-| Qwen4-35B-A3B (`Qwen/Qwen4-35B-A3B`) | Segment template and mock tests are available; the real processor, deployment, and service counts remain unverified |
+| Qwen/Qwen3.8-27B | Native SDK processor/tokenizer checks passed locally; deployment training and per-image service counts still need separate verification |
+| Qwen4-35B-A3B (`Qwen/Qwen4-35B-A3B`) | Native segments and SDK processor passed one image SFT update, evaluation and checkpoint save on PyTRIO 0.2.13; per-image service counts still need separate verification |
+
+The one-update training checks ran on 2026-12-22 with LoRA rank 8 and sampler
+weight exports disabled. The native component regression uses trusted local model
+caches without downloading models or submitting training requests:
+
+```bash
+TRIOTUNE_TEST_NATIVE_IMAGE_MODELS=1 .venv/bin/python -m unittest discover -s tests -p test_processor_resolver.py
+```
 
 These states distinguish code adaptation from deployment acceptance; they do not indicate that the service models are unavailable. Record an image-training configuration as verified only after checking its target deployment's native processor/template and service token counts.
 

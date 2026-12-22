@@ -14,6 +14,8 @@ trainer:
     max_tokens: 1024
     temperature: 1.0
     top_p: 1.0
+    chat_template_kwargs:
+      enable_thinking: false
   actor:
     gae_timestep_unit: turn
     discount: 1.0

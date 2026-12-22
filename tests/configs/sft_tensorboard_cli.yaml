@@ -32,6 +32,8 @@ reporting:
 data:
   max_length: 128
   completion_only_loss: true
+  chat_template_kwargs:
+    enable_thinking: false
 
 execution:
   max_in_flight: 1

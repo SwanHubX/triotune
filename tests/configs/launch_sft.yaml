@@ -1,0 +1,33 @@
+model:
+  name: Qwen/Qwen3.5-4B
+  lora_rank: 8
+training:
+  batch_size: 1
+  max_steps: 2
+  seed: 42
+optimizer:
+  learning_rate: 0.0001
+  scheduler:
+    type: constant
+data:
+  train_dataset: [../data/launch-sft.jsonl]
+  valid_dataset: [../data/launch-sft.jsonl]
+  max_length: 1024
+  completion_only_loss: true
+  chat_template_kwargs:
+    enable_thinking: false
+evaluation:
+  before_train: false
+  after_train: true
+  steps: 1
+  batch_size: 1
+checkpoint:
+  save_every: 1
+  sampler:
+    enabled: true
+    save_every: 1
+    ttl_seconds: null
+reporting:
+  report_to: null
+output:
+  output_dir: ../../output/launch-smoke/sft

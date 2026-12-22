@@ -1,0 +1,57 @@
+algorithm: grpo
+model:
+  name: Qwen/Qwen4-35B-A3B
+  trust_remote_code: true
+  lora_rank: 8
+data:
+  train_dataset: [../data/launch-agent.jsonl]
+  valid_dataset: [../data/launch-agent.jsonl]
+training:
+  batch_size: 1
+  max_steps: 2
+  seed: 42
+optimizer:
+  learning_rate: 0.00004
+rollout:
+  num_generations: 2
+  max_tokens: 128
+  temperature: 1.0
+  top_p: 1.0
+  chat_template_kwargs:
+    enable_thinking: false
+evaluation:
+  before_train: false
+  after_train: true
+  steps: 1
+  batch_size: 1
+checkpoint:
+  save_every: 1
+  sampler:
+    enabled: true
+    save_every: 1
+    ttl_seconds: null
+reporting:
+  report_to: null
+  project: triotune-launch-smoke
+  run_name: agent-grpo
+agent:
+  template_kwargs:
+    template_name: qwen4_moe
+    enable_thinking: false
+  max_concurrency: 1
+  limits:
+    max_turns: 3
+    max_tokens_per_turn: 128
+    max_generated_tokens: 256
+    max_context_tokens: 2048
+    sampling_timeout: 120
+    tool_timeout: 10
+    episode_timeout: 180
+  evaluation:
+    num_generations: 2
+    seed: 1729
+    pass_ks: [1, 2]
+workflow:
+  factory: tests.recipes.launch_commands:calculator_workflow
+output:
+  output_dir: ../../output/launch-smoke/agent-qwen4

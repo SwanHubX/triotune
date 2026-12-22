@@ -49,6 +49,9 @@ class VisionExamplePreviewTests(unittest.TestCase):
         self.assertEqual(settings["data"]["media"]["base_dir"], str(EXAMPLE / "generated"))
         self.assertEqual(settings["training"]["batch_size"], 1)
         self.assertEqual(settings["training"]["max_steps"], 1)
+        self.assertEqual(settings["checkpoint"]["save_every"], 0)
+        self.assertTrue(settings["checkpoint"]["sampler"]["enabled"])
+        self.assertEqual(settings["checkpoint"]["sampler"]["save_every"], 0)
         for dependency in (datasets, trainer, service, image):
             dependency.assert_not_called()
 
@@ -75,7 +78,7 @@ class VisionExampleTrainingTests(unittest.TestCase):
     def trainer(self, **kwargs):
         client = _Client()
         tokenizer = ContractTokenizer()
-        client.get_tokenizer = lambda: tokenizer
+        client.get_tokenizer = lambda trust_remote_code=None: tokenizer
         forward = client.forward_backward
         datums_seen = []
 
@@ -100,15 +103,19 @@ class VisionExampleTrainingTests(unittest.TestCase):
         self.evaluations.append(evaluation_seen)
         return trainer
 
-    def test_generated_data_and_both_entry_points_submit_identical_supervision(self):
-        self.assert_entry_point_parity(generator.make_rows(), (3,), ["red"])
-
-    def test_multiple_image_aliases_preserve_order_across_entry_points(self):
-        # Include a second image to detect image reordering and dropped chunks.
+    def test_generated_image_and_image_url_paths_reach_both_entry_points(self):
         rows = generator.make_rows()
-        rows[0]["prompt"][0]["content"].insert(
-            1, {"type": "image_url", "image_url": {"url": "./images/blue.png"}},
+        content = rows[0]["prompt"][0]["content"]
+        self.assertEqual(content[0], {"type": "image", "image": "./images/red.png"})
+        self.assertEqual(
+            content[2],
+            {"type": "image_url", "image_url": {"url": "./images/blue.png"}},
         )
+        self.assert_entry_point_parity(rows, (3, 5), ["red", "blue"])
+
+    def test_image_url_string_shorthand_reaches_both_entry_points(self):
+        rows = generator.make_rows()
+        rows[0]["prompt"][0]["content"][2]["image_url"] = "./images/blue.png"
         self.assert_entry_point_parity(rows[:1], (3, 5), ["red", "blue"])
 
     def assert_entry_point_parity(self, rows, image_lengths, colors):
@@ -120,15 +127,23 @@ class VisionExampleTrainingTests(unittest.TestCase):
         (self.data_dir / "valid.jsonl").write_text(
             json.dumps(rows[0], ensure_ascii=False) + "\n", encoding="utf-8",
         )
+        cli_output = io.StringIO()
+        python_output = io.StringIO()
         with (
             patch("triotune.cli.sft.SFTTrainer", side_effect=self.trainer),
             patch.object(python_example, "SFTTrainer", side_effect=self.trainer),
             patch.object(python_example, "make_rows", return_value=rows),
-            contextlib.redirect_stdout(io.StringIO()),
-            contextlib.redirect_stderr(io.StringIO()),
         ):
-            self.assertEqual(main(["sft", "--config", str(self.recipe)]), 0)
-            asyncio.run(python_example.train(python_example.load_config(self.recipe)))
+            with contextlib.redirect_stdout(cli_output), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(
+                    main([
+                        "sft", "--config", str(self.recipe),
+                        "--output-format", "json",
+                    ]),
+                    0,
+                )
+            with contextlib.redirect_stdout(python_output), contextlib.redirect_stderr(io.StringIO()):
+                asyncio.run(python_example.train(python_example.load_config(self.recipe)))
 
         expected_images = [(self.data_dir / "images" / f"{color}.png").read_bytes()
                            for color in colors]
@@ -141,16 +156,26 @@ class VisionExampleTrainingTests(unittest.TestCase):
             self.assertEqual([chunk.expected_tokens for chunk in chunks], list(image_lengths))
             targets = datum.loss_fn_inputs["target_tokens"].data
             self.assertEqual([token for token in targets if token != -100],
-                             ContractTokenizer().encode("红色。") + [2])
+                             ContractTokenizer().encode("第一张红色，第二张蓝色。") + [2])
             self.assertEqual(len(datum.model_input), len(targets))
         self.assertEqual(cli.model_dump(), python.model_dump())
         self.assertEqual(self.evaluations[0][0].model_dump(), self.evaluations[1][0].model_dump())
         self.assertEqual(self.trainers[0].args.optimizer, self.trainers[1].args.optimizer)
         self.assertTrue(all(t.state.global_step == 1 for t in self.trainers))
+        self.assertTrue(all(t.state.checkpoint_path for t in self.trainers))
+        self.assertTrue(all(t.state.sampler_checkpoint_path for t in self.trainers))
+        result = json.loads(cli_output.getvalue())
+        self.assertEqual(result["checkpoint_path"], self.trainers[0].state.checkpoint_path)
+        self.assertEqual(
+            result["sampler_checkpoint_path"],
+            self.trainers[0].state.sampler_checkpoint_path,
+        )
+        self.assertIn("Train checkpoint:", python_output.getvalue())
+        self.assertIn("Sampler weights:", python_output.getvalue())
         self.trainers[1].close.assert_awaited_once()
 
     def test_python_resolves_yaml_base_dir_from_another_working_directory(self):
-        self.image_lengths = (3,)
+        self.image_lengths = (3, 5)
         recipe_dir = self.root / "config"
         recipe_dir.mkdir()
         settings = yaml.safe_load(self.recipe.read_text(encoding="utf-8"))
@@ -170,7 +195,7 @@ class VisionExampleTrainingTests(unittest.TestCase):
         self.trainers[0].close.assert_awaited_once()
 
     def test_explicit_data_dir_overrides_yaml_base_dir(self):
-        self.image_lengths = (3,)
+        self.image_lengths = (3, 5)
         config = python_example.load_config(self.recipe)
         config.data.media.base_dir = str(self.root / "missing")
         with (
@@ -193,7 +218,7 @@ class VisionExampleTrainingTests(unittest.TestCase):
                 self.assertEqual(image.getpixel((0, 0)), rgb)
 
     def test_python_missing_image_fails_and_closes_trainer(self):
-        self.image_lengths = (3,)
+        self.image_lengths = (3, 5)
         (self.data_dir / "images" / "red.png").unlink()
         with (
             patch.object(python_example, "SFTTrainer", side_effect=self.trainer),

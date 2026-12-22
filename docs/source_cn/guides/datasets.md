@@ -301,11 +301,27 @@ target 使用 labels[1:]；因此首个答案 token 和模板提供的 EOS/结�
 
 每个本地数据文件独立解析相对图片路径。内存数据需提供 media.base_dir 或绝对路径。
 图片块支持路径、bytes、PIL、HF path/bytes 对象、data URL 和显式启用的 HTTP(S)。
-Trainer 默认使用 PyTRIO Control 解析的 tokenizer 资源 ID（其次读取 tokenizer 的
-`name_or_path`）寻找本地 Transformers 兼容 processor；部署别名（例如带
-`:peft:256k` 后缀的 ID）不会被当作资源仓库。若使用另一个 Transformers 兼容资源，
-填写 `data.media.processor_model_id`；ModelScope 原生 processor 可通过 Python Trainer
-的 `processor=` 参数注入。没有可加载资源时会明确报错，不猜测映射。
+Trainer 首次遇到图片时，按精确模型 ID 选择适配器，再获取一次
+`client.get_image_processor()` 返回的 SDK 组件，并复用客户端已有的 tokenizer。
+
+| 模型 ID | SDK 组件适配器 |
+| --- | --- |
+| `Qwen/Qwen3.5-4B`、`Qwen/Qwen3.5-4B:peft:256k` | `_Qwen35SDKImageProcessorAdapter` |
+| `Qwen/Qwen3.8-27B` | `_Qwen38SDKImageProcessorAdapter` |
+| `Qwen/Qwen4-35B-A3B` | `_Qwen4SDKImageProcessorAdapter` |
+
+ID 匹配忽略大小写和首尾空白，不按模型名子串推断。命中映射后只使用选中的适配器；
+SDK 获取失败或适配器不兼容时直接报错，不回退到其他适配器。未命中映射的模型使用
+SDK 完整 processor，或通过通用适配器组合 SDK 图像组件与 tokenizer。
+三个 Qwen 适配器共享原生 patch 计数逻辑：调用 SDK 组件的
+`get_number_of_image_patches(height, width)`，除以组件自身的 `merge_size ** 2`
+得到视觉 token 数，不硬编码图片缩放配置。成功解析的 processor 会缓存复用，
+纯文本样本不会触发图像组件解析。
+
+若使用单独的本地 Transformers 兼容资源，填写 `data.media.processor_model_id`；
+原生 processor 可通过 Python Trainer 的 `processor=` 参数注入。这两种显式配置
+优先于上述 SDK 路由；部署 ID 不会自动被当作资源仓库。对话模板仍通过
+`data.template_name` 独立选择，例如 Qwen4 的 `qwen4_moe`。
 
 ```python
 from transformers import AutoProcessor
@@ -344,10 +360,17 @@ def prepare_one(row, tokenizer, processor_model_id):
 
 | PyTRIO 部署 | 图像 processor/template 状态 |
 | --- | --- |
-| Qwen/Qwen3.5-4B（64K） | 待核对部署原生接口及服务视觉计量 |
+| Qwen/Qwen3.5-4B（64K） | PyTRIO 0.2.13 图像 SFT 单步训练、评估和 checkpoint 保存通过；服务逐图计量待单独核验 |
 | Qwen/Qwen3.5-4B（256K，`Qwen/Qwen3.5-4B:peft:256k`） | 待单独核对；不能由 64K 部署推断 |
-| Qwen/Qwen3.8-27B | 待核对部署原生接口及服务视觉计量 |
-| Qwen4-35B-A3B（`Qwen/Qwen4-35B-A3B`） | 已有 segment 模板及 mock 测试；真实 processor、部署和服务计量仍待验证 |
+| Qwen/Qwen3.8-27B | 原生 SDK processor/tokenizer 本地验证通过；部署训练及服务逐图计量待单独核验 |
+| Qwen4-35B-A3B（`Qwen/Qwen4-35B-A3B`） | 原生 segment 模板与 SDK processor 已通过 PyTRIO 0.2.13 单步图像 SFT、评估和 checkpoint 保存；服务逐图计量待单独核验 |
+
+以上单步训练验证于 2026-12-22 执行，LoRA rank 为 8，并关闭 sampler 权重导出。
+本地原生组件回归使用已信任的模型缓存，不下载模型或提交训练请求：
+
+```bash
+TRIOTUNE_TEST_NATIVE_IMAGE_MODELS=1 .venv/bin/python -m unittest discover -s tests -p test_processor_resolver.py
+```
 
 这些状态区分代码适配与部署验收，不表示上述服务模型不可用；只有完成目标部署的原生 processor/template 与服务计量核对后，才记录为已验证图像训练配置。
 

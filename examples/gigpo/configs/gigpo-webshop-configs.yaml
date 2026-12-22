@@ -30,6 +30,8 @@ trainer:
     max_tokens: 4096
     temperature: 1.0
     top_p: 1.0
+    chat_template_kwargs:
+      enable_thinking: false
   actor:
     reward_norm: null
     adv_norm: null
