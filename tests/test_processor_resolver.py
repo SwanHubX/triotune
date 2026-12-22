@@ -1,0 +1,143 @@
+"""Shared resolver contracts without SDK requests or model downloads."""
+
+import base64
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from test_multimodal_prepare import ContractProcessor, ContractTokenizer, Image, png
+from triotune.dataset import prepare_preference, prepare_prompt, prepare_rows, prepare_sft
+from triotune.dataset.processor_resolver import ProcessorResolver
+
+
+class ResolverBindingTests(unittest.TestCase):
+    def setUp(self):
+        self.client = Mock(spec=["get_tokenizer", "get_image_processor"])
+        self.tokenizer = ContractTokenizer()
+        self.resolver = ProcessorResolver(self.client, "custom/deployment", self.tokenizer)
+
+    def test_text_paths_match_existing_preparation_without_image_initialization(self):
+        for prepare, row in (
+            (prepare_sft, {"text": "QA"}),
+            (prepare_prompt, {"messages": [{"role": "user", "content": "Q"}]}),
+            (prepare_preference, {"messages": "Q", "chosen": "A", "rejected": "B"}),
+        ):
+            with self.subTest(prepare=prepare.__name__), patch(
+                "triotune.dataset.processor_resolver._ResolverContext.get_processor",
+                side_effect=AssertionError("Text must not initialize image components"),
+            ):
+                self.assertEqual(
+                    prepare(row, self.tokenizer, resolver=self.resolver),
+                    prepare(row, self.tokenizer),
+                )
+        self.client.get_tokenizer.assert_not_called()
+        self.client.get_image_processor.assert_not_called()
+        self.assertIsNone(self.resolver.context.processor)
+
+    def test_conflicting_overrides_and_different_tokenizer_are_rejected(self):
+        for prepare in (prepare_sft, prepare_prompt, prepare_preference):
+            with self.subTest(prepare=prepare.__name__):
+                with self.assertRaisesRegex(ValueError, "same client tokenizer"):
+                    prepare({}, ContractTokenizer(), resolver=self.resolver)
+                with self.assertRaisesRegex(ValueError, "not again on prepare"):
+                    prepare({}, self.tokenizer, resolver=self.resolver, media={})
+        with self.assertRaisesRegex(ValueError, "not again on prepare"):
+            prepare_rows([], self.tokenizer, format="sft", resolver=self.resolver, processor=object())
+
+    def test_default_resolver_never_guesses_asset_id_or_uses_legacy_loader(self):
+        self.tokenizer.name_or_path = "should/not-be-loaded"
+        with patch.dict(sys.modules, {"transformers": SimpleNamespace()}):
+            with self.assertRaisesRegex(ValueError, "custom/deployment"):
+                self.resolver.context.get_processor(self.tokenizer)
+        self.client.get_tokenizer.assert_not_called()
+
+
+@unittest.skipIf(Image is None, "Install triotune[vision].")
+class ResolverImageTests(unittest.TestCase):
+    def setUp(self):
+        self.tokenizer = ContractTokenizer()
+        self.processor = ContractProcessor(self.tokenizer, [3])
+        self.image = png("red")
+
+    def resolver(self, **kwargs):
+        return ProcessorResolver(
+            Mock(), "custom/deployment", self.tokenizer, processor=self.processor, **kwargs,
+        )
+
+    def row(self, source):
+        return {"messages": [
+            {"role": "user", "content": [
+                {"type": "image", "image": source}, {"type": "text", "text": "Q"},
+            ]},
+            {"role": "assistant", "content": "A"},
+        ]}
+
+    def test_shared_context_handles_all_preparation_formats_and_image_sources(self):
+        resolver = self.resolver()
+        context = resolver.context
+        for source in (self.image, "data:image/png;base64," + base64.b64encode(self.image).decode()):
+            with self.subTest(source_type=type(source).__name__):
+                result = prepare_sft(self.row(source), self.tokenizer, resolver=resolver)
+                chunks = [chunk for chunk in result.input.model_input.chunks if chunk.type == "image"]
+                self.assertEqual([chunk.data for chunk in chunks], [self.image])
+                self.assertEqual([chunk.expected_tokens for chunk in chunks], [3])
+        prompt = self.row(self.image)["messages"][:1]
+        self.assertTrue(prepare_prompt(
+            {"messages": prompt}, self.tokenizer, resolver=resolver,
+        ).input.image_spans)
+        self.assertTrue(prepare_preference(
+            {"messages": prompt, "chosen": "A", "rejected": "B"}, self.tokenizer,
+            resolver=resolver,
+        ).prompt.image_spans)
+        self.assertIs(resolver.context, context)
+        self.assertIs(context.processor, self.processor)
+
+    def test_each_file_retains_its_image_base_in_a_shared_resolver(self):
+        resolver = self.resolver()
+        with tempfile.TemporaryDirectory() as directory:
+            for name in ("train", "validation"):
+                root = Path(directory) / name
+                root.mkdir()
+                (root / "sample.png").write_bytes(self.image)
+                source = root / "rows.jsonl"
+                source.write_text(json.dumps(self.row("sample.png")) + "\n", encoding="utf-8")
+                result = prepare_rows(source, self.tokenizer, format="sft", resolver=resolver)
+                self.assertEqual(len(result), 1)
+                chunks = result[0].input.model_input.chunks
+                self.assertEqual([c.data for c in chunks if c.type == "image"], [self.image])
+        self.assertIsNone(resolver.context.config.base_dir)
+
+    def test_memory_relative_paths_need_a_base_and_remote_access_remains_opt_in(self):
+        resolver = self.resolver()
+        with self.assertRaisesRegex(ValueError, "base_dir"):
+            prepare_sft(self.row("sample.png"), self.tokenizer, resolver=resolver)
+        with patch("triotune.dataset.images._download_image") as download:
+            with self.assertRaisesRegex(ValueError, "allow_remote=True"):
+                prepare_sft(self.row("https://example.test/a.png"), self.tokenizer, resolver=resolver)
+        download.assert_not_called()
+
+    def test_disabled_images_fail_before_processor_or_image_io(self):
+        resolver = self.resolver(media={"enabled": False})
+        with patch.object(self.processor, "apply_chat_template") as template, patch(
+            "triotune.dataset.vision.resolve_image",
+        ) as resolve:
+            with self.assertRaisesRegex(ValueError, "enabled=False"):
+                prepare_sft(self.row(self.image), self.tokenizer, resolver=resolver)
+        template.assert_not_called()
+        resolve.assert_not_called()
+
+    def test_explicit_cached_asset_uses_existing_tokenizer(self):
+        loader = Mock(return_value=self.processor)
+        resolver = ProcessorResolver(
+            Mock(), "custom/deployment", self.tokenizer,
+            media={"processor_model_id": "explicit/asset"},
+        )
+        with patch.dict(sys.modules, {"transformers": SimpleNamespace(
+            AutoProcessor=SimpleNamespace(from_pretrained=loader),
+        )}):
+            prepare_sft(self.row(self.image), self.tokenizer, resolver=resolver)
+        loader.assert_called_once_with("explicit/asset", local_files_only=True, tokenizer=self.tokenizer)

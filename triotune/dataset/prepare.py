@@ -25,6 +25,7 @@ from .vision import has_images, media_context, render_images
 from .load import load_rows
 from .prompt import _token_list, render_prompt
 from .model_input import PreparedInput
+from .processor_resolver import ProcessorResolver
 
 # ------------------------------------------------------------------
 # Shared row, mask, sequence-length, and EOS validation
@@ -40,9 +41,14 @@ def _row(row: Any, *, index: int | None = None) -> Mapping[str, Any]:
     raise TypeError(f"{location} must be a mapping.")
 
 
-def _prepare_row(row, *, media=None, processor=None, row_index=None):
-    context = media_context(media, processor=processor)
+def _prepare_row(row, *, media=None, processor=None, row_index=None, resolver=None, tokenizer=None):
     location = getattr(row, "location", f"Dataset row {0 if row_index is None else row_index}")
+    if resolver is not None:
+        if media is not None or processor is not None:
+            raise ValueError("Supply media/processor on ProcessorResolver, not again on prepare.")
+        row, context = resolver.prepare_row(_row(row, index=row_index), tokenizer=tokenizer, location=location)
+        return row, context, location
+    context = media_context(media, processor=processor)
     row = resolve_image_paths(_row(row, index=row_index), base_dir=context.config.base_dir, location=location)
     return row, context, location
 
@@ -127,6 +133,7 @@ def prepare_prompt(
     row_index: int | None = None,
     media: Any = None,
     processor: Any = None,
+    resolver: ProcessorResolver | None = None,
 ) -> PromptExample | ImagePromptExample:
     """Prepare a generation context as PromptExample(text, tokens).
 
@@ -142,12 +149,16 @@ def prepare_prompt(
         row_index: Source index for memory rows; file locations are carried automatically.
         media: MediaConfig/mapping or shared MediaContext for image inputs.
         processor: Native model processor sharing this tokenizer instance.
+        resolver: Internal shared resolver, mutually exclusive with media/processor.
 
     The prompt is never truncated. Exceeding the budget raises an error so the
     trainer cannot silently change the context used for generation/scoring.
     """
 
-    row, context, location = _prepare_row(row, media=media, processor=processor, row_index=row_index)
+    row, context, location = _prepare_row(
+        row, media=media, processor=processor, row_index=row_index,
+        resolver=resolver, tokenizer=tokenizer,
+    )
     if not isinstance(prompt_key, str) or not prompt_key.strip():
         raise ValueError("prompt_key must be a non-empty string.")
     if prompt_key not in row:
@@ -253,6 +264,7 @@ def prepare_preference(
     row_index: int | None = None,
     media: Any = None,
     processor: Any = None,
+    resolver: ProcessorResolver | None = None,
 ) -> PreferenceExample | ImagePreferenceExample:
     """Prepare one ordered preference pair with a shared rendered prompt.
 
@@ -260,13 +272,17 @@ def prepare_preference(
     Responses are tokenized separately, optionally terminated with EOS, and
     checked against max_length including the shared prompt. Overlong pairs
     raise instead of truncating one alternative differently from the other.
+    An internal resolver may supply the shared context instead of media/processor.
 
     Returns PreferenceExample(prompt, chosen, rejected) with completion-only
     response fields. Prompt labels are masked later by its sequence() method
     or by the DPO trainer when constructing a supervised sequence.
     """
 
-    row, context, location = _prepare_row(row, media=media, processor=processor, row_index=row_index)
+    row, context, location = _prepare_row(
+        row, media=media, processor=processor, row_index=row_index,
+        resolver=resolver, tokenizer=tokenizer,
+    )
     max_length = _max_length(max_length)
     required = (prompt_key, chosen_key, rejected_key)
     if not all(key in row for key in required):
@@ -403,6 +419,7 @@ def prepare_sft(
     media: Any = None,
     processor: Any = None,
     row_index: int | None = None,
+    resolver: ProcessorResolver | None = None,
 ) -> SupervisedExample | ImageSupervisedExample:
     """Convert one supported SFT row to equal-length input_ids and labels.
 
@@ -421,6 +438,7 @@ def prepare_sft(
         media: MediaConfig/mapping or shared MediaContext for image inputs.
         processor: Native model processor sharing this tokenizer instance.
         row_index: Optional index for errors on direct in-memory rows.
+        resolver: Internal shared resolver, mutually exclusive with media/processor.
 
     Pretokenized rows retain their IDs and labels; no EOS is appended. They
     can provide labels (-100 masks targets), loss_mask (0/1), or both if the
@@ -436,7 +454,10 @@ def prepare_sft(
     requires raw conversations. No EOS is added. Image inputs are never truncated.
     """
 
-    row, context, location = _prepare_row(row, media=media, processor=processor, row_index=row_index)
+    row, context, location = _prepare_row(
+        row, media=media, processor=processor, row_index=row_index,
+        resolver=resolver, tokenizer=tokenizer,
+    )
     max_length = _max_length(max_length)
     if "model_input" in row:
         return _prepare_sft_input(
@@ -663,6 +684,7 @@ def prepare_rows(
     base_dir: str | None = None,
     media: Any = None,
     processor: Any = None,
+    resolver: ProcessorResolver | None = None,
     **kwargs: Any,
 ) -> list[PromptExample | SupervisedExample | PreferenceExample]:
     """Load rows and eagerly prepare them using an explicitly selected format.
@@ -674,6 +696,7 @@ def prepare_rows(
         base_dir: Absolute image base for memory rows; JSONL uses its own directory.
         media: Media configuration or shared processor/limits context.
         processor: Optional native processor forwarded through the shared context.
+        resolver: Internal shared resolver, mutually exclusive with media/processor.
         **kwargs: Format-specific options forwarded to the selected processor.
 
     Returns:
@@ -694,8 +717,14 @@ def prepare_rows(
         row_processor = processors[format]
     except KeyError as error:
         raise ValueError("format must be 'prompt', 'sft', or 'preference'.") from error
-    context = media_context(media, processor=processor)
+    if resolver is not None:
+        if media is not None or processor is not None:
+            raise ValueError("Supply media/processor on ProcessorResolver, not again on prepare.")
+        context = resolver.context
+    else:
+        context = media_context(media, processor=processor)
     prepared = []
     for index, row in enumerate(load_rows(rows, base_dir=base_dir or context.config.base_dir)):
-        prepared.append(row_processor(row, tokenizer, row_index=index, media=context, **kwargs))
+        options = {"resolver": resolver} if resolver is not None else {"media": context}
+        prepared.append(row_processor(row, tokenizer, row_index=index, **options, **kwargs))
     return prepared
