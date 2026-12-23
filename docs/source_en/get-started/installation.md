@@ -67,28 +67,9 @@ For Chat Completions or Responses from an external OpenAI-compatible provider, c
 | PyTRIO | >=0.2.9 | CI covers 0.2.9, 0.2.10, 0.2.11, 0.2.12, and newer releases. |
 | datasets | 5.0.1 | Used for Hugging Face sources. |
 | modelscope-hub | >=0.4.2,<0.5 | Used for ModelScope dataset sources. |
-| SwanLab | >=0.10.1 | CI checks reporting against the minimum and latest stable releases. |
 | NumPy | Python-specific locked versions | 2.2.6 on Python 3.10, 2.4.2 on 3.11, and 2.5.3 on 3.12+. |
 | PyTorch | Optional, 2.3 or newer | Needed for local PPO/DPO loss computation. |
 | CUDA | Not required | Model execution and optimization run through PyTRIO. |
-
-SwanLab has a minimum version requirement rather than an exact pin. Triotune uses
-the public `swanlab.init` and run `log`, `log_text`, and `finish` APIs; upgrading
-SwanLab does not require changes to `reporting` configuration. To upgrade an
-installed environment explicitly:
-
-```bash
-python -m pip install --upgrade 'swanlab>=0.10.1'
-```
-
-Source checkouts use the exact version recorded in `uv.lock` (currently 0.10.7).
-`uv sync --locked` preserves that version. To select a newer release, update the
-lockfile and then sync, keeping any `--extra` options your workflow needs:
-
-```bash
-uv lock --upgrade-package swanlab
-uv sync --locked
-```
 
 Check the versions in the environment where you run training. In a source checkout, run the command through `uv run`.
 

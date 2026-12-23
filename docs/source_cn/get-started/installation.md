@@ -67,26 +67,8 @@ uv run trio status
 | PyTRIO | >=0.2.9 | CI 覆盖 0.2.9、0.2.10、0.2.11、0.2.12 和更高版本。 |
 | datasets | 5.0.1 | 用于 Hugging Face 数据源。 |
 | modelscope-hub | >=0.4.2,<0.5 | 用于 ModelScope 数据源。 |
-| SwanLab | >=0.10.1 | CI 验证最低支持版本和最新稳定版本的日志兼容性。 |
 | NumPy | 按 Python 版本锁定 | Python 3.10 使用 2.2.6，3.11 使用 2.4.2，3.12 及以上使用 2.5.3。 |
 | PyTorch | 可选，2.3 或更高版本 | 本地计算 PPO/DPO loss 时需要。 |
-
-SwanLab 仅限制最低版本，不再固定为某一个版本。Triotune 使用公开的
-`swanlab.init` 和 run 的 `log`、`log_text`、`finish` 接口；升级 SwanLab
-无需修改 `reporting` 配置。已安装的环境可显式升级：
-
-```bash
-python -m pip install --upgrade 'swanlab>=0.10.1'
-```
-
-源码环境使用 `uv.lock` 记录的确切版本（当前为 0.10.7），`uv sync --locked`
-会保留该版本。需要升级时，先更新锁定文件再同步；如需可选依赖，在同步命令中保留对应的
-`--extra` 参数：
-
-```bash
-uv lock --upgrade-package swanlab
-uv sync --locked
-```
 
 在实际运行训练的环境中检查版本。使用源码环境时，在命令前加上 `uv run`。
 
