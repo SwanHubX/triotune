@@ -1,9 +1,10 @@
 """Process-isolated SwanLab reporting shared by trainers.
 
-SwanLab 0.10.1 permits one active run per process.  This utility provides a
-small pipe-backed reporter for a secondary run without moving PyTRIO training
-clients or model execution out of the trainer process.  It is deliberately
-algorithm-agnostic: callers supply the run name and metadata.
+The supported SwanLab API permits one active run per process. This utility
+uses public run methods in a small pipe-backed reporter for a secondary run
+without moving PyTRIO training clients or model execution out of the trainer
+process. It is deliberately algorithm-agnostic: callers supply the run name
+and metadata.
 """
 
 import json

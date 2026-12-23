@@ -3817,7 +3817,7 @@ wheels = [
 
 [[package]]
 name = "swanlab"
-version = "0.10.1"
+version = "0.10.7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -3840,9 +3840,9 @@ dependencies = [
     { name = "watchdog" },
     { name = "wrapt" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/1d/f5/9c82de9aba238b37a00530359eecc6e8b8a9dc509629f3c9e7e826c223e0/swanlab-0.10.1.tar.gz", hash = "sha256:178017422cab4936f6762a3117a98a344139b74ecd5c4da7352fb3e5c7bd8a89", size = 14883642, upload-time = "2026-09-22T04:26:38.786Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5e/ac/0f58c0b91424983570220908dd953133cc28af96cfbad3fb6fc0d4febd2b/swanlab-0.10.7.tar.gz", hash = "sha256:52ccecc40a2df7ec365693c3fd4fd5955e01d689feaa110c4d73e9041d9c8710", size = 14982196, upload-time = "2026-12-09T03:44:58.934Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bd/3a/d108f834d7f3fa030e6bf40086d5b179ae2946932f42a101d8fad7114da7/swanlab-0.10.1-py3-none-any.whl", hash = "sha256:7d0409a4612a13ff40f00c6f0f55bf74918406b073937bdbd5db581d8b1c0cbd", size = 542211, upload-time = "2026-09-22T04:26:36.9Z" },
+    { url = "https://files.pythonhosted.org/packages/3c/7e/8816d3d0168e0ec552db913f4b950cc0ead004b5f0f3dbc26f9f4096f673/swanlab-0.10.7-py3-none-any.whl", hash = "sha256:b90fe1af2719caa56f89c056400b1593f4aff005794a56c09a35b0fea369f898", size = 593246, upload-time = "2026-12-09T03:44:56.626Z" },
 ]
 
 [[package]]
@@ -4307,7 +4307,7 @@ requires-dist = [
     { name = "pytrio", specifier = ">=0.2.9" },
     { name = "pyyaml", specifier = "==6.0.3" },
     { name = "setuptools", marker = "extra == 'revisql'", specifier = ">=68,<81" },
-    { name = "swanlab", specifier = "==0.10.1" },
+    { name = "swanlab", specifier = ">=0.10.1" },
     { name = "tensorboard", marker = "extra == 'tensorboard'", specifier = ">=2.14,<3" },
     { name = "tensorboardx", marker = "extra == 'tensorboard'", specifier = ">=2.6,<3" },
     { name = "tiktoken", specifier = ">=0.14.0" },

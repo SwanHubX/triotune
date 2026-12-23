@@ -89,6 +89,7 @@ uv run trio login
 | modelscope-hub | ≥ 0.4.2, < 0.5 | 0.4.5 | 用于加载 ModelScope 数据集。 |
 | NumPy | Python 3.10 对应 2.2.6<br>Python 3.11 对应 2.4.2<br>Python 3.12+ 对应 2.5.3 | 按 Python 版本选择 | 安装时自动选择对应版本。 |
 | PyYAML | 6.0.3 | 6.0.3 | 用于读取 YAML 配方。 |
+| SwanLab | ≥ 0.10.1 | 锁定版本为 0.10.7 | CI 验证最低支持版本和最新稳定版本的日志兼容性。 |
 | PyTorch | ≥ 2.3，可选 | 锁定版本为 2.14.1 | 通过 PPO 或 DPO 可选依赖安装，用于本地计算损失。 |
 
 TensorBoard、OpenAI 集成和 ReViSQL 环境各有对应的可选依赖。 [安装与可选依赖](./docs/source_cn/get-started/installation.md)

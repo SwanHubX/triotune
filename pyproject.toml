@@ -15,7 +15,7 @@ dependencies = [
     "packaging>=20",
     "pytrio>=0.2.9",
     "pyyaml==6.0.3",
-    "swanlab==0.10.1",
+    "swanlab>=0.10.1",
     "tomli==2.3.0; python_version < '3.11'",
     "tqdm==4.70.1",
     "tiktoken>=0.14.0",
