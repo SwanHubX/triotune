@@ -87,6 +87,7 @@ uv run trio login
 | modelscope-hub | ≥ 0.4.2, < 0.5 | 0.4.5 | Loads ModelScope datasets. |
 | NumPy | 2.2.6 on Python 3.10<br>2.4.2 on Python 3.11<br>2.5.3 on Python 3.12+ | Selected by Python version | Installed automatically. |
 | PyYAML | 6.0.3 | 6.0.3 | Reads YAML recipes. |
+| SwanLab | ≥ 0.10.1 | 0.10.7 in the lockfile | CI tests the minimum and latest stable releases for reporting compatibility. |
 | PyTorch | ≥ 2.3, optional | 2.14.1 in the lockfile | The PPO and DPO extras provide local loss computation. |
 
 TensorBoard, OpenAI integration, and the ReViSQL environment each have their own extras. [Installation and optional dependencies](./docs/source_en/get-started/installation.md)

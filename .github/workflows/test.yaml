@@ -96,6 +96,57 @@ jobs:
           uv pip install 'torch>=2.3' --index-url https://download.pytorch.org/whl/cpu
           uv run --no-sync python -m unittest tests.test_pytrio_training_splitting
 
+  swanlab-compatibility:
+    name: SwanLab ${{ matrix.swanlab-version }} Compatibility
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        swanlab-version: ['0.10.1', 'latest']
+    env:
+      UV_DEFAULT_INDEX: https://pypi.org/simple
+      PYTHONPATH: .:tests
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.10'
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v8.1.0
+        with:
+          enable-cache: true
+
+      - name: Install test dependencies
+        run: |
+          uv sync --locked --extra tensorboard
+          uv pip install 'torch>=2.3' --index-url https://download.pytorch.org/whl/cpu
+
+      - name: Select SwanLab release
+        env:
+          SWANLAB_VERSION: ${{ matrix.swanlab-version }}
+        run: |
+          if [ "$SWANLAB_VERSION" = latest ]; then
+            uv pip install --upgrade-package swanlab 'swanlab>=0.10.1'
+          else
+            uv pip install "swanlab==$SWANLAB_VERSION"
+          fi
+
+      - name: Run reporting compatibility tests
+        # --no-sync preserves the selected SDK instead of restoring uv.lock.
+        run: |
+          uv run --no-sync python -m unittest \
+            tests.test_swanlab_compatibility \
+            tests.test_trainer_utils \
+            tests.test_sft_trainer \
+            tests.test_dpo_trainer \
+            tests.test_opd_trainer \
+            tests.test_ppo_critic
+
   wheel-install:
     name: Wheel Clean Install
     runs-on: ubuntu-latest
@@ -133,6 +184,7 @@ jobs:
 
           requirements = metadata("triotune").get_all("Requires-Dist")
           assert "pytrio>=0.2.9" in requirements
+          assert "swanlab>=0.10.1" in requirements
           assert version("pytrio") == "0.2.13"
           print(triotune.__name__, version("pytrio"))
           PY
