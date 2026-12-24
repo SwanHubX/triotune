@@ -19,32 +19,11 @@
 </p>
 
 
-
-## 📑 目录
-
-- [项目简介](#-项目简介)
-- [项目动态](#-项目动态)
-- [环境安装](#-环境安装)
-  - [安装](#安装)
-  - [从源码安装](#从源码安装)
-  - [运行环境](#运行环境)
-  - [支持的模型](#支持的模型)
-- [快速开始](#-快速开始)
-  - [命令行](#命令行)
-  - [使用 Python](#使用-python)
-- [训练示例](#-训练)
-  - [监督微调](#监督微调)
-  - [强化学习](#强化学习)
-  - [Agent 强化学习](#agent-强化学习)
-  - [支持的算法](#支持的算法)
-- [组件与数据流](#-异步训练原理流程图)
-- [推理](#-推理)
-- [评测](#-评测)
-- [文档与教程](#-文档)
-
 ## 👋 项目简介
 
 Triotune 提供 Python 训练器和命令行配方，支持 sft 、rlvf 、rlhf 、 on-policy distillation 和 agentic rl 。你可以带入自己的训练数据、奖励函数或 Agent 工具，由 Triotune 准备数据并组织训练流程。PyTRIO 负责模型采样、优化和 checkpoint 存储，因此运行这些示例无需本地 GPU 资源。
+
+![Triotune architecture](./assets/triotune-architecture.svg)
 
 ## 📰 项目动态
 
@@ -280,7 +259,6 @@ PYTHONPATH=. uv run --extra ppo triotune agent train \
 - **异步 rollout。** PPO 系列训练可以在更新当前批次的同时，从固定的策略快照预取下一批。预取受容量和策略版本落后程度限制，优化器更新仍按顺序执行。
 
 相关资料👇：
-- [完整架构](./docs/source_cn/concepts/architecture.md)
 - [PPO rollout 调度](./docs/source_cn/algorithms/ppo-family.md#可选的异步-rollout) 
 - [Agent rollout 调度](./docs/source_cn/services/agentrl/rewards-and-trajectories.md#异步-rollout-调度)
 
@@ -390,7 +368,7 @@ PYTHONPATH=. uv run triotune eval \
 | 偏好学习与蒸馏 | [DPO 教程](./docs/source_cn/tutorials/dpo-preference-training.md)，[OPD 教程](./docs/source_cn/tutorials/opd-distillation.md) |
 | 能调用工具的 Agent | [Calculator 教程](./docs/source_cn/services/agentrl/index.md#可运行示例)，[奖励与轨迹](./docs/source_cn/services/agentrl/rewards-and-trajectories.md)，[OpenAI 集成](./docs/source_cn/services/agentrl/openai-integration.md) |
 | 命令、配置与自定义数据 | [CLI](./docs/source_cn/interfaces/cli.md)，[配置指南](./docs/source_cn/interfaces/configuration.md)，[数据集格式](./docs/source_cn/guides/datasets.md#支持的数据集格式) |
-| SDK 与集成 | [Python API](./docs/source_cn/interfaces/python-api.md)，[架构](./docs/source_cn/concepts/architecture.md) |
+| SDK 与集成 | [Python API](./docs/source_cn/interfaces/python-api.md) |
 | 查看与恢复运行 | [评测](./docs/source_cn/guides/training-and-evaluation.md)，[运行产物与指标](./docs/source_cn/guides/logging-and-metrics.md)，[Checkpoint 与恢复](./docs/source_cn/guides/checkpoint-resume.md)，[问题排查](./docs/source_cn/how-to/debug-common-errors.md) |
 
 

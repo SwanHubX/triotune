@@ -76,5 +76,3 @@ Check the versions in the environment where you run training. In a source checko
 ```bash
 python -c 'import sys; from importlib.metadata import version; print(sys.version.split()[0], version("triotune"), version("pytrio"))'
 ```
-
-The version check is local. Training and inference also require access to the configured model on your PyTRIO service. Triotune targets text training through PyTRIO. See the [architecture overview](../concepts/architecture.md) for service responsibilities, the [dataset guide](../guides/datasets.md) for provider credentials, and the [quickstart](./quickstart.md) for a first run.

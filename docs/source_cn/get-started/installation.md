@@ -75,5 +75,3 @@ uv run trio status
 ```bash
 python -c 'import sys; from importlib.metadata import version; print(sys.version.split()[0], version("triotune"), version("pytrio"))'
 ```
-
-版本检查在本地完成。实际训练和推理还需要 PyTRIO 服务授予配置中模型的访问权限。Triotune 通过 PyTRIO 支持文本训练，职责边界见[架构说明](../concepts/architecture.md)，数据来源及凭据见[数据集指南](../guides/datasets.md)。首次运行可从[快速开始](./quickstart.md)进入。

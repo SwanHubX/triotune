@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1764 952" width="1764" height="952" role="img" aria-labelledby="title description">
+  <title id="title">Triotune training architecture</title>
+  <desc id="description">A card-based view of the Triotune training loop. Python and CLI entrypoints provide data and tasks. Triotune prepares inputs, PyTRIO samples from a policy snapshot, optional agent workflows call tools, Triotune builds scores and loss inputs, PyTRIO updates the policy, and checkpoints, sampler weights, metrics, and evaluation results are returned. The updated sampler snapshot feeds the next rollout, and asynchronous scheduling can prefetch a rollout while the current update runs.</desc>
+  <defs>
+    <marker id="flow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 1 L9 5 L0 9" fill="none" stroke="#3a4149" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="flow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 1 L9 5 L0 9" fill="none" stroke="#4178be" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <marker id="flow-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 1 L9 5 L0 9" fill="none" stroke="#6c3483" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <style>
+      .canvas { fill:#fcfcfd; }
+      .node { fill:#ffffff; stroke:#d7dce4; stroke-width:1.4; }
+      .title { fill:#1c2430; font-weight:650; }
+      .body { fill:#5b6472; font-weight:450; }
+      .tag { fill:#9aa3b2; font-weight:650; letter-spacing:.14em; }
+      .mono { font-family:'SF Mono','JetBrains Mono',ui-monospace,'Menlo',monospace; }
+      .chip { fill:#f4f6fa; stroke:#d7dce4; stroke-width:1.1; }
+      .line { fill:none; stroke-linecap:round; stroke-linejoin:round; }
+    </style>
+  </defs>
+
+  <rect class="canvas" x="0" y="0" width="1764" height="952"/>
+  <g font-family="ui-sans-serif, -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <text class="tag" x="70" y="48" font-size="12">TRIOTUNE&#160;&#160;TRAINING&#160;&#160;LOOP</text>
+    <text class="title" x="70" y="82" font-size="28">From data or tasks to an updated policy</text>
+    <text class="body" x="70" y="108" font-size="14">Triotune orchestrates the client-side workflow while PyTRIO provides remote sampling, optimization, and model storage.</text>
+
+    <path class="line" d="M1598 166 V132 H650 V166" stroke="#4178be" stroke-width="1.8" stroke-dasharray="1 6" marker-end="url(#flow-blue)"/>
+    <text class="mono" x="1124" y="124" font-size="10.5" fill="#4178be" text-anchor="middle">sampler weights &#183; next policy snapshot</text>
+
+    <g>
+      <rect class="node" x="70" y="166" width="205" height="184" rx="13"/>
+      <rect x="70" y="166" width="5" height="184" rx="2.5" fill="#5b6472"/>
+      <text class="tag" x="94" y="190" font-size="10" fill="#5b6472">ENTRYPOINTS</text>
+      <text class="title" x="94" y="222" font-size="16">Python API / CLI</text>
+      <text class="body" x="94" y="248" font-size="11.5">Configure the run</text>
+      <text class="body" x="94" y="268" font-size="11.5">Choose model and algorithm</text>
+      <rect class="chip" x="94" y="294" width="61" height="22" rx="10"/>
+      <rect class="chip" x="163" y="294" width="54" height="22" rx="10"/>
+      <text class="mono" x="124.5" y="309" font-size="9" fill="#5b6472" text-anchor="middle">config</text>
+      <text class="mono" x="190" y="309" font-size="9" fill="#5b6472" text-anchor="middle">run</text>
+    </g>
+
+    <g>
+      <rect class="node" x="309" y="166" width="205" height="184" rx="13"/>
+      <rect x="309" y="166" width="5" height="184" rx="2.5" fill="#4178be"/>
+      <text class="tag" x="333" y="190" font-size="10" fill="#4178be">DATA&#160;&#160;PREP</text>
+      <text class="title" x="333" y="222" font-size="16">Normalize inputs</text>
+      <text class="body" x="333" y="248" font-size="11.5">Load and validate rows</text>
+      <text class="body" x="333" y="268" font-size="11.5">Render prompts and messages</text>
+      <text class="body" x="333" y="288" font-size="11.5">Build masks and batches</text>
+      <rect class="chip" x="333" y="309" width="52" height="22" rx="10"/>
+      <rect class="chip" x="393" y="309" width="52" height="22" rx="10"/>
+      <rect class="chip" x="453" y="309" width="40" height="22" rx="10"/>
+      <text class="mono" x="359" y="324" font-size="9" fill="#4178be" text-anchor="middle">SFT</text>
+      <text class="mono" x="419" y="324" font-size="9" fill="#4178be" text-anchor="middle">DPO</text>
+      <text class="mono" x="473" y="324" font-size="9" fill="#4178be" text-anchor="middle">RL</text>
+    </g>
+
+    <g>
+      <rect class="node" x="548" y="166" width="205" height="184" rx="13"/>
+      <rect x="548" y="166" width="5" height="184" rx="2.5" fill="#e0851f"/>
+      <text class="tag" x="572" y="190" font-size="10" fill="#c47f1a">ROLLOUT</text>
+      <text class="title" x="572" y="222" font-size="16">PyTRIO sampling</text>
+      <text class="body" x="572" y="248" font-size="11.5">Use a policy snapshot</text>
+      <text class="body" x="572" y="268" font-size="11.5">Generate responses remotely</text>
+      <text class="body" x="572" y="288" font-size="11.5">Return tokens and logprobs</text>
+      <rect class="chip" x="572" y="309" width="81" height="22" rx="10"/>
+      <rect class="chip" x="661" y="309" width="68" height="22" rx="10"/>
+      <text class="mono" x="612.5" y="324" font-size="9" fill="#c47f1a" text-anchor="middle">snapshot</text>
+      <text class="mono" x="695" y="324" font-size="9" fill="#c47f1a" text-anchor="middle">tokens</text>
+    </g>
+
+    <g>
+      <rect class="node" x="787" y="166" width="205" height="184" rx="13"/>
+      <rect x="787" y="166" width="5" height="184" rx="2.5" fill="#4178be"/>
+      <text class="tag" x="811" y="190" font-size="10" fill="#4178be">WORKFLOW</text>
+      <text class="title" x="811" y="222" font-size="16">Optional agent loop</text>
+      <text class="body" x="811" y="248" font-size="11.5">Parse model actions</text>
+      <text class="body" x="811" y="268" font-size="11.5">Call tools and environments</text>
+      <text class="body" x="811" y="288" font-size="11.5">Record observations and turns</text>
+      <rect class="chip" x="811" y="309" width="58" height="22" rx="10"/>
+      <rect class="chip" x="877" y="309" width="79" height="22" rx="10"/>
+      <text class="mono" x="840" y="324" font-size="9" fill="#4178be" text-anchor="middle">tools</text>
+      <text class="mono" x="916.5" y="324" font-size="9" fill="#4178be" text-anchor="middle">trajectory</text>
+    </g>
+
+    <g>
+      <rect class="node" x="1026" y="166" width="205" height="184" rx="13"/>
+      <rect x="1026" y="166" width="5" height="184" rx="2.5" fill="#d9a521"/>
+      <text class="tag" x="1050" y="190" font-size="10" fill="#b8901c">TARGETS</text>
+      <text class="title" x="1050" y="222" font-size="16">Score and align</text>
+      <text class="body" x="1050" y="248" font-size="11.5">Rewards or teacher scores</text>
+      <text class="body" x="1050" y="268" font-size="11.5">Align token-level trajectories</text>
+      <text class="body" x="1050" y="288" font-size="11.5">Build advantages and loss inputs</text>
+      <rect class="chip" x="1050" y="309" width="64" height="22" rx="10"/>
+      <rect class="chip" x="1122" y="309" width="71" height="22" rx="10"/>
+      <text class="mono" x="1082" y="324" font-size="9" fill="#b8901c" text-anchor="middle">reward</text>
+      <text class="mono" x="1157.5" y="324" font-size="9" fill="#b8901c" text-anchor="middle">advantage</text>
+    </g>
+
+    <g>
+      <rect class="node" x="1265" y="166" width="205" height="184" rx="13"/>
+      <rect x="1265" y="166" width="5" height="184" rx="2.5" fill="#6c3483"/>
+      <text class="tag" x="1289" y="190" font-size="10" fill="#8e44ad">UPDATE</text>
+      <text class="title" x="1289" y="222" font-size="16">PyTRIO training</text>
+      <text class="body" x="1289" y="248" font-size="11.5">Send the training batch</text>
+      <text class="body" x="1289" y="268" font-size="11.5">Run the optimizer remotely</text>
+      <text class="body" x="1289" y="288" font-size="11.5">Keep updates ordered</text>
+      <rect class="chip" x="1289" y="309" width="81" height="22" rx="10"/>
+      <rect class="chip" x="1378" y="309" width="68" height="22" rx="10"/>
+      <text class="mono" x="1329.5" y="324" font-size="9" fill="#8e44ad" text-anchor="middle">train run</text>
+      <text class="mono" x="1412" y="324" font-size="9" fill="#8e44ad" text-anchor="middle">update</text>
+    </g>
+
+    <g>
+      <rect class="node" x="1504" y="166" width="190" height="184" rx="13"/>
+      <rect x="1504" y="166" width="5" height="184" rx="2.5" fill="#2f8f6b"/>
+      <text class="tag" x="1528" y="190" font-size="10" fill="#2f8f6b">OUTPUTS</text>
+      <text class="title" x="1528" y="222" font-size="16">Run artifacts</text>
+      <text class="body" x="1528" y="248" font-size="11.5">Train checkpoints</text>
+      <text class="body" x="1528" y="268" font-size="11.5">Sampler weights</text>
+      <text class="body" x="1528" y="288" font-size="11.5">Metrics and evaluation</text>
+      <rect class="chip" x="1528" y="309" width="73" height="22" rx="10"/>
+      <rect class="chip" x="1609" y="309" width="61" height="22" rx="10"/>
+      <text class="mono" x="1564.5" y="324" font-size="9" fill="#2f8f6b" text-anchor="middle">checkpoint</text>
+      <text class="mono" x="1639.5" y="324" font-size="9" fill="#2f8f6b" text-anchor="middle">eval</text>
+    </g>
+
+    <g class="line" stroke="#3a4149" stroke-width="1.9" marker-end="url(#flow)">
+      <path d="M275 258 H309"/>
+      <path d="M514 258 H548"/>
+      <path d="M753 258 H787"/>
+      <path d="M992 258 H1026"/>
+      <path d="M1231 258 H1265"/>
+      <path d="M1470 258 H1504"/>
+    </g>
+    <g class="mono" font-size="10" fill="#5b6472" text-anchor="middle">
+      <text x="292" y="242">config + data</text>
+      <text x="531" y="242">prompts</text>
+      <text x="770" y="242">responses</text>
+      <text x="1009" y="242">turns / scores</text>
+      <text x="1248" y="242">training batch</text>
+      <text x="1487" y="242">saved state</text>
+    </g>
+
+    <path class="line" d="M411 350 V390 H1128 V350" stroke="#4178be" stroke-width="1.7" stroke-dasharray="1 6" marker-end="url(#flow-blue)"/>
+    <text class="mono" x="770" y="408" font-size="10.5" fill="#4178be" text-anchor="middle">SFT / DPO prepared batches</text>
+
+    <text class="tag" x="70" y="488" font-size="12">ROLLOUT&#160;&#160;SCHEDULING</text>
+    <text class="title" x="70" y="520" font-size="21">Collection can overlap the current update</text>
+    <text class="body" x="70" y="545" font-size="13">The trainer keeps optimizer updates ordered while an optional fixed policy snapshot prefetches the next rollout.</text>
+
+    <rect class="node" x="70" y="574" width="782" height="150" rx="13"/>
+    <rect x="70" y="574" width="5" height="150" rx="2.5" fill="#5b6472"/>
+    <text class="tag" x="94" y="600" font-size="10" fill="#5b6472">SYNCHRONOUS</text>
+    <rect x="94" y="626" width="188" height="38" rx="9" fill="#f4f6fa" stroke="#d7dce4"/>
+    <rect x="323" y="626" width="188" height="38" rx="9" fill="#f4f6fa" stroke="#d7dce4"/>
+    <rect x="552" y="626" width="188" height="38" rx="9" fill="#f4f6fa" stroke="#d7dce4"/>
+    <text class="title" x="188" y="650" font-size="13" text-anchor="middle">Collect batch A</text>
+    <text class="title" x="417" y="650" font-size="13" text-anchor="middle">Update on A</text>
+    <text class="title" x="646" y="650" font-size="13" text-anchor="middle">Collect batch B</text>
+    <g class="line" stroke="#3a4149" stroke-width="1.7" marker-end="url(#flow)">
+      <path d="M282 645 H323"/>
+      <path d="M511 645 H552"/>
+    </g>
+    <text class="body" x="94" y="697" font-size="11.5">One batch completes before the next policy update begins.</text>
+
+    <rect class="node" x="882" y="574" width="812" height="150" rx="13"/>
+    <rect x="882" y="574" width="5" height="150" rx="2.5" fill="#4178be"/>
+    <text class="tag" x="906" y="600" font-size="10" fill="#4178be">ASYNCHRONOUS</text>
+    <rect x="906" y="626" width="188" height="38" rx="9" fill="#edf3fb" stroke="#b8cdea"/>
+    <rect x="1148" y="626" width="188" height="38" rx="9" fill="#f2eaf5" stroke="#d2b7dc"/>
+    <rect x="1390" y="626" width="188" height="38" rx="9" fill="#f2eaf5" stroke="#d2b7dc"/>
+    <text class="title" x="1000" y="650" font-size="13" text-anchor="middle">Prefetch batch B</text>
+    <text class="title" x="1242" y="650" font-size="13" text-anchor="middle">Update on A</text>
+    <text class="title" x="1484" y="650" font-size="13" text-anchor="middle">Update on B</text>
+    <g class="line" stroke="#4178be" stroke-width="1.7" marker-end="url(#flow-blue)">
+      <path d="M1094 645 H1148"/>
+    </g>
+    <g class="line" stroke="#6c3483" stroke-width="1.7" marker-end="url(#flow-purple)">
+      <path d="M1336 645 H1390"/>
+    </g>
+    <text class="body" x="906" y="697" font-size="11.5">Prefetch is bounded by capacity and policy age. Updates stay serialized.</text>
+
+    <rect x="70" y="770" width="1624" height="92" rx="13" fill="#f4f6fa" stroke="#d7dce4"/>
+    <text class="tag" x="94" y="798" font-size="10">END&#160;&#160;TO&#160;&#160;END</text>
+    <text class="title" x="94" y="828" font-size="15">Data or tasks → preparation → sampling → workflow and scoring → aligned targets → remote update → artifacts → next policy snapshot.</text>
+    <text class="body" x="94" y="850" font-size="12">The same chain supports SFT, DPO, PPO-family training, OPD, and AgentRL through algorithm-specific target construction.</text>
+  </g>
+</svg>

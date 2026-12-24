@@ -18,31 +18,11 @@
   <a href="https://github.com/SwanHubX/triotune/stargazers"><img alt="GitHub stars" src="https://badgen.net/github/stars/SwanHubX/triotune"></a>
 </p>
 
-## 📑 Contents
-
-- [Overview](#-overview)
-- [News](#-news)
-- [Installation](#-installation)
-  - [Install](#install)
-  - [Install from source](#install-from-source)
-  - [Running environment](#running-environment)
-  - [Supported models](#supported-models)
-- [Quick start](#-quick-start)
-  - [Command line](#command-line)
-  - [Using Python](#using-python)
-- [Training examples](#-training)
-  - [Supervised fine-tuning](#supervised-fine-tuning)
-  - [Reinforcement learning](#reinforcement-learning)
-  - [Agent reinforcement learning](#agent-reinforcement-learning)
-  - [Supported algorithms](#supported-algorithms)
-- [Components and data flow](#-asynchronous-training-flow-diagram)
-- [Inference](#-inference)
-- [Evaluation](#-evaluation)
-- [Documentation and tutorials](#-documentation)
-
 ## 👋 Overview
 
 Triotune provides Python trainers and CLI recipes for SFT, RLVF, RLHF, on-policy distillation, and agentic RL. Bring your own training data, reward functions, or agent tools, and Triotune prepares the data and orchestrates training. PyTRIO handles model sampling, optimization, and checkpoint storage, so you can run these examples without a local GPU.
+
+![Triotune architecture](./assets/triotune-architecture.svg)
 
 ## 📰 News
 
@@ -276,7 +256,6 @@ The recipe enables asynchronous rollout prefetch by default. Set agent.async_rol
 
 Related reading 👇
 
-- [Full architecture](./docs/source_en/concepts/architecture.md)
 - [PPO rollout scheduling](./docs/source_en/algorithms/ppo-family.md#optional-asynchronous-rollouts)
 - [Agent rollout scheduling](./docs/source_en/services/agentrl/rewards-and-trajectories.md#asynchronous-rollout-scheduling)
 
@@ -384,5 +363,5 @@ PYTHONPATH=. uv run triotune eval \
 | Preference learning and distillation | [DPO tutorial](./docs/source_en/tutorials/dpo-preference-training.md), [OPD tutorial](./docs/source_en/tutorials/opd-distillation.md) |
 | Tool-using agents | [Calculator tutorial](./docs/source_en/services/agentrl/index.md#minimal-runnable-recipe), [Rewards and trajectories](./docs/source_en/services/agentrl/rewards-and-trajectories.md), [OpenAI integration](./docs/source_en/services/agentrl/openai-integration.md) |
 | Commands, configurations, and custom data | [CLI](./docs/source_en/interfaces/cli.md), [Configuration guide](./docs/source_en/interfaces/configuration.md), [Dataset formats](./docs/source_en/guides/datasets.md#supported-dataset-formats) |
-| SDK and integration | [Python API](./docs/source_en/interfaces/python-api.md), [Architecture](./docs/source_en/concepts/architecture.md) |
+| SDK and integration | [Python API](./docs/source_en/interfaces/python-api.md) |
 | Inspect and resume a run | [Evaluation](./docs/source_en/guides/training-and-evaluation.md), [Run artifacts and metrics](./docs/source_en/guides/logging-and-metrics.md), [Checkpoints and resuming runs](./docs/source_en/guides/checkpoint-resume.md), [Troubleshooting](./docs/source_en/how-to/debug-common-errors.md) |
