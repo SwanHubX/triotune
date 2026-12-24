@@ -399,4 +399,7 @@ PYTHONPATH=. uv run triotune eval \
 | SDK 与集成 | [Python API](./docs/source_cn/interfaces/python-api.md) |
 | 查看与恢复运行 | [评测](./docs/source_cn/guides/training-and-evaluation.md)，[运行产物与指标](./docs/source_cn/guides/logging-and-metrics.md)，[Checkpoint 与恢复](./docs/source_cn/guides/checkpoint-resume.md)，[问题排查](./docs/source_cn/how-to/debug-common-errors.md) |
 
+## 许可证
+
+Triotune 使用 [MIT 许可证](https://opensource.org/license/mit/)。模型和数据集遵循各自的许可证，使用前请查阅对应资源页面。
 

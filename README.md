@@ -393,3 +393,7 @@ PYTHONPATH=. uv run triotune eval \
 | Commands, configurations, and custom data | [CLI](./docs/source_en/interfaces/cli.md), [Configuration guide](./docs/source_en/interfaces/configuration.md), [Dataset formats](./docs/source_en/guides/datasets.md#supported-dataset-formats) |
 | SDK and integration | [Python API](./docs/source_en/interfaces/python-api.md) |
 | Inspect and resume a run | [Evaluation](./docs/source_en/guides/training-and-evaluation.md), [Run artifacts and metrics](./docs/source_en/guides/logging-and-metrics.md), [Checkpoints and resuming runs](./docs/source_en/guides/checkpoint-resume.md), [Troubleshooting](./docs/source_en/how-to/debug-common-errors.md) |
+
+## License
+
+Triotune is licensed under the [MIT License](https://opensource.org/license/mit/). Models and datasets retain their own licenses. Check the original resource pages before use.
