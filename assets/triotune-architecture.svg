@@ -1,195 +1,210 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1764 952" width="1764" height="952" role="img" aria-labelledby="title description">
-  <title id="title">Triotune training architecture</title>
-  <desc id="description">A card-based view of the Triotune training loop. Python and CLI entrypoints provide data and tasks. Triotune prepares inputs, PyTRIO samples from a policy snapshot, optional agent workflows call tools, Triotune builds scores and loss inputs, PyTRIO updates the policy, and checkpoints, sampler weights, metrics, and evaluation results are returned. The updated sampler snapshot feeds the next rollout, and asynchronous scheduling can prefetch a rollout while the current update runs.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 868" width="1440" height="868" role="img" aria-labelledby="triotune-architecture-title triotune-architecture-desc">
+  <title id="triotune-architecture-title">Triotune: from data to an updated policy</title>
+  <desc id="triotune-architecture-desc">One training round. Prepared data enters the Triotune trainer, which supports SFT, DPO, the PPO family, OPD, and AgentRL. The trainer builds algorithm-specific targets and sends loss inputs to PyTRIO, where SamplingClient, Model scoring, and TrainingClient execute remotely with a fixed policy snapshot. The optimizer updates the policy and exports a new sampler snapshot, which refreshes the trainer. An optional bottom panel shows bounded prefetch overlapping collection of batch B with the optimization of batch A while updates stay ordered.</desc>
+
   <defs>
-    <marker id="flow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-      <path d="M0 1 L9 5 L0 9" fill="none" stroke="#3a4149" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    <filter id="cardShadow" x="-20%" y="-20%" width="140%" height="160%">
+      <feDropShadow dx="0" dy="8" stdDeviation="14" flood-color="#1E1E20" flood-opacity="0.06"/>
+    </filter>
+    <filter id="circleShadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#1E1E20" flood-opacity="0.16"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto">
+      <path d="M2 1.5 L8 5 L2 8.5" fill="none" stroke="#2F3742" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
-    <marker id="flow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-      <path d="M0 1 L9 5 L0 9" fill="none" stroke="#4178be" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
-    </marker>
-    <marker id="flow-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
-      <path d="M0 1 L9 5 L0 9" fill="none" stroke="#6c3483" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+    <marker id="arrow-coral" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7.5" markerHeight="7.5" orient="auto">
+      <path d="M2 1.5 L8 5 L2 8.5" fill="none" stroke="#E26952" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
     <style>
-      .canvas { fill:#fcfcfd; }
-      .node { fill:#ffffff; stroke:#d7dce4; stroke-width:1.4; }
-      .title { fill:#1c2430; font-weight:650; }
-      .body { fill:#5b6472; font-weight:450; }
-      .tag { fill:#9aa3b2; font-weight:650; letter-spacing:.14em; }
-      .mono { font-family:'SF Mono','JetBrains Mono',ui-monospace,'Menlo',monospace; }
-      .chip { fill:#f4f6fa; stroke:#d7dce4; stroke-width:1.1; }
-      .line { fill:none; stroke-linecap:round; stroke-linejoin:round; }
+      text { font-family: Inter, "SF Pro Display", "Helvetica Neue", Arial, sans-serif; fill: #1E1E20; }
+      .eyebrow { font-size: 12.5px; font-weight: 700; letter-spacing: 1.8px; fill: #B4513D; }
+      .eyebrow-muted { font-size: 11px; font-weight: 700; letter-spacing: 1.5px; fill: #8A929C; }
+      .title { font-size: 42px; font-weight: 700; letter-spacing: -1.2px; }
+      .subtitle { font-size: 17.5px; fill: #5F6B76; }
+      .chip-text { font-size: 13.5px; font-weight: 600; fill: #4D5661; }
+      .kicker { font-size: 14px; font-weight: 700; letter-spacing: 1.4px; fill: #6B7581; }
+      .kicker-blue { font-size: 14px; font-weight: 700; letter-spacing: 1.5px; fill: #3E5C76; }
+      .card-title { font-size: 23px; font-weight: 600; letter-spacing: -0.3px; }
+      .body { font-size: 15.2px; fill: #5D6772; }
+      .target-line { font-size: 14.8px; fill: #5D6772; }
+      .caption { font-size: 11.5px; font-weight: 700; letter-spacing: 1.2px; fill: #998D82; }
+      .caption-blue { font-size: 12px; font-weight: 600; fill: #3E5C76; }
+      .arrow { fill: none; stroke: #2F3742; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrow); }
+      .arrow-label { font-size: 13px; font-weight: 500; fill: #7B858F; text-anchor: middle; }
+      .loop { fill: none; stroke: #E26952; stroke-width: 2.4; stroke-dasharray: 2 8; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrow-coral); }
+      .loop-label { font-size: 14px; font-weight: 600; fill: #B4513D; text-anchor: middle; }
+      .circle-eyebrow { font-size: 10.5px; font-weight: 700; letter-spacing: 1.8px; fill: #FFB4A5; text-anchor: middle; }
+      .circle-title { font-size: 30px; font-weight: 700; letter-spacing: -0.5px; fill: #FFFFFF; text-anchor: middle; }
+      .circle-caption { font-size: 13.5px; fill: #D7DEE6; text-anchor: middle; }
+      .subrow-title { font-size: 14.3px; font-weight: 600; fill: #24384C; }
+      .subrow-desc { font-size: 12.3px; fill: #6D7B8A; }
+      .inset-kicker { font-size: 11.5px; font-weight: 700; letter-spacing: 1.5px; fill: #B4513D; }
+      .inset-title { font-size: 24px; font-weight: 600; letter-spacing: -0.3px; }
+      .inset-body { font-size: 15px; fill: #5D6772; }
+      .row-label { font-size: 10.5px; font-weight: 700; letter-spacing: 1.3px; fill: #7E8893; text-anchor: end; }
+      .bar-collect { fill: #F9DCD3; stroke: #EFB4A4; stroke-width: 1.3; }
+      .bar-update { fill: #E2E9F0; stroke: #B8C7D6; stroke-width: 1.3; }
+      .bar-text-collect { font-size: 14.5px; font-weight: 600; fill: #AC4B36; text-anchor: middle; }
+      .bar-text-update { font-size: 14.5px; font-weight: 600; fill: #35506A; text-anchor: middle; }
+      .note-strong { font-size: 14px; font-weight: 600; fill: #7A4C3F; }
+      .note-cool { font-size: 13.5px; font-weight: 600; fill: #3A5168; }
+      .footnote { font-size: 12.5px; fill: #8A929C; }
     </style>
   </defs>
 
-  <rect class="canvas" x="0" y="0" width="1764" height="952"/>
-  <g font-family="ui-sans-serif, -apple-system, 'SF Pro Text', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
-    <text class="tag" x="70" y="48" font-size="12">TRIOTUNE&#160;&#160;TRAINING&#160;&#160;LOOP</text>
-    <text class="title" x="70" y="82" font-size="28">From data or tasks to an updated policy</text>
-    <text class="body" x="70" y="108" font-size="14">Triotune orchestrates the client-side workflow while PyTRIO provides remote sampling, optimization, and model storage.</text>
+  <!-- Canvas -->
+  <rect width="1440" height="868" fill="#FAF9F6"/>
 
-    <path class="line" d="M1598 166 V132 H650 V166" stroke="#4178be" stroke-width="1.8" stroke-dasharray="1 6" marker-end="url(#flow-blue)"/>
-    <text class="mono" x="1124" y="124" font-size="10.5" fill="#4178be" text-anchor="middle">sampler weights &#183; next policy snapshot</text>
+  <!-- Header -->
+  <g id="header">
+    <text class="eyebrow" x="48" y="60">TRIOTUNE · ONE TRAINING ROUND</text>
+    <text class="title" x="48" y="112">Triotune Workflow</text>
+    <text class="subtitle" x="48" y="148">Triotune owns the recipe and orchestration. PyTRIO runs the models.</text>
 
-    <g>
-      <rect class="node" x="70" y="166" width="205" height="184" rx="13"/>
-      <rect x="70" y="166" width="5" height="184" rx="2.5" fill="#5b6472"/>
-      <text class="tag" x="94" y="190" font-size="10" fill="#5b6472">ENTRYPOINTS</text>
-      <text class="title" x="94" y="222" font-size="16">Python API / CLI</text>
-      <text class="body" x="94" y="248" font-size="11.5">Configure the run</text>
-      <text class="body" x="94" y="268" font-size="11.5">Choose model and algorithm</text>
-      <rect class="chip" x="94" y="294" width="61" height="22" rx="10"/>
-      <rect class="chip" x="163" y="294" width="54" height="22" rx="10"/>
-      <text class="mono" x="124.5" y="309" font-size="9" fill="#5b6472" text-anchor="middle">config</text>
-      <text class="mono" x="190" y="309" font-size="9" fill="#5b6472" text-anchor="middle">run</text>
+    <text class="eyebrow-muted" x="1392" y="56" text-anchor="end">SUPPORTED RECIPES</text>
+    <g id="recipe-chips">
+      <rect x="1038" y="78" width="58" height="32" rx="16" fill="#F1EDE6"/>
+      <text class="chip-text" x="1067" y="99" text-anchor="middle">SFT</text>
+      <rect x="1104" y="78" width="60" height="32" rx="16" fill="#F1EDE6"/>
+      <text class="chip-text" x="1134" y="99" text-anchor="middle">DPO</text>
+      <rect x="1172" y="78" width="58" height="32" rx="16" fill="#F1EDE6"/>
+      <text class="chip-text" x="1201" y="99" text-anchor="middle">PPO</text>
+      <rect x="1238" y="78" width="60" height="32" rx="16" fill="#F1EDE6"/>
+      <text class="chip-text" x="1268" y="99" text-anchor="middle">OPD</text>
+      <rect x="1306" y="78" width="86" height="32" rx="16" fill="#F1EDE6"/>
+      <text class="chip-text" x="1349" y="99" text-anchor="middle">AgentRL</text>
     </g>
-
-    <g>
-      <rect class="node" x="309" y="166" width="205" height="184" rx="13"/>
-      <rect x="309" y="166" width="5" height="184" rx="2.5" fill="#4178be"/>
-      <text class="tag" x="333" y="190" font-size="10" fill="#4178be">DATA&#160;&#160;PREP</text>
-      <text class="title" x="333" y="222" font-size="16">Normalize inputs</text>
-      <text class="body" x="333" y="248" font-size="11.5">Load and validate rows</text>
-      <text class="body" x="333" y="268" font-size="11.5">Render prompts and messages</text>
-      <text class="body" x="333" y="288" font-size="11.5">Build masks and batches</text>
-      <rect class="chip" x="333" y="309" width="52" height="22" rx="10"/>
-      <rect class="chip" x="393" y="309" width="52" height="22" rx="10"/>
-      <rect class="chip" x="453" y="309" width="40" height="22" rx="10"/>
-      <text class="mono" x="359" y="324" font-size="9" fill="#4178be" text-anchor="middle">SFT</text>
-      <text class="mono" x="419" y="324" font-size="9" fill="#4178be" text-anchor="middle">DPO</text>
-      <text class="mono" x="473" y="324" font-size="9" fill="#4178be" text-anchor="middle">RL</text>
-    </g>
-
-    <g>
-      <rect class="node" x="548" y="166" width="205" height="184" rx="13"/>
-      <rect x="548" y="166" width="5" height="184" rx="2.5" fill="#e0851f"/>
-      <text class="tag" x="572" y="190" font-size="10" fill="#c47f1a">ROLLOUT</text>
-      <text class="title" x="572" y="222" font-size="16">PyTRIO sampling</text>
-      <text class="body" x="572" y="248" font-size="11.5">Use a policy snapshot</text>
-      <text class="body" x="572" y="268" font-size="11.5">Generate responses remotely</text>
-      <text class="body" x="572" y="288" font-size="11.5">Return tokens and logprobs</text>
-      <rect class="chip" x="572" y="309" width="81" height="22" rx="10"/>
-      <rect class="chip" x="661" y="309" width="68" height="22" rx="10"/>
-      <text class="mono" x="612.5" y="324" font-size="9" fill="#c47f1a" text-anchor="middle">snapshot</text>
-      <text class="mono" x="695" y="324" font-size="9" fill="#c47f1a" text-anchor="middle">tokens</text>
-    </g>
-
-    <g>
-      <rect class="node" x="787" y="166" width="205" height="184" rx="13"/>
-      <rect x="787" y="166" width="5" height="184" rx="2.5" fill="#4178be"/>
-      <text class="tag" x="811" y="190" font-size="10" fill="#4178be">WORKFLOW</text>
-      <text class="title" x="811" y="222" font-size="16">Optional agent loop</text>
-      <text class="body" x="811" y="248" font-size="11.5">Parse model actions</text>
-      <text class="body" x="811" y="268" font-size="11.5">Call tools and environments</text>
-      <text class="body" x="811" y="288" font-size="11.5">Record observations and turns</text>
-      <rect class="chip" x="811" y="309" width="58" height="22" rx="10"/>
-      <rect class="chip" x="877" y="309" width="79" height="22" rx="10"/>
-      <text class="mono" x="840" y="324" font-size="9" fill="#4178be" text-anchor="middle">tools</text>
-      <text class="mono" x="916.5" y="324" font-size="9" fill="#4178be" text-anchor="middle">trajectory</text>
-    </g>
-
-    <g>
-      <rect class="node" x="1026" y="166" width="205" height="184" rx="13"/>
-      <rect x="1026" y="166" width="5" height="184" rx="2.5" fill="#d9a521"/>
-      <text class="tag" x="1050" y="190" font-size="10" fill="#b8901c">TARGETS</text>
-      <text class="title" x="1050" y="222" font-size="16">Score and align</text>
-      <text class="body" x="1050" y="248" font-size="11.5">Rewards or teacher scores</text>
-      <text class="body" x="1050" y="268" font-size="11.5">Align token-level trajectories</text>
-      <text class="body" x="1050" y="288" font-size="11.5">Build advantages and loss inputs</text>
-      <rect class="chip" x="1050" y="309" width="64" height="22" rx="10"/>
-      <rect class="chip" x="1122" y="309" width="71" height="22" rx="10"/>
-      <text class="mono" x="1082" y="324" font-size="9" fill="#b8901c" text-anchor="middle">reward</text>
-      <text class="mono" x="1157.5" y="324" font-size="9" fill="#b8901c" text-anchor="middle">advantage</text>
-    </g>
-
-    <g>
-      <rect class="node" x="1265" y="166" width="205" height="184" rx="13"/>
-      <rect x="1265" y="166" width="5" height="184" rx="2.5" fill="#6c3483"/>
-      <text class="tag" x="1289" y="190" font-size="10" fill="#8e44ad">UPDATE</text>
-      <text class="title" x="1289" y="222" font-size="16">PyTRIO training</text>
-      <text class="body" x="1289" y="248" font-size="11.5">Send the training batch</text>
-      <text class="body" x="1289" y="268" font-size="11.5">Run the optimizer remotely</text>
-      <text class="body" x="1289" y="288" font-size="11.5">Keep updates ordered</text>
-      <rect class="chip" x="1289" y="309" width="81" height="22" rx="10"/>
-      <rect class="chip" x="1378" y="309" width="68" height="22" rx="10"/>
-      <text class="mono" x="1329.5" y="324" font-size="9" fill="#8e44ad" text-anchor="middle">train run</text>
-      <text class="mono" x="1412" y="324" font-size="9" fill="#8e44ad" text-anchor="middle">update</text>
-    </g>
-
-    <g>
-      <rect class="node" x="1504" y="166" width="190" height="184" rx="13"/>
-      <rect x="1504" y="166" width="5" height="184" rx="2.5" fill="#2f8f6b"/>
-      <text class="tag" x="1528" y="190" font-size="10" fill="#2f8f6b">OUTPUTS</text>
-      <text class="title" x="1528" y="222" font-size="16">Run artifacts</text>
-      <text class="body" x="1528" y="248" font-size="11.5">Train checkpoints</text>
-      <text class="body" x="1528" y="268" font-size="11.5">Sampler weights</text>
-      <text class="body" x="1528" y="288" font-size="11.5">Metrics and evaluation</text>
-      <rect class="chip" x="1528" y="309" width="73" height="22" rx="10"/>
-      <rect class="chip" x="1609" y="309" width="61" height="22" rx="10"/>
-      <text class="mono" x="1564.5" y="324" font-size="9" fill="#2f8f6b" text-anchor="middle">checkpoint</text>
-      <text class="mono" x="1639.5" y="324" font-size="9" fill="#2f8f6b" text-anchor="middle">eval</text>
-    </g>
-
-    <g class="line" stroke="#3a4149" stroke-width="1.9" marker-end="url(#flow)">
-      <path d="M275 258 H309"/>
-      <path d="M514 258 H548"/>
-      <path d="M753 258 H787"/>
-      <path d="M992 258 H1026"/>
-      <path d="M1231 258 H1265"/>
-      <path d="M1470 258 H1504"/>
-    </g>
-    <g class="mono" font-size="10" fill="#5b6472" text-anchor="middle">
-      <text x="292" y="242">config + data</text>
-      <text x="531" y="242">prompts</text>
-      <text x="770" y="242">responses</text>
-      <text x="1009" y="242">turns / scores</text>
-      <text x="1248" y="242">training batch</text>
-      <text x="1487" y="242">saved state</text>
-    </g>
-
-    <path class="line" d="M411 350 V390 H1128 V350" stroke="#4178be" stroke-width="1.7" stroke-dasharray="1 6" marker-end="url(#flow-blue)"/>
-    <text class="mono" x="770" y="408" font-size="10.5" fill="#4178be" text-anchor="middle">SFT / DPO prepared batches</text>
-
-    <text class="tag" x="70" y="488" font-size="12">ROLLOUT&#160;&#160;SCHEDULING</text>
-    <text class="title" x="70" y="520" font-size="21">Collection can overlap the current update</text>
-    <text class="body" x="70" y="545" font-size="13">The trainer keeps optimizer updates ordered while an optional fixed policy snapshot prefetches the next rollout.</text>
-
-    <rect class="node" x="70" y="574" width="782" height="150" rx="13"/>
-    <rect x="70" y="574" width="5" height="150" rx="2.5" fill="#5b6472"/>
-    <text class="tag" x="94" y="600" font-size="10" fill="#5b6472">SYNCHRONOUS</text>
-    <rect x="94" y="626" width="188" height="38" rx="9" fill="#f4f6fa" stroke="#d7dce4"/>
-    <rect x="323" y="626" width="188" height="38" rx="9" fill="#f4f6fa" stroke="#d7dce4"/>
-    <rect x="552" y="626" width="188" height="38" rx="9" fill="#f4f6fa" stroke="#d7dce4"/>
-    <text class="title" x="188" y="650" font-size="13" text-anchor="middle">Collect batch A</text>
-    <text class="title" x="417" y="650" font-size="13" text-anchor="middle">Update on A</text>
-    <text class="title" x="646" y="650" font-size="13" text-anchor="middle">Collect batch B</text>
-    <g class="line" stroke="#3a4149" stroke-width="1.7" marker-end="url(#flow)">
-      <path d="M282 645 H323"/>
-      <path d="M511 645 H552"/>
-    </g>
-    <text class="body" x="94" y="697" font-size="11.5">One batch completes before the next policy update begins.</text>
-
-    <rect class="node" x="882" y="574" width="812" height="150" rx="13"/>
-    <rect x="882" y="574" width="5" height="150" rx="2.5" fill="#4178be"/>
-    <text class="tag" x="906" y="600" font-size="10" fill="#4178be">ASYNCHRONOUS</text>
-    <rect x="906" y="626" width="188" height="38" rx="9" fill="#edf3fb" stroke="#b8cdea"/>
-    <rect x="1148" y="626" width="188" height="38" rx="9" fill="#f2eaf5" stroke="#d2b7dc"/>
-    <rect x="1390" y="626" width="188" height="38" rx="9" fill="#f2eaf5" stroke="#d2b7dc"/>
-    <text class="title" x="1000" y="650" font-size="13" text-anchor="middle">Prefetch batch B</text>
-    <text class="title" x="1242" y="650" font-size="13" text-anchor="middle">Update on A</text>
-    <text class="title" x="1484" y="650" font-size="13" text-anchor="middle">Update on B</text>
-    <g class="line" stroke="#4178be" stroke-width="1.7" marker-end="url(#flow-blue)">
-      <path d="M1094 645 H1148"/>
-    </g>
-    <g class="line" stroke="#6c3483" stroke-width="1.7" marker-end="url(#flow-purple)">
-      <path d="M1336 645 H1390"/>
-    </g>
-    <text class="body" x="906" y="697" font-size="11.5">Prefetch is bounded by capacity and policy age. Updates stay serialized.</text>
-
-    <rect x="70" y="770" width="1624" height="92" rx="13" fill="#f4f6fa" stroke="#d7dce4"/>
-    <text class="tag" x="94" y="798" font-size="10">END&#160;&#160;TO&#160;&#160;END</text>
-    <text class="title" x="94" y="828" font-size="15">Data or tasks → preparation → sampling → workflow and scoring → aligned targets → remote update → artifacts → next policy snapshot.</text>
-    <text class="body" x="94" y="850" font-size="12">The same chain supports SFT, DPO, PPO-family training, OPD, and AgentRL through algorithm-specific target construction.</text>
   </g>
+
+  <!-- 1. Data -->
+  <g id="data">
+    <rect x="48" y="212" width="210" height="232" rx="18" fill="#FFFFFF" stroke="#E8E3DA" stroke-width="1.5" filter="url(#cardShadow)"/>
+    <rect x="48" y="230" width="6" height="196" rx="3" fill="#F4735B"/>
+    <text class="kicker" x="76" y="250">DATA</text>
+    <g transform="translate(197 231)" fill="none" stroke="#F4735B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M3 2 H17 L24 9 V32 H3 Z"/>
+      <path d="M17 2 V9 H24"/>
+      <path d="M8 16 H19 M8 21 H19 M8 26 H15"/>
+    </g>
+    <text class="card-title" x="76" y="295">Prepared rows</text>
+    <text class="body" x="76" y="328">validate · render</text>
+    <text class="body" x="76" y="350">tokenize</text>
+    <text class="caption" x="76" y="416">TEXT / IMAGE · PAIRS</text>
+  </g>
+
+  <!-- 2. Trainer (focal point) -->
+  <g id="trainer">
+    <circle cx="400" cy="328" r="86" fill="#202B38" filter="url(#circleShadow)"/>
+    <circle cx="400" cy="328" r="77" fill="none" stroke="#FFFFFF" stroke-opacity="0.10" stroke-width="1"/>
+    <text class="circle-eyebrow" x="400" y="303">ORCHESTRATOR</text>
+    <text class="circle-title" x="400" y="340">Trainer</text>
+    <text class="circle-caption" x="400" y="364">Triotune loop</text>
+  </g>
+
+  <!-- 3. Algorithm targets -->
+  <g id="targets">
+    <rect x="542" y="212" width="246" height="232" rx="18" fill="#FFFFFF" stroke="#E8E3DA" stroke-width="1.5" filter="url(#cardShadow)"/>
+    <rect x="542" y="230" width="6" height="196" rx="3" fill="#F4735B"/>
+    <text class="kicker" x="570" y="250">ALGORITHM TARGETS</text>
+    <text class="card-title" x="570" y="295">Aligned targets</text>
+    <text class="target-line" x="570" y="324">SFT labels + masks</text>
+    <text class="target-line" x="570" y="348.5">RLHF preference pairs</text>
+    <text class="target-line" x="570" y="373">RLVR rewards + advantages</text>
+    <text class="target-line" x="570" y="397.5">Distillation teacher signals</text>
+    <text class="target-line" x="570" y="422">Agentic RL episode rewards</text>
+  </g>
+
+  <!-- 4. PyTRIO container -->
+  <g id="pytrio">
+    <rect x="844" y="212" width="340" height="232" rx="18" fill="#FFFFFF" stroke="#D8E1EA" stroke-width="1.5" filter="url(#cardShadow)"/>
+    <rect x="844" y="230" width="6" height="196" rx="3" fill="#3E5C76"/>
+    <text class="kicker-blue" x="872" y="249">PYTRIO</text>
+    <text class="eyebrow-muted" x="1156" y="249" text-anchor="end">REMOTE</text>
+
+    <g id="sampling-client">
+      <rect x="868" y="262" width="292" height="46" rx="11" fill="#F6F8FA" stroke="#E4EAF0" stroke-width="1.2"/>
+      <circle cx="882" cy="277" r="2.7" fill="#3E5C76"/>
+      <text class="subrow-title" x="894" y="281">SamplingClient</text>
+      <text class="subrow-desc" x="894" y="298">fixed snapshot → tokens + logprobs</text>
+    </g>
+    <g id="model-scoring">
+      <rect x="868" y="316" width="292" height="46" rx="11" fill="#F6F8FA" stroke="#E4EAF0" stroke-width="1.2"/>
+      <circle cx="882" cy="331" r="2.7" fill="#3E5C76"/>
+      <text class="subrow-title" x="894" y="335">Model scoring</text>
+      <text class="subrow-desc" x="894" y="352">reference · teacher · critic</text>
+    </g>
+    <g id="training-client">
+      <rect x="868" y="370" width="292" height="46" rx="11" fill="#F6F8FA" stroke="#E4EAF0" stroke-width="1.2"/>
+      <circle cx="882" cy="385" r="2.7" fill="#3E5C76"/>
+      <text class="subrow-title" x="894" y="389">TrainingClient</text>
+      <text class="subrow-desc" x="894" y="406">forward · backward · optimizer</text>
+    </g>
+  </g>
+
+  <!-- 5. Updated policy -->
+  <g id="updated-policy">
+    <rect x="1236" y="212" width="156" height="232" rx="18" fill="#FFFFFF" stroke="#D8E1EA" stroke-width="1.5" filter="url(#cardShadow)"/>
+    <rect x="1236" y="230" width="6" height="196" rx="3" fill="#3E5C76"/>
+    <text class="kicker-blue" x="1262" y="250" style="font-size:13px;letter-spacing:1.4px">RESULT</text>
+    <text class="card-title" x="1262" y="301" style="font-size:22.5px">Updated</text>
+    <text class="card-title" x="1262" y="327" style="font-size:22.5px">policy</text>
+    <text class="body" x="1262" y="359" style="font-size:13.8px">checkpoint +</text>
+    <text class="body" x="1262" y="379" style="font-size:13.8px">sampler export</text>
+    <text class="caption-blue" x="1262" y="416">new snapshot</text>
+  </g>
+
+  <!-- Forward flow: one horizontal line, no crossing edges. -->
+  <g id="forward-flow">
+    <path class="arrow" d="M260 328 H308"/>
+    <text class="arrow-label" x="284" y="315">rows</text>
+
+    <path class="arrow" d="M487 328 H536"/>
+    <text class="arrow-label" x="511" y="315">batch</text>
+
+    <path class="arrow" d="M789 328 H839"/>
+    <text class="arrow-label" x="814" y="315">inputs</text>
+
+    <path class="arrow" d="M1185 328 H1231"/>
+    <text class="arrow-label" x="1208" y="315">step</text>
+  </g>
+
+  <!-- Snapshot refresh: one return path below the main row. -->
+  <g id="snapshot-loop">
+    <path class="loop" d="M1314 446 V532 Q1314 560 1286 560 H428 Q400 560 400 532 V421"/>
+    <text class="loop-label" x="852" y="541">export snapshot &amp; refresh sampler</text>
+  </g>
+
+  <!-- Optional overlap inset -->
+  <g id="overlap-inset">
+    <rect x="48" y="620" width="1344" height="190" rx="18" fill="#F4F1EB"/>
+
+    <text class="inset-kicker" x="78" y="654">OPTIONAL OVERLAP</text>
+    <text class="inset-title" x="78" y="692">Collect B while updating A</text>
+    <text class="inset-body" x="78" y="726">Bounded prefetch overlaps the next rollout with the current</text>
+    <text class="inset-body" x="78" y="748">update. Snapshots stay fixed; updates stay ordered.</text>
+
+    <!-- Highlight the overlap window behind the two aligned bars. -->
+    <rect x="850" y="636" width="154" height="122" rx="14" fill="#FBF0EA"/>
+
+    <text class="row-label" x="680" y="672">COLLECT</text>
+    <text class="row-label" x="680" y="738">OPTIMIZE</text>
+
+    <rect class="bar-collect" x="704" y="648" width="142" height="38" rx="10"/>
+    <text class="bar-text-collect" x="775" y="672">Collect A</text>
+
+    <rect class="bar-collect" x="856" y="648" width="142" height="38" rx="10" stroke-dasharray="5 4"/>
+    <text class="bar-text-collect" x="927" y="672">Prefetch B</text>
+
+    <rect class="bar-update" x="856" y="714" width="142" height="38" rx="10"/>
+    <text class="bar-text-update" x="927" y="738">Update A</text>
+
+    <rect class="bar-update" x="1008" y="714" width="142" height="38" rx="10"/>
+    <text class="bar-text-update" x="1079" y="738">Update B</text>
+
+    <text class="note-strong" x="1180" y="672">Prefetch B overlaps</text>
+    <text class="note-strong" x="1180" y="694">the update of A.</text>
+    <text class="note-cool" x="1180" y="738">Updates stay ordered.</text>
+  </g>
+
+  <text class="footnote" x="48" y="844">Each run records config, metrics, trajectories, and remote checkpoint / sampler URIs.</text>
 </svg>
