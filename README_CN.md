@@ -251,17 +251,32 @@ PYTHONPATH=. uv run --extra ppo triotune agent train \
 ### 支持的算法
 
 
-| 方法 | 命令或算法名 | 指南 |
+| 算法 | 训练命令 | 示例 |
 | --- | --- | --- |
-| 监督微调（SFT） | triotune sft | [SFT](./docs/source_cn/algorithms/sft.md) |
-| 带 critic 的 PPO | ppo | [GSM8K PPO](./examples/ppo/README.md) |
-| 组相对策略优化 | grpo, drgrpo, liteppo | [GRPO 与变体](./docs/source_cn/algorithms/grpo.md) |
-| REINFORCE 估计 | rloo, reinforce, reinforce_baseline | [PPO 系列预设](./docs/source_cn/algorithms/ppo-family.md) |
-| 其他策略优化目标 | gspo, sapo, cispo, dapo | [PPO 系列预设](./docs/source_cn/algorithms/ppo-family.md) |
-| 直接偏好优化（DPO） | dpo | [偏好训练](./docs/source_cn/tutorials/dpo-preference-training.md) |
-| 在线蒸馏（OPD） | opd | [基于提示词的蒸馏](./docs/source_cn/tutorials/opd-distillation.md) |
-| AgentRL | PPO 系列算法或同步 Agent OPD | [AgentRL CLI](./docs/source_cn/interfaces/cli.md#agentrl-训练) |
-| GiGPO | WebShop | [GiGPO 训练](./examples/gigpo/README.md) |
+| [监督微调（SFT）](./docs/source_cn/algorithms/sft.md) | triotune sft | ✅ |
+| [PPO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm ppo | ✅ |
+| [GRPO](./docs/source_cn/algorithms/grpo.md) | triotune rl train --algorithm grpo | ✅ |
+| [Dr.GRPO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm drgrpo | ✅ |
+| [LitePPO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm liteppo | — |
+| [RLOO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm rloo | — |
+| [REINFORCE](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm reinforce | — |
+| [带 baseline 的 REINFORCE](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm reinforce_baseline | — |
+| [GSPO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm gspo | ✅ |
+| [SAPO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm sapo | — |
+| [CISPO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm cispo | ✅ |
+| [DAPO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm dapo | — |
+| [直接偏好优化（DPO）](./docs/source_cn/algorithms/dpo.md) | triotune rl train --algorithm dpo | ✅ |
+| [在线策略蒸馏（OPD）](./docs/source_cn/algorithms/opd.md) | triotune rl train --algorithm opd | ✅ |
+| [AgentRL](./docs/source_cn/services/agentrl/index.md) | triotune agent train | ✅ |
+| [GiGPO](./examples/gigpo/README.md) | bash examples/gigpo/scripts/run-gigpo-webshop.sh | ✅ |
+
+### 非训练功能
+
+| 功能 | 命令 | 示例 |
+| --- | --- | --- |
+| [Agent probe](./docs/source_cn/interfaces/cli.md#agent-probe检查-tokenizer-与-workflow) | triotune agent probe | [✅](./examples/agent/calculator/README.md#check-the-workflow) |
+| [推理](./docs/source_cn/interfaces/cli.md#文本推理与无评分-agent-运行) | triotune infer | [✅](./docs/source_cn/guides/training-and-evaluation.md#生成一条回答) |
+| [评测](./docs/source_cn/interfaces/cli.md#eval文本与-agent-评估) | triotune eval | [✅](./docs/source_cn/guides/training-and-evaluation.md#文本评测) |
 
 ## 🧩 异步训练原理流程图
 

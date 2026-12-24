@@ -247,17 +247,32 @@ The recipe enables asynchronous rollout prefetch by default. Set agent.async_rol
 
 ### Supported algorithms
 
-| Method | Command or algorithm name | Guide |
+| Algorithm | Training command | Example |
 | --- | --- | --- |
-| Supervised fine-tuning (SFT) | triotune sft | [SFT](./docs/source_en/algorithms/sft.md) |
-| PPO with a critic | ppo | [GSM8K PPO](./examples/ppo/README.md) |
-| Group-relative policy optimization | grpo, drgrpo, liteppo | [GRPO and variants](./docs/source_en/algorithms/grpo.md) |
-| REINFORCE estimators | rloo, reinforce, reinforce_baseline | [PPO-family presets](./docs/source_en/algorithms/ppo-family.md) |
-| Alternative policy objectives | gspo, sapo, cispo, dapo | [PPO-family presets](./docs/source_en/algorithms/ppo-family.md) |
-| Direct preference optimization (DPO) | dpo | [Preference training](./docs/source_en/tutorials/dpo-preference-training.md) |
-| On-policy distillation (OPD) | opd | [Prompt distillation](./docs/source_en/tutorials/opd-distillation.md) |
-| AgentRL | PPO-family algorithms or synchronous Agent OPD | [AgentRL CLI](./docs/source_en/interfaces/cli.md#agent-train-agentrl-training) |
-| GiGPO | gigpo | [GiGPO training](./examples/gigpo/README.md) |
+| [Supervised fine-tuning (SFT)](./docs/source_en/algorithms/sft.md) | triotune sft | ✅ |
+| [PPO](./docs/source_en/algorithms/ppo-family.md) | triotune rl train --algorithm ppo | ✅ |
+| [GRPO](./docs/source_en/algorithms/grpo.md) | triotune rl train --algorithm grpo | ✅ |
+| [Dr.GRPO](./docs/source_en/algorithms/ppo-family.md#drgrpo-liteppo-and-rloo-changing-the-baseline-scale) | triotune rl train --algorithm drgrpo | ✅ |
+| [LitePPO](./docs/source_en/algorithms/ppo-family.md#drgrpo-liteppo-and-rloo-changing-the-baseline-scale) | triotune rl train --algorithm liteppo | — |
+| [RLOO](./docs/source_en/algorithms/ppo-family.md#drgrpo-liteppo-and-rloo-changing-the-baseline-scale) | triotune rl train --algorithm rloo | — |
+| [REINFORCE](./docs/source_en/algorithms/ppo-family.md#reinforce-keeping-the-most-direct-gradient-signal) | triotune rl train --algorithm reinforce | — |
+| [REINFORCE with baseline](./docs/source_en/algorithms/ppo-family.md#three-components-to-consider-when-choosing-an-algorithm) | triotune rl train --algorithm reinforce_baseline | — |
+| [GSPO](./docs/source_en/algorithms/ppo-family.md#gspo-controlling-updates-with-response-level-ratios) | triotune rl train --algorithm gspo | ✅ |
+| [SAPO](./docs/source_en/algorithms/ppo-family.md#sapo-and-cispo-replacing-the-clipped-objective) | triotune rl train --algorithm sapo | — |
+| [CISPO](./docs/source_en/algorithms/ppo-family.md#sapo-and-cispo-replacing-the-clipped-objective) | triotune rl train --algorithm cispo | ✅ |
+| [DAPO](./docs/source_en/algorithms/ppo-family.md#dapo-filling-the-batch-with-informative-prompt-groups) | triotune rl train --algorithm dapo | — |
+| [Direct preference optimization (DPO)](./docs/source_en/algorithms/dpo.md) | triotune rl train --algorithm dpo | ✅ |
+| [On-policy distillation (OPD)](./docs/source_en/algorithms/opd.md) | triotune rl train --algorithm opd | ✅ |
+| [AgentRL](./docs/source_en/services/agentrl/index.md) | triotune agent train | ✅ |
+| [GiGPO](./examples/gigpo/README.md) | bash examples/gigpo/scripts/run-gigpo-webshop.sh | ✅ |
+
+### Non-training features
+
+| Feature | Command | Example |
+| --- | --- | --- |
+| [Agent probe](./docs/source_en/interfaces/cli.md#agent-probe-tokenizer-and-workflow-diagnostics) | triotune agent probe | [✅](./examples/agent/calculator/README.md#check-the-workflow) |
+| [Inference](./docs/source_en/interfaces/cli.md#infer-text-generation-and-unscored-agent-runs) | triotune infer | [✅](./docs/source_en/guides/training-and-evaluation.md#generate-one-response) |
+| [Evaluation](./docs/source_en/interfaces/cli.md#eval-text-and-agent-evaluation) | triotune eval | [✅](./docs/source_en/guides/training-and-evaluation.md#text-evaluation) |
 
 ## 🧩 Asynchronous training flow diagram
 
