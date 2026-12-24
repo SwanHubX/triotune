@@ -20,7 +20,13 @@
 
 ## 👋 Overview
 
-Triotune provides Python trainers and CLI recipes for SFT, RLVF, RLHF, on-policy distillation, and agentic RL. Bring your own training data, reward functions, or agent tools, and Triotune prepares the data and orchestrates training. PyTRIO handles model sampling, optimization, and checkpoint storage, so you can run these examples without a local GPU.
+Triotune provides Python trainers and CLI recipes for fine-tuning, preference optimization, online RL, distillation, and tool-using agents. Bring your own data, reward functions, or agent tools. PyTRIO runs model sampling, optimization, and checkpoint storage remotely, so training does not require a local GPU.
+
+- **Fine-tune and distill.** Train with supervised fine-tuning (SFT), direct preference optimization (DPO), or on-policy distillation (OPD).
+- **Optimize with rewards.** Run PPO-family algorithms such as PPO and GRPO with your own reward functions.
+- **Train tool-using agents.** Define tasks, tools, and scorers for multi-turn AgentRL workflows.
+- **Overlap rollout and updates.** PyTRIO's asynchronous APIs let PPO-family and AgentRL workflows prefetch rollouts while the current batch is updating, reducing idle time while keeping optimizer updates ordered.
+- **Evaluate and save runs.** Run inference and evaluation, inspect metrics, and save training checkpoints or sampler weights.
 
 ![Triotune architecture](./assets/triotune-architecture.svg)
 
