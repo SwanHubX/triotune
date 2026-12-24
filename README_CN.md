@@ -21,7 +21,13 @@
 
 ## 👋 项目简介
 
-Triotune 提供 Python 训练器和命令行配方，支持 sft 、rlvf 、rlhf 、 on-policy distillation 和 agentic rl 。你可以带入自己的训练数据、奖励函数或 Agent 工具，由 Triotune 准备数据并组织训练流程。PyTRIO 负责模型采样、优化和 checkpoint 存储，因此运行这些示例无需本地 GPU 资源。
+Triotune 提供 Python 训练器和命令行配方，支持模型微调、偏好优化、在线强化学习、蒸馏和工具调用型 Agent。你可以使用自己的数据、奖励函数和工具，由 Triotune 准备数据并组织训练流程。PyTRIO 在远端执行模型采样、优化和 checkpoint 存储，因此训练无需本地 GPU。
+
+- **微调与蒸馏。** 使用监督微调（SFT）、直接偏好优化（DPO）或在线策略蒸馏（OPD）训练模型。
+- **基于奖励优化。** 使用自定义奖励函数运行 PPO、GRPO 等 PPO 系列算法。
+- **训练工具调用型 Agent。** 定义任务、工具和评分器，组织 AgentRL 多轮交互训练。
+- **重叠采样与更新。** 利用 PyTRIO SDK 的异步接口，PPO 系列和 AgentRL 流程可在更新当前批次时预取下一批 rollout，减少等待，同时保持优化器更新有序。
+- **评测与保存运行产物。** 执行推理和评测、查看指标，并保存训练 checkpoint 或 sampler 权重。
 
 ![Triotune architecture](./assets/triotune-architecture.svg)
 
