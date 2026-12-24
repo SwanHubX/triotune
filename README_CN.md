@@ -19,32 +19,17 @@
 </p>
 
 
-
-## 📑 目录
-
-- [项目简介](#-项目简介)
-- [项目动态](#-项目动态)
-- [环境安装](#-环境安装)
-  - [安装](#安装)
-  - [从源码安装](#从源码安装)
-  - [运行环境](#运行环境)
-  - [支持的模型](#支持的模型)
-- [快速开始](#-快速开始)
-  - [命令行](#命令行)
-  - [使用 Python](#使用-python)
-- [训练示例](#-训练)
-  - [监督微调](#监督微调)
-  - [强化学习](#强化学习)
-  - [Agent 强化学习](#agent-强化学习)
-  - [支持的算法](#支持的算法)
-- [组件与数据流](#-异步训练原理流程图)
-- [推理](#-推理)
-- [评测](#-评测)
-- [文档与教程](#-文档)
-
 ## 👋 项目简介
 
-Triotune 提供 Python 训练器和命令行配方，支持 sft 、rlvf 、rlhf 、 on-policy distillation 和 agentic rl 。你可以带入自己的训练数据、奖励函数或 Agent 工具，由 Triotune 准备数据并组织训练流程。PyTRIO 负责模型采样、优化和 checkpoint 存储，因此运行这些示例无需本地 GPU 资源。
+Triotune 提供 Python 训练器和命令行配方，支持模型微调、偏好优化、在线强化学习、蒸馏和工具调用型 Agent。你可以使用自己的数据、奖励函数和工具，由 Triotune 准备数据并组织训练流程。PyTRIO 在远端执行模型采样、优化和 checkpoint 存储，因此训练无需本地 GPU。
+
+- **微调与蒸馏。** 使用监督微调（SFT）、直接偏好优化（DPO）或在线策略蒸馏（OPD）训练模型。
+- **基于奖励优化。** 使用自定义奖励函数运行 PPO、GRPO 等 PPO 系列算法。
+- **训练工具调用型 Agent。** 定义任务、工具和评分器，组织 AgentRL 多轮交互训练。
+- **重叠采样与更新。** 利用 PyTRIO SDK 的异步接口，PPO 系列和 AgentRL 流程可在更新当前批次时预取下一批 rollout，减少等待，同时保持优化器更新有序。
+- **评测与保存运行产物。** 执行推理和评测、查看指标，并保存训练 checkpoint 或 sampler 权重。
+
+![Triotune architecture](./assets/triotune-architecture.svg)
 
 ## 📰 项目动态
 
@@ -56,6 +41,13 @@ Triotune 提供 Python 训练器和命令行配方，支持 sft 、rlvf 、rlhf 
 - **0.1.3，2026-10-27** 新增多轮 AgentRL、工具执行、轨迹对齐和 OpenAI 集成。 [发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.3)
 
 [版本历史](https://github.com/SwanHubX/triotune/releases)
+
+## 🔑 主要功能
+
+- **微调与蒸馏。** 使用 [SFT](./examples/sft/README.md)、[多模态 SFT](./examples/vision/README.md)、[DPO](./examples/dpo/README.md) 或 [OPD](./examples/opd/README.md) 训练模型。
+- **基于奖励的强化学习。** 运行 [PPO](./examples/ppo/README.md)、[GRPO](./examples/grpo/README.md)、[GiGPO](./examples/gigpo/README.md)，或 [CISPO ReViSQL 示例](./examples/agent/revisql/README.md)。PPO 系列还提供 Dr.GRPO、LitePPO、RLOO、REINFORCE、带 baseline 的 REINFORCE、GSPO、SAPO 和 DAPO 等预设，详见 [PPO 系列算法指南](./docs/source_cn/algorithms/ppo-family.md)。
+- **工具调用型 Agent。** 通过 [Calculator](./examples/agent/calculator/README.md)、[ReViSQL](./examples/agent/revisql/README.md) 和 [WebShop](./examples/agent/webshop-tcod/README.md) AgentRL 工作流进行多轮工具交互，并根据任务结果评分。
+- **异步 rollout。** PPO 系列和 AgentRL 流程可以在更新当前批次时预取下一批。固定策略快照和策略年龄限制控制预取范围，优化器更新仍按顺序执行。
 
 ## 📦 环境安装
 
@@ -259,17 +251,32 @@ PYTHONPATH=. uv run --extra ppo triotune agent train \
 ### 支持的算法
 
 
-| 方法 | 命令或算法名 | 指南 |
+| 算法 | 训练命令 | 示例 |
 | --- | --- | --- |
-| 监督微调（SFT） | triotune sft | [SFT](./docs/source_cn/algorithms/sft.md) |
-| 带 critic 的 PPO | ppo | [GSM8K PPO](./examples/ppo/README.md) |
-| 组相对策略优化 | grpo, drgrpo, liteppo | [GRPO 与变体](./docs/source_cn/algorithms/grpo.md) |
-| REINFORCE 估计 | rloo, reinforce, reinforce_baseline | [PPO 系列预设](./docs/source_cn/algorithms/ppo-family.md) |
-| 其他策略优化目标 | gspo, sapo, cispo, dapo | [PPO 系列预设](./docs/source_cn/algorithms/ppo-family.md) |
-| 直接偏好优化（DPO） | dpo | [偏好训练](./docs/source_cn/tutorials/dpo-preference-training.md) |
-| 在线蒸馏（OPD） | opd | [基于提示词的蒸馏](./docs/source_cn/tutorials/opd-distillation.md) |
-| AgentRL | PPO 系列算法或同步 Agent OPD | [AgentRL CLI](./docs/source_cn/interfaces/cli.md#agentrl-训练) |
-| GiGPO | WebShop | [GiGPO 训练](./examples/gigpo/README.md) |
+| [监督微调（SFT）](./docs/source_cn/algorithms/sft.md) | triotune sft | ✅ |
+| [PPO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm ppo | ✅ |
+| [GRPO](./docs/source_cn/algorithms/grpo.md) | triotune rl train --algorithm grpo | ✅ |
+| [Dr.GRPO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm drgrpo | ✅ |
+| [LitePPO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm liteppo | — |
+| [RLOO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm rloo | — |
+| [REINFORCE](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm reinforce | — |
+| [带 baseline 的 REINFORCE](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm reinforce_baseline | — |
+| [GSPO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm gspo | ✅ |
+| [SAPO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm sapo | — |
+| [CISPO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm cispo | ✅ |
+| [DAPO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm dapo | — |
+| [直接偏好优化（DPO）](./docs/source_cn/algorithms/dpo.md) | triotune rl train --algorithm dpo | ✅ |
+| [在线策略蒸馏（OPD）](./docs/source_cn/algorithms/opd.md) | triotune rl train --algorithm opd | ✅ |
+| [AgentRL](./docs/source_cn/services/agentrl/index.md) | triotune agent train | ✅ |
+| [GiGPO](./examples/gigpo/README.md) | bash examples/gigpo/scripts/run-gigpo-webshop.sh | ✅ |
+
+### 非训练功能
+
+| 功能 | 命令 | 示例 |
+| --- | --- | --- |
+| [Agent probe](./docs/source_cn/interfaces/cli.md#agent-probe检查-tokenizer-与-workflow) | triotune agent probe | [✅](./examples/agent/calculator/README.md#check-the-workflow) |
+| [推理](./docs/source_cn/interfaces/cli.md#文本推理与无评分-agent-运行) | triotune infer | [✅](./docs/source_cn/guides/training-and-evaluation.md#生成一条回答) |
+| [评测](./docs/source_cn/interfaces/cli.md#eval文本与-agent-评估) | triotune eval | [✅](./docs/source_cn/guides/training-and-evaluation.md#文本评测) |
 
 ## 🧩 异步训练原理流程图
 
@@ -280,7 +287,6 @@ PYTHONPATH=. uv run --extra ppo triotune agent train \
 - **异步 rollout。** PPO 系列训练可以在更新当前批次的同时，从固定的策略快照预取下一批。预取受容量和策略版本落后程度限制，优化器更新仍按顺序执行。
 
 相关资料👇：
-- [完整架构](./docs/source_cn/concepts/architecture.md)
 - [PPO rollout 调度](./docs/source_cn/algorithms/ppo-family.md#可选的异步-rollout) 
 - [Agent rollout 调度](./docs/source_cn/services/agentrl/rewards-and-trajectories.md#异步-rollout-调度)
 
@@ -390,7 +396,10 @@ PYTHONPATH=. uv run triotune eval \
 | 偏好学习与蒸馏 | [DPO 教程](./docs/source_cn/tutorials/dpo-preference-training.md)，[OPD 教程](./docs/source_cn/tutorials/opd-distillation.md) |
 | 能调用工具的 Agent | [Calculator 教程](./docs/source_cn/services/agentrl/index.md#可运行示例)，[奖励与轨迹](./docs/source_cn/services/agentrl/rewards-and-trajectories.md)，[OpenAI 集成](./docs/source_cn/services/agentrl/openai-integration.md) |
 | 命令、配置与自定义数据 | [CLI](./docs/source_cn/interfaces/cli.md)，[配置指南](./docs/source_cn/interfaces/configuration.md)，[数据集格式](./docs/source_cn/guides/datasets.md#支持的数据集格式) |
-| SDK 与集成 | [Python API](./docs/source_cn/interfaces/python-api.md)，[架构](./docs/source_cn/concepts/architecture.md) |
+| SDK 与集成 | [Python API](./docs/source_cn/interfaces/python-api.md) |
 | 查看与恢复运行 | [评测](./docs/source_cn/guides/training-and-evaluation.md)，[运行产物与指标](./docs/source_cn/guides/logging-and-metrics.md)，[Checkpoint 与恢复](./docs/source_cn/guides/checkpoint-resume.md)，[问题排查](./docs/source_cn/how-to/debug-common-errors.md) |
 
+## 许可证
+
+Triotune 使用 [MIT 许可证](https://opensource.org/license/mit/)。模型和数据集遵循各自的许可证，使用前请查阅对应资源页面。
 

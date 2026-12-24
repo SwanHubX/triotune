@@ -18,31 +18,17 @@
   <a href="https://github.com/SwanHubX/triotune/stargazers"><img alt="GitHub stars" src="https://badgen.net/github/stars/SwanHubX/triotune"></a>
 </p>
 
-## 📑 Contents
-
-- [Overview](#-overview)
-- [News](#-news)
-- [Installation](#-installation)
-  - [Install](#install)
-  - [Install from source](#install-from-source)
-  - [Running environment](#running-environment)
-  - [Supported models](#supported-models)
-- [Quick start](#-quick-start)
-  - [Command line](#command-line)
-  - [Using Python](#using-python)
-- [Training examples](#-training)
-  - [Supervised fine-tuning](#supervised-fine-tuning)
-  - [Reinforcement learning](#reinforcement-learning)
-  - [Agent reinforcement learning](#agent-reinforcement-learning)
-  - [Supported algorithms](#supported-algorithms)
-- [Components and data flow](#-asynchronous-training-flow-diagram)
-- [Inference](#-inference)
-- [Evaluation](#-evaluation)
-- [Documentation and tutorials](#-documentation)
-
 ## 👋 Overview
 
-Triotune provides Python trainers and CLI recipes for SFT, RLVF, RLHF, on-policy distillation, and agentic RL. Bring your own training data, reward functions, or agent tools, and Triotune prepares the data and orchestrates training. PyTRIO handles model sampling, optimization, and checkpoint storage, so you can run these examples without a local GPU.
+Triotune provides Python trainers and CLI recipes for fine-tuning, preference optimization, online RL, distillation, and tool-using agents. Bring your own data, reward functions, or agent tools. PyTRIO runs model sampling, optimization, and checkpoint storage remotely, so training does not require a local GPU.
+
+- **Fine-tune and distill.** Train with supervised fine-tuning (SFT), direct preference optimization (DPO), or on-policy distillation (OPD).
+- **Optimize with rewards.** Run PPO-family algorithms such as PPO and GRPO with your own reward functions.
+- **Train tool-using agents.** Define tasks, tools, and scorers for multi-turn AgentRL workflows.
+- **Overlap rollout and updates.** PyTRIO's asynchronous APIs let PPO-family and AgentRL workflows prefetch rollouts while the current batch is updating, reducing idle time while keeping optimizer updates ordered.
+- **Evaluate and save runs.** Run inference and evaluation, inspect metrics, and save training checkpoints or sampler weights.
+
+![Triotune architecture](./assets/triotune-architecture.svg)
 
 ## 📰 News
 
@@ -54,6 +40,13 @@ Triotune provides Python trainers and CLI recipes for SFT, RLVF, RLHF, on-policy
 - **0.1.3, 2026-10-27** introduced multi-turn AgentRL, tool execution, trajectory alignment, and OpenAI integration. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.3)
 
 [Release history](https://github.com/SwanHubX/triotune/releases)
+
+## 🔑 Key Features
+
+- **Fine-tuning and distillation.** Start with [SFT](./examples/sft/README.md), [multimodal SFT](./examples/vision/README.md), [DPO](./examples/dpo/README.md), or [OPD](./examples/opd/README.md).
+- **Reward-based RL.** Run [PPO](./examples/ppo/README.md), [GRPO](./examples/grpo/README.md), [GiGPO](./examples/gigpo/README.md), or the [CISPO ReViSQL example](./examples/agent/revisql/README.md). Additional PPO-family presets include Dr.GRPO, LitePPO, RLOO, REINFORCE, REINFORCE with a baseline, GSPO, SAPO, and DAPO. See the [PPO-family guide](./docs/source_en/algorithms/ppo-family.md).
+- **Tool-using agents.** Try [Calculator](./examples/agent/calculator/README.md), [ReViSQL](./examples/agent/revisql/README.md), and [WebShop](./examples/agent/webshop-tcod/README.md) AgentRL workflows with multi-turn tool calls and task rewards.
+- **Asynchronous rollouts.** PPO-family and AgentRL workflows can prefetch a rollout while updating the current batch. Fixed snapshots and policy-age limits bound collection, while optimizer updates remain ordered.
 
 ## 📦 Installation
 
@@ -254,17 +247,32 @@ The recipe enables asynchronous rollout prefetch by default. Set agent.async_rol
 
 ### Supported algorithms
 
-| Method | Command or algorithm name | Guide |
+| Algorithm | Training command | Example |
 | --- | --- | --- |
-| Supervised fine-tuning (SFT) | triotune sft | [SFT](./docs/source_en/algorithms/sft.md) |
-| PPO with a critic | ppo | [GSM8K PPO](./examples/ppo/README.md) |
-| Group-relative policy optimization | grpo, drgrpo, liteppo | [GRPO and variants](./docs/source_en/algorithms/grpo.md) |
-| REINFORCE estimators | rloo, reinforce, reinforce_baseline | [PPO-family presets](./docs/source_en/algorithms/ppo-family.md) |
-| Alternative policy objectives | gspo, sapo, cispo, dapo | [PPO-family presets](./docs/source_en/algorithms/ppo-family.md) |
-| Direct preference optimization (DPO) | dpo | [Preference training](./docs/source_en/tutorials/dpo-preference-training.md) |
-| On-policy distillation (OPD) | opd | [Prompt distillation](./docs/source_en/tutorials/opd-distillation.md) |
-| AgentRL | PPO-family algorithms or synchronous Agent OPD | [AgentRL CLI](./docs/source_en/interfaces/cli.md#agent-train-agentrl-training) |
-| GiGPO | gigpo | [GiGPO training](./examples/gigpo/README.md) |
+| [Supervised fine-tuning (SFT)](./docs/source_en/algorithms/sft.md) | triotune sft | ✅ |
+| [PPO](./docs/source_en/algorithms/ppo-family.md) | triotune rl train --algorithm ppo | ✅ |
+| [GRPO](./docs/source_en/algorithms/grpo.md) | triotune rl train --algorithm grpo | ✅ |
+| [Dr.GRPO](./docs/source_en/algorithms/ppo-family.md#drgrpo-liteppo-and-rloo-changing-the-baseline-scale) | triotune rl train --algorithm drgrpo | ✅ |
+| [LitePPO](./docs/source_en/algorithms/ppo-family.md#drgrpo-liteppo-and-rloo-changing-the-baseline-scale) | triotune rl train --algorithm liteppo | — |
+| [RLOO](./docs/source_en/algorithms/ppo-family.md#drgrpo-liteppo-and-rloo-changing-the-baseline-scale) | triotune rl train --algorithm rloo | — |
+| [REINFORCE](./docs/source_en/algorithms/ppo-family.md#reinforce-keeping-the-most-direct-gradient-signal) | triotune rl train --algorithm reinforce | — |
+| [REINFORCE with baseline](./docs/source_en/algorithms/ppo-family.md#three-components-to-consider-when-choosing-an-algorithm) | triotune rl train --algorithm reinforce_baseline | — |
+| [GSPO](./docs/source_en/algorithms/ppo-family.md#gspo-controlling-updates-with-response-level-ratios) | triotune rl train --algorithm gspo | ✅ |
+| [SAPO](./docs/source_en/algorithms/ppo-family.md#sapo-and-cispo-replacing-the-clipped-objective) | triotune rl train --algorithm sapo | — |
+| [CISPO](./docs/source_en/algorithms/ppo-family.md#sapo-and-cispo-replacing-the-clipped-objective) | triotune rl train --algorithm cispo | ✅ |
+| [DAPO](./docs/source_en/algorithms/ppo-family.md#dapo-filling-the-batch-with-informative-prompt-groups) | triotune rl train --algorithm dapo | — |
+| [Direct preference optimization (DPO)](./docs/source_en/algorithms/dpo.md) | triotune rl train --algorithm dpo | ✅ |
+| [On-policy distillation (OPD)](./docs/source_en/algorithms/opd.md) | triotune rl train --algorithm opd | ✅ |
+| [AgentRL](./docs/source_en/services/agentrl/index.md) | triotune agent train | ✅ |
+| [GiGPO](./examples/gigpo/README.md) | bash examples/gigpo/scripts/run-gigpo-webshop.sh | ✅ |
+
+### Non-training features
+
+| Feature | Command | Example |
+| --- | --- | --- |
+| [Agent probe](./docs/source_en/interfaces/cli.md#agent-probe-tokenizer-and-workflow-diagnostics) | triotune agent probe | [✅](./examples/agent/calculator/README.md#check-the-workflow) |
+| [Inference](./docs/source_en/interfaces/cli.md#infer-text-generation-and-unscored-agent-runs) | triotune infer | [✅](./docs/source_en/guides/training-and-evaluation.md#generate-one-response) |
+| [Evaluation](./docs/source_en/interfaces/cli.md#eval-text-and-agent-evaluation) | triotune eval | [✅](./docs/source_en/guides/training-and-evaluation.md#text-evaluation) |
 
 ## 🧩 Asynchronous training flow diagram
 
@@ -276,7 +284,6 @@ The recipe enables asynchronous rollout prefetch by default. Set agent.async_rol
 
 Related reading 👇
 
-- [Full architecture](./docs/source_en/concepts/architecture.md)
 - [PPO rollout scheduling](./docs/source_en/algorithms/ppo-family.md#optional-asynchronous-rollouts)
 - [Agent rollout scheduling](./docs/source_en/services/agentrl/rewards-and-trajectories.md#asynchronous-rollout-scheduling)
 
@@ -384,5 +391,9 @@ PYTHONPATH=. uv run triotune eval \
 | Preference learning and distillation | [DPO tutorial](./docs/source_en/tutorials/dpo-preference-training.md), [OPD tutorial](./docs/source_en/tutorials/opd-distillation.md) |
 | Tool-using agents | [Calculator tutorial](./docs/source_en/services/agentrl/index.md#minimal-runnable-recipe), [Rewards and trajectories](./docs/source_en/services/agentrl/rewards-and-trajectories.md), [OpenAI integration](./docs/source_en/services/agentrl/openai-integration.md) |
 | Commands, configurations, and custom data | [CLI](./docs/source_en/interfaces/cli.md), [Configuration guide](./docs/source_en/interfaces/configuration.md), [Dataset formats](./docs/source_en/guides/datasets.md#supported-dataset-formats) |
-| SDK and integration | [Python API](./docs/source_en/interfaces/python-api.md), [Architecture](./docs/source_en/concepts/architecture.md) |
+| SDK and integration | [Python API](./docs/source_en/interfaces/python-api.md) |
 | Inspect and resume a run | [Evaluation](./docs/source_en/guides/training-and-evaluation.md), [Run artifacts and metrics](./docs/source_en/guides/logging-and-metrics.md), [Checkpoints and resuming runs](./docs/source_en/guides/checkpoint-resume.md), [Troubleshooting](./docs/source_en/how-to/debug-common-errors.md) |
+
+## License
+
+Triotune is licensed under the [MIT License](https://opensource.org/license/mit/). Models and datasets retain their own licenses. Check the original resource pages before use.
