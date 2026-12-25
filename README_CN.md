@@ -29,7 +29,7 @@ Triotune 提供 Python 训练器和命令行配方，支持模型微调、偏好
 - **重叠采样与更新。** 利用 PyTRIO SDK 的异步接口，PPO 系列和 AgentRL 流程可在更新当前批次时预取下一批 rollout，减少等待，同时保持优化器更新有序。
 - **评测与保存运行产物。** 执行推理和评测、查看指标，并保存训练 checkpoint 或 sampler 权重。
 
-![Triotune architecture](./assets/triotune-architecture.svg)
+![Triotune architecture](./assets/triotune-architecture.png)
 
 ## 📰 项目动态
 

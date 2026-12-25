@@ -28,7 +28,7 @@ Triotune provides Python trainers and CLI recipes for fine-tuning, preference op
 - **Overlap rollout and updates.** PyTRIO's asynchronous APIs let PPO-family and AgentRL workflows prefetch rollouts while the current batch is updating, reducing idle time while keeping optimizer updates ordered.
 - **Evaluate and save runs.** Run inference and evaluation, inspect metrics, and save training checkpoints or sampler weights.
 
-![Triotune architecture](./assets/triotune-architecture.svg)
+![Triotune architecture](./assets/triotune-architecture.png)
 
 ## 📰 News
 
