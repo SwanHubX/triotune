@@ -270,9 +270,9 @@ The recipe enables asynchronous rollout prefetch by default. Set agent.async_rol
 
 | Feature | Command | Example |
 | --- | --- | --- |
-| [Agent probe](./docs/source_en/interfaces/cli.md#agent-probe-tokenizer-and-workflow-diagnostics) | triotune agent probe | [✅](./examples/agent/calculator/README.md#check-the-workflow) |
-| [Inference](./docs/source_en/interfaces/cli.md#infer-text-generation-and-unscored-agent-runs) | triotune infer | [✅](./docs/source_en/guides/training-and-evaluation.md#generate-one-response) |
-| [Evaluation](./docs/source_en/interfaces/cli.md#eval-text-and-agent-evaluation) | triotune eval | [✅](./docs/source_en/guides/training-and-evaluation.md#text-evaluation) |
+| [Agent probe](./docs/source_en/interfaces/cli.md#agent-probe-tokenizer-and-workflow-diagnostics) | triotune agent probe | ✅ |
+| [Inference](./docs/source_en/interfaces/cli.md#infer-text-generation-and-unscored-agent-runs) | triotune infer | ✅ |
+| [Evaluation](./docs/source_en/interfaces/cli.md#eval-text-and-agent-evaluation) | triotune eval | ✅ |
 
 ## 🧩 Asynchronous training flow diagram
 
