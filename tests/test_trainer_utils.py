@@ -3,6 +3,7 @@
 import asyncio
 import json
 import math
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -92,6 +93,48 @@ class LoggingTests(unittest.TestCase):
             args.rollout.num_generations,
         )
         self.assertEqual(init.call_args.kwargs["tags"], ["grpo"])
+
+    def test_wandb_run_uses_entity_text_histogram_steps_and_finish_status(self):
+        backend_run = Mock()
+        backend_run.summary = {}
+        table = Mock()
+        wandb = SimpleNamespace(
+            init=Mock(return_value=backend_run),
+            Table=Mock(return_value=table),
+            Histogram=Mock(side_effect=lambda values: ("histogram", values)),
+        )
+        config = PPOConfig(
+            report_to="wandb", project="project", workspace="team",
+            run_name="run", tags=["test"], log_dir="logs", logging_steps=2,
+        )
+        with patch.dict(sys.modules, {"wandb": wandb}):
+            api = MetricsAPI.from_config(
+                config, default_name="fallback", metadata={"model": "test"}
+            )
+            api.record({"loss": 2.0}, step=1)
+            api.record(
+                {"loss": 4.0}, step=2,
+                histograms={"train/input_tokens": [2, 3]},
+            )
+            api.log_text(key="sample/text", data="hello", step=2, caption="prompt")
+            api.finish(state="crashed", error="failed")
+
+        self.assertEqual(wandb.init.call_args.kwargs["entity"], "team")
+        self.assertEqual(wandb.init.call_args.kwargs["dir"], "logs")
+        backend_run.log.assert_any_call(
+            {"train/loss": 3.0, "train/step": 2.0}, step=2
+        )
+        wandb.Histogram.assert_called_once_with([2.0, 3.0])
+        table.add_data.assert_called_once_with("prompt", "hello")
+        self.assertEqual(backend_run.summary["run/status"], "crashed")
+        self.assertEqual(backend_run.summary["run/error"], "failed")
+        backend_run.finish.assert_called_once_with(exit_code=1)
+
+    def test_wandb_missing_optional_dependency_has_install_hint(self):
+        config = PPOConfig(report_to="wandb")
+        with patch.dict(sys.modules, {"wandb": None}):
+            with self.assertRaisesRegex(RuntimeError, r"triotune\[wandb\]"):
+                start_run(config, default_name="run", metadata={})
 
     def test_tensorboard_events_include_scalars_text_and_final_status(self):
         from tensorboard.backend.event_processing.event_accumulator import (

@@ -538,6 +538,23 @@ class PPOCriticTests(unittest.IsolatedAsyncioTestCase):
 
 
 class ReporterProcessTests(unittest.TestCase):
+    def test_wandb_critic_uses_isolated_entity_run(self):
+        config = PPOConfig(
+            report_to="wandb", project="project", workspace="team",
+            log_dir="logs", run_name="actor",
+        )
+        with patch("triotune.utils.reporting._RunProcess") as process:
+            metrics = critic_metrics(
+                config, name="critic", metadata={"role": "critic"}
+            )
+
+        self.assertIs(metrics._run, process.return_value)
+        payload = process.call_args.args[0]
+        self.assertEqual(payload["_provider"], "wandb")
+        self.assertEqual(payload["entity"], "team")
+        self.assertEqual(payload["name"], "critic")
+        self.assertEqual(payload["dir"], "logs")
+
     def test_tensorboard_reporter_does_not_start_swanlab_process(self):
         config = PPOConfig(report_to="tensorboard", run_name="critic")
         with patch(

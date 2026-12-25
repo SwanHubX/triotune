@@ -1,6 +1,6 @@
-"""Process-isolated SwanLab reporting shared by trainers.
+"""Process-isolated reporting shared by trainers.
 
-The supported SwanLab API permits one active run per process. This utility
+Both supported SDKs have process-global active-run behavior. This utility
 uses public run methods in a small pipe-backed reporter for a secondary run
 without moving PyTRIO training clients or model execution out of the trainer
 process. It is deliberately algorithm-agnostic: callers supply the run name
@@ -17,14 +17,22 @@ from .metrics import MetricsAPI
 
 
 def _worker(source, sink):
-    import swanlab
-
     run = None
     try:
         for line in source:
             action, payload = json.loads(line)
             if action == "init":
-                run = swanlab.init(**payload)
+                provider = payload.pop("_provider", "swanlab")
+                if provider == "wandb":
+                    import wandb
+
+                    from .metrics import _WandbRun
+
+                    run = _WandbRun(wandb, wandb.init(**payload))
+                else:
+                    import swanlab
+
+                    run = swanlab.init(**payload)
                 sink.write(json.dumps(["ready", None]) + "\n")
                 sink.flush()
             elif action == "finish":
@@ -88,10 +96,10 @@ class _RunProcess:
         self.process.stdin.flush()
 
     def log(self, data, *, step):
-        self._send("log", dict(data=data, step=step))
+        self._send("log", {"data": data, "step": step})
 
     def log_text(self, *, key, data, step):
-        self._send("log_text", dict(key=key, data=data, step=step))
+        self._send("log_text", {"key": key, "data": data, "step": step})
 
     def _cleanup(self):
         self.closed = True
@@ -111,7 +119,7 @@ class _RunProcess:
         if self.closed:
             return
         try:
-            self._send("finish", dict(state=state, error=error))
+            self._send("finish", {"state": state, "error": error})
             self._wait("finished")
         finally:
             self._cleanup()
@@ -133,18 +141,26 @@ def isolated_metrics(config, *, name, metadata):
             default_name=name,
             metadata=metadata,
         )
-    return MetricsAPI(
-        _RunProcess(
-            dict(
-                project=config.project,
-                workspace=config.workspace,
-                tags=config.tags,
-                name=name,
-                log_dir=config.log_dir,
-                config={**asdict(config), **metadata},
-            )
-        )
-    )
+    if config.report_to == "wandb":
+        payload = {
+            "_provider": "wandb",
+            "project": config.project,
+            "entity": config.workspace,
+            "tags": config.tags,
+            "name": name,
+            "dir": config.log_dir,
+            "config": {**asdict(config), **metadata},
+        }
+    else:
+        payload = {
+            "project": config.project,
+            "workspace": config.workspace,
+            "tags": config.tags,
+            "name": name,
+            "log_dir": config.log_dir,
+            "config": {**asdict(config), **metadata},
+        }
+    return MetricsAPI(_RunProcess(payload))
 
 
 # Historical PPO callers used this name before reporting moved to utils.

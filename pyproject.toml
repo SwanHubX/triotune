@@ -39,6 +39,7 @@ tensorboard = [
     "tensorboard>=2.14,<3",
     "tensorboardX>=2.6,<3",
 ]
+wandb = ["wandb>=0.19,<1"]
 openai = ["openai>=1.66,<3"]
 openai-proxy = ["openai>=1.66,<3", "fastapi>=0.100"]
 revisql = [

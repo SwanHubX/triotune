@@ -110,7 +110,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --save-steps、--state-dir | 设置 Train checkpoint 的周期保存间隔和训练状态 manifest 的本地保存目录。 |
 | --resume-from、--weights-from | 用 --resume-from 从本地训练状态 manifest 或 PyTRIO Train URI 续训。Train URI 会恢复优化器状态并估算数据位置，仅支持无需重放数据的恢复；多轮或跨过首轮数据量的训练请使用本地 manifest。用 --weights-from 加载已有的 sampler 权重，并使用新的优化器开始训练。 |
 | --sampler-enabled、--sampler-save-steps | 开启或关闭 sampler 权重导出，并设置保存间隔。开启后，间隔为 0 时只在训练成功结束时导出，为正数时也会每隔指定步数导出。 |
-| --report-to、--run-name、--log-dir、--logging-steps、--record-histograms | SwanLab/TensorBoard/关闭 reporting、运行名、日志目录、写入周期和 TensorBoard 输入长度 histogram。布尔参数使用 true/false。 |
+| --report-to、--run-name、--log-dir、--logging-steps、--record-histograms | SwanLab/TensorBoard/W&B/关闭 reporting、运行名、日志目录、写入周期和输入长度 histogram。布尔参数使用 true/false。W&B 需要 `triotune[wandb]`。 |
 | --stop-after-step | 在指定 global step 后结束本次训练调用。要从该状态继续训练，需配置并使用兼容的完整训练状态 checkpoint。 |
 | --print-config | 打印有效 SFT 配置，不创建 trainer。 |
 | --output-format、--result-path | 终端结果格式为 text 或 json；可将最终 SFTState 写到 JSON 文件。 |
@@ -179,7 +179,7 @@ OPD 数据行需要 prompt，且需要有效 teacher 配置。除公共参数外
 
 PPO-family 专属 flags：--num-generations、--max-tokens、--eps-clip、--update-epochs、--kl-coef、--critic-enabled true/false、--reward module:callable。reward factory 使用 module:callable 形式，并返回 reward callable。
 
---report-to 的可用值由 reporting 配置支持范围决定；通常为 swanlab、tensorboard 或 none。更细粒度的 actor、optimizer、rollout、evaluation 和 checkpoint 字段可放在配置文件对应 section，或通过 --set 传入。
+--report-to 的可用值由 reporting 配置支持范围决定；当前为 swanlab、tensorboard、wandb 或 none。更细粒度的 actor、optimizer、rollout、evaluation 和 checkpoint 字段可放在配置文件对应 section，或通过 --set 传入。
 
 ## AgentRL 训练
 

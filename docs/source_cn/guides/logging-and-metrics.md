@@ -49,7 +49,7 @@ YAML 中的 output.output_dir 相对于配置文件所在目录，CLI 中的 --o
 | PPO 与 GRPO | eval/reward_mean 是采样回答在当前配方下的平均奖励，具体含义由奖励函数决定。 |
 | Prompt OPD | eval/reverse_kl_sampled 估计采样回答上的学生与教师分布差异。任务正确率可通过独立评测获取。 |
 
-配置后可在 SwanLab 或 TensorBoard 查看训练指标。对比不同运行时，使用相同的验证 split 和设置。服务 token 用量以 PyTRIO 服务端记录为准。[独立评测](./training-and-evaluation.md)
+配置后可在 SwanLab、TensorBoard 或 W&B 查看训练指标。对比不同运行时，使用相同的验证 split 和设置。服务 token 用量以 PyTRIO 服务端记录为准。[独立评测](./training-and-evaluation.md)
 
 ### 用 SwanLab 查看和对比指标
 

@@ -332,6 +332,41 @@ class _TensorBoardRun:
             self._writer.close()
 
 
+class _WandbRun:
+    """Adapt a W&B run to the shared metrics run API."""
+
+    def __init__(self, wandb_module: Any, run: Any) -> None:
+        self._wandb = wandb_module
+        self._run = run
+
+    def log(self, data: Mapping[str, Any], *, step: int) -> None:
+        self._run.log(dict(data), step=int(step))
+
+    def log_text(
+        self, *, key: str, data: Any, step: int, caption: Any = None
+    ) -> None:
+        values = list(data) if isinstance(data, (list, tuple)) else [data]
+        captions = (
+            list(caption)
+            if isinstance(caption, (list, tuple))
+            else [caption] * len(values)
+        )
+        table = self._wandb.Table(columns=["caption", "text"])
+        for index, value in enumerate(values):
+            heading = captions[index] if index < len(captions) else None
+            table.add_data("" if heading is None else str(heading), str(value))
+        self._run.log({key: table}, step=int(step))
+
+    def log_histogram(self, *, key: str, values: list[float], step: int) -> None:
+        self._run.log({key: self._wandb.Histogram(values)}, step=int(step))
+
+    def finish(self, *, state: str = "success", error: str | None = None) -> None:
+        self._run.summary["run/status"] = state
+        if error is not None:
+            self._run.summary["run/error"] = error
+        self._run.finish(exit_code=0 if state == "success" else 1)
+
+
 def start_run(
     args: Any,
     *,
@@ -380,6 +415,23 @@ def start_run(
             config=config,
             purge_step=purge_step,
         )
+    if args.report_to == "wandb":
+        try:
+            import wandb
+        except ImportError as error:
+            raise RuntimeError(
+                "W&B reporting requires the 'wandb' extra: "
+                "pip install 'triotune[wandb]'"
+            ) from error
+        run = wandb.init(
+            project=args.project,
+            entity=args.workspace,
+            tags=args.tags,
+            name=name,
+            dir=selected_log_dir,
+            config=config,
+        )
+        return _WandbRun(wandb, run)
     return swanlab.init(
         project=args.project,
         workspace=args.workspace,

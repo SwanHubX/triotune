@@ -513,7 +513,13 @@ optimizer: {learning_rate: 0.0001}
 
     def test_invalid_reporting_option_is_rejected_by_parser(self) -> None:
         with self.assertRaises(SystemExit):
+            build_parser().parse_args(["sft", "--report-to", "unknown"])
+
+    def test_wandb_reporting_option_is_accepted_by_parser(self) -> None:
+        config = build_sft_config(
             build_parser().parse_args(["sft", "--report-to", "wandb"])
+        )
+        self.assertEqual(config.report_to, "wandb")
 
     def test_no_record_histograms_overrides_file(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
