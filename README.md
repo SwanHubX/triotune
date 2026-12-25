@@ -46,6 +46,7 @@ Triotune provides Python trainers and CLI recipes for fine-tuning, preference op
 - **Fine-tuning and distillation.** Start with [SFT](./examples/sft/README.md), [DPO](./examples/dpo/README.md), or [OPD](./examples/opd/README.md).
 - **Reward-based RL.** Run [PPO](./examples/ppo/README.md), [GRPO](./examples/grpo/README.md), [GiGPO](./examples/gigpo/README.md), or the [CISPO ReViSQL example](./examples/agent/revisql/README.md). Additional PPO-family presets include Dr.GRPO, LitePPO, RLOO, REINFORCE, REINFORCE with a baseline, GSPO, SAPO, and DAPO. See the [PPO-family guide](./docs/source_en/algorithms/ppo-family.md).
 - **Tool-using agents.** Try [Calculator](./examples/agent/calculator/README.md), [ReViSQL](./examples/agent/revisql/README.md), and [WebShop](./examples/agent/webshop-tcod/README.md) AgentRL workflows with multi-turn tool calls and task rewards.
+- **Experiment reporting.** `report_to` supports SwanLab, TensorBoard, W&B, or `null` to disable the experiment backend. W&B is available with the `wandb` extra.
 - **Asynchronous rollouts.** PPO-family and AgentRL workflows can prefetch a rollout while updating the current batch. Fixed snapshots and policy-age limits bound collection, while optimizer updates remain ordered.
 
 ## 📦 Installation
