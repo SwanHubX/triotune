@@ -115,7 +115,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --train-checkpoint-display-name, --train-checkpoint-description | Set labels for saved Train checkpoints, which contain optimizer state. The name accepts `{algorithm}`, `{component}`, `{step}` and `{phase}` templates. |
 | --sampler-weights-display-name, --sampler-weights-description | Set labels for exported sampler weights used for inference. The name accepts `{algorithm}`, `{component}`, `{step}` and `{phase}` templates. |
 | --display-name, --description | Legacy aliases that fill unset PyTRIO session and saved-weight labels. Prefer the resource-specific options above. |
-| --report-to, --run-name, --log-dir, --logging-steps, --record-histograms | SwanLab/TensorBoard/disabled reporting, run name, log directory, logging frequency, and TensorBoard input-length histograms. Boolean options use true/false. |
+| --report-to, --run-name, --log-dir, --logging-steps, --record-histograms | SwanLab/TensorBoard/W&B/disabled reporting, run name, log directory, logging frequency, and input-length histograms. Boolean options use true/false. W&B requires `triotune[wandb]`. |
 | --stop-after-step | End the current training call after the specified global step. Resuming later requires a compatible full training-state checkpoint. |
 | --print-config | Print the effective SFT configuration without constructing a trainer. |
 | --output-format, --result-path | Print text or JSON results; optionally write the final SFTState to a JSON file. |
@@ -189,7 +189,7 @@ See how to prepare prompt-only rows, choose the token budget, and read validatio
 
 PPO-family-specific options are --num-generations, --max-tokens, --eps-clip, --update-epochs, --kl-coef, --critic-enabled true/false, and --reward module:callable. The reward factory must return a reward callable.
 
-The report target is validated by the reporting configuration; supported values are generally swanlab, tensorboard, and none. More detailed actor, optimizer, rollout, evaluation, and checkpoint fields can be set in the corresponding YAML sections or with --set.
+The report target is validated by the reporting configuration; supported values are swanlab, tensorboard, wandb, and none. More detailed actor, optimizer, rollout, evaluation, and checkpoint fields can be set in the corresponding YAML sections or with --set.
 
 ## agent train: AgentRL training
 

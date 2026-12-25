@@ -517,7 +517,10 @@ class SFTTrainer:
                 sampler_error = error
         token_count = compute_target_tokens(datums)
         histograms = None
-        if self.args.report_to == "tensorboard" and self.args.record_histograms:
+        if (
+            self.args.report_to in {"tensorboard", "wandb"}
+            and self.args.record_histograms
+        ):
             histograms = {
                 "train/input_tokens_per_example": [
                     len(example.model_input) for example in examples

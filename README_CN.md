@@ -47,6 +47,7 @@ Triotune 提供 Python 训练器和命令行配方，支持模型微调、偏好
 - **微调与蒸馏。** 使用 [SFT](./examples/sft/README.md)、[DPO](./examples/dpo/README.md) 或 [OPD](./examples/opd/README.md) 训练模型。
 - **基于奖励的强化学习。** 运行 [PPO](./examples/ppo/README.md)、[GRPO](./examples/grpo/README.md)、[GiGPO](./examples/gigpo/README.md)，或 [CISPO ReViSQL 示例](./examples/agent/revisql/README.md)。PPO 系列还提供 Dr.GRPO、LitePPO、RLOO、REINFORCE、带 baseline 的 REINFORCE、GSPO、SAPO 和 DAPO 等预设，详见 [PPO 系列算法指南](./docs/source_cn/algorithms/ppo-family.md)。
 - **工具调用型 Agent。** 通过 [Calculator](./examples/agent/calculator/README.md)、[ReViSQL](./examples/agent/revisql/README.md) 和 [WebShop](./examples/agent/webshop-tcod/README.md) AgentRL 工作流进行多轮工具交互，并根据任务结果评分。
+- **训练指标可观测。** 支持使用 [SwanLab](https://swanlab.cn/)、[TensorBoard](https://www.tensorflow.org/tensorboard) 和 [Weights & Biases](https://wandb.ai/site) 查看训练指标。
 - **异步 rollout。** PPO 系列和 AgentRL 流程可以在更新当前批次时预取下一批。固定策略快照和策略年龄限制控制预取范围，优化器更新仍按顺序执行。
 
 ## 📦 环境安装

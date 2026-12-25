@@ -1057,14 +1057,14 @@ class ReportingConfig:
     """Configure metric aggregation and optional experiment reporting.
 
     Parameters:
-        report_to (`"swanlab"`, `"tensorboard"`, or `None`, default `None`):
+        report_to (`"swanlab"`, `"tensorboard"`, `"wandb"`, or `None`, default `None`):
             Optional reporting backend. ``None`` keeps terminal progress and
             local JSONL history without starting an experiment backend.
         project (`str`, default `"trio-cookbook"`):
-            SwanLab project receiving the run. Algorithm configs provide more
+            Experiment project receiving the run. Algorithm configs provide more
             specific defaults where useful.
         workspace (`str` or `None`, default `None`):
-            SwanLab workspace or organization. ``None`` uses the account default.
+            SwanLab workspace or W&B entity. ``None`` uses the account default.
         tags (`list[str]` or `None`, default `None`):
             Optional nonempty labels used to search and compare runs.
         run_name (`str` or `None`, default `None`):
@@ -1085,7 +1085,7 @@ class ReportingConfig:
             Deprecated constructor alias for ``logging_steps``.
     """
 
-    report_to: Literal["swanlab", "tensorboard"] | None = None
+    report_to: Literal["swanlab", "tensorboard", "wandb"] | None = None
     project: str = "trio-cookbook"
     workspace: str | None = None
     tags: list[str] | None = None
@@ -1096,7 +1096,7 @@ class ReportingConfig:
 
     def __init__(
         self,
-        report_to: Literal["swanlab", "tensorboard"] | None = None,
+        report_to: Literal["swanlab", "tensorboard", "wandb"] | None = None,
         project: str = "trio-cookbook",
         workspace: str | None = None,
         tags: list[str] | None = None,
@@ -1158,9 +1158,9 @@ class ReportingConfig:
         self.logging_steps = value
 
     def __post_init__(self) -> None:
-        if self.report_to not in (None, "swanlab", "tensorboard"):
+        if self.report_to not in (None, "swanlab", "tensorboard", "wandb"):
             raise ValueError(
-                "report_to must be 'swanlab', 'tensorboard', or None."
+                "report_to must be 'swanlab', 'tensorboard', 'wandb', or None."
             )
         _non_empty_string("project", self.project)
         for name in ("workspace", "run_name", "log_dir"):

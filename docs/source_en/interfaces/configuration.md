@@ -208,8 +208,8 @@ output:
 | pytrio.training_run.display_name, description | Labels for the parent training run shown on the PyTRIO weights page. |
 | pytrio.train_checkpoint.display_name, description | Labels for Train checkpoints saved with optimizer state. The name supports `{algorithm}`, `{component}`, `{step}` and `{phase}` templates. |
 | pytrio.sampler_weights.display_name, description | Labels for exported sampler weights used for inference. The name supports `{algorithm}`, `{component}`, `{step}` and `{phase}` templates. |
-| reporting.report_to | swanlab, tensorboard, or null. |
-| reporting.logging_steps, record_histograms | Positive logging interval and a boolean histogram switch. SFT records histograms with TensorBoard. |
+| reporting.report_to | swanlab, tensorboard, wandb, or null. W&B requires `triotune[wandb]`; workspace maps to the W&B entity. |
+| reporting.logging_steps, record_histograms | Positive logging interval and a boolean histogram switch. SFT records histograms with TensorBoard or W&B. |
 | output.output_dir | Optional experiment parent; each run gets a separate version directory. Without it, artifacts go under output/<algorithm>/<run-id> in the working directory. TRIOTUNE_OUTPUT_DIR can set the default root. |
 | output.add_version | Defaults to true for output_dir and standalone state_dir. Set false to use exact paths. |
 | output.enabled, save_config, save_result, save_train_log | Boolean switches for the output directory and individual artifacts. |

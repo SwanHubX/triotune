@@ -35,10 +35,10 @@ def _report_target(value: str) -> str | None:
     normalized = value.strip().lower()
     if normalized == "none":
         return None
-    if normalized in {"swanlab", "tensorboard"}:
+    if normalized in {"swanlab", "tensorboard", "wandb"}:
         return normalized
     raise argparse.ArgumentTypeError(
-        "report target must be 'swanlab', 'tensorboard', or 'none'"
+        "report target must be 'swanlab', 'tensorboard', 'wandb', or 'none'"
     )
 
 
@@ -262,7 +262,7 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     parser.add_argument(
         "--report-to",
         type=_report_target,
-        metavar="{swanlab,tensorboard,none}",
+        metavar="{swanlab,tensorboard,wandb,none}",
         default=argparse.SUPPRESS,
     )
     parser.add_argument("--run-name", default=argparse.SUPPRESS)

@@ -204,8 +204,8 @@ output:
 | checkpoint.weights_from | 使用 trio:// sampler 权重 URI 初始化训练，优化器和数据游标从头开始。weights_from 和 resume_from 最多选一个。 |
 | checkpoint.display_name、description | 旧字段为会话、Train 和 sampler 逐字段提供回退值。新字段优先，TrainingRun 不使用旧字段。 |
 | checkpoint.sampler | 将 enabled 设为 true 可导出 sampler 权重。save_every 为 0 时只在训练成功结束时导出。ttl_seconds 为正数秒，设为 null 时沿用服务端保留策略。 |
-| reporting.report_to | swanlab、tensorboard 或 null。 |
-| reporting.logging_steps、record_histograms | 正整数日志间隔和布尔型直方图开关。SFT 使用 TensorBoard 记录直方图。 |
+| reporting.report_to | swanlab、tensorboard、wandb 或 null。W&B 需安装 `triotune[wandb]`；workspace 映射到 W&B entity。 |
+| reporting.logging_steps、record_histograms | 正整数日志间隔和布尔型直方图开关。SFT 会向 TensorBoard 或 W&B 记录输入长度和监督 token 直方图。 |
 | output.output_dir | 可选实验父目录；每次运行创建独立版本。未配置时使用当前目录的 output/<algorithm>/<run-id>/，也可用 TRIOTUNE_OUTPUT_DIR 指定默认根路径。 |
 | output.add_version | 默认为 true，为 output_dir 或单独配置的 state_dir 创建版本目录。设为 false 时使用精确路径。 |
 | output.enabled、save_config、save_result、save_train_log | 分别控制输出目录和各项产物的布尔开关。 |

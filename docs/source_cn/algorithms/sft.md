@@ -37,7 +37,21 @@ uv run triotune sft \
 ```
 
 project、workspace 和 tags 继续在 YAML 的 reporting 模块中设置。使用
-TensorBoard：
+W&B 时安装可选依赖 `uv sync --extra wandb`，并通过 `wandb login` 完成认证；workspace
+会作为 W&B entity 传递：
+
+```bash
+uv run --extra wandb triotune sft \
+  --config examples/sft/gsm8k_sft_args.yaml \
+  --report-to wandb \
+  --run-name gsm8k-sft-wandb \
+  --log-dir output/sft-wandb \
+  --logging-steps 10 \
+  --record-histograms true \
+  --max-steps 100
+```
+
+使用 TensorBoard：
 
 ```bash
 uv run --extra tensorboard triotune sft \
@@ -209,7 +223,7 @@ prompt_ids = template.render(messages, add_generation_prompt=True)
 ## Triotune 实现说明
 
 - **评估：**evaluation.steps: 20、before_train: true、after_train: true；batch_size: 4、max_batches: 4 限制每轮验证规模。设 data.valid_dataset: [] 关闭验证。只做 forward，记录按有效监督 token 加权的 eval/loss、eval/perplexity，不是生成答案准确率。
-- **日志：**reporting.report_to 支持 swanlab、tensorboard 或 null。SwanLab 使用 project、workspace、run_name 和 tags；TensorBoard 将事件写入 log_dir/run_name。null 关闭实验后端。logging_steps 统一控制训练 scalar 窗口和已启用的 histogram；record_histograms 开启本地输入长度与监督 token 分布，不表示远端参数或梯度。评估和最终摘要仍立即上报。
+- **日志：**reporting.report_to 支持 swanlab、tensorboard、wandb 或 null。SwanLab 使用 project、workspace、run_name 和 tags；W&B 将 workspace 映射为 entity，并使用 project、run_name 和 tags；TensorBoard 将事件写入 log_dir/run_name。null 关闭实验后端。logging_steps 统一控制训练 scalar 窗口和已启用的 histogram；record_histograms 开启本地输入长度与监督 token 分布，不表示远端参数或梯度。评估和最终摘要仍立即上报。
 - **保存：**checkpoint.save_every: 20 按更新次数保存，0 仍保存最终训练状态；URI 记录在 checkpoint/path 和返回状态的 checkpoint_path。案例还启用了 checkpoint.sampler：enabled 开启推理权重导出，sampler.save_every 使用独立的 global step 周期，0 表示只导出最终权重；sampler.ttl_seconds 省略或为 null 时使用 PyTRIO 的保留策略。sampler URI 返回在 sampler_checkpoint_path 中，不包含优化器状态。
 
 更多接口细节见[配置源码](../../../triotune/api/cli_args.py)和[trainer 实现](../../../triotune/trainer/sft_trainer.py)。

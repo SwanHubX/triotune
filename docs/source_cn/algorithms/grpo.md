@@ -286,9 +286,9 @@ token_rewards、turn_ids 与回答 token 对齐；values 的长度为回答长�
   token 模式将 KL 加入奖励后计算 GAE；turn 模式将其保留为 actor 优势中的 token 局部项。
 - **评估：** evaluation.steps、before_train、after_train、batch_size、max_batches
   控制在可重复遍历的验证集上评估奖励；使用当前 rollout 采样配置，包括每题回答数。
-- **日志：** reporting.report_to 支持 swanlab、tensorboard 或 null。actor 和 critic 共用一个实验，
+- **日志：** reporting.report_to 支持 swanlab、tensorboard、wandb 或 null。actor 和 critic 指标共用同一命名空间；W&B/SwanLab 会为 critic 使用隔离的第二个 run，
   指标位于 reward/&#42;、train/&#42;、policy/&#42;、critic/&#42;、eval/&#42;、time/&#42;、usage/&#42;。
-  部分指标需要启用对应组件或选项。TensorBoard 事件写入 reporting.log_dir/run_name；
+  部分指标需要启用对应组件或选项。W&B 将 workspace 映射为 entity；TensorBoard 事件写入 reporting.log_dir/run_name；
   reporting.log_dir 还会写入独立 JSONL 历史；
   reporting.logging_steps 控制训练指标聚合窗口。
 - **Token 用量：** usage/actor_train_tokens 和 usage/critic_train_tokens
