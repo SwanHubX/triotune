@@ -274,9 +274,9 @@ PYTHONPATH=. uv run --extra ppo triotune agent train \
 
 | 功能 | 命令 | 示例 |
 | --- | --- | --- |
-| [Agent probe](./docs/source_cn/interfaces/cli.md#agent-probe检查-tokenizer-与-workflow) | triotune agent probe | [✅](./examples/agent/calculator/README.md#check-the-workflow) |
-| [推理](./docs/source_cn/interfaces/cli.md#文本推理与无评分-agent-运行) | triotune infer | [✅](./docs/source_cn/guides/training-and-evaluation.md#生成一条回答) |
-| [评测](./docs/source_cn/interfaces/cli.md#eval文本与-agent-评估) | triotune eval | [✅](./docs/source_cn/guides/training-and-evaluation.md#文本评测) |
+| [Agent probe](./docs/source_cn/interfaces/cli.md#agent-probe检查-tokenizer-与-workflow) | triotune agent probe | ✅ |
+| [推理](./docs/source_cn/interfaces/cli.md#文本推理与无评分-agent-运行) | triotune infer | ✅ |
+| [评测](./docs/source_cn/interfaces/cli.md#eval文本与-agent-评估) | triotune eval | ✅ |
 
 ## 🧩 异步训练原理流程图
 
