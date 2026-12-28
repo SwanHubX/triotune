@@ -1,0 +1,6 @@
+interface:
+  display_name: "Triotune"
+  short_description: "Prepare data, train, infer, and evaluate models with Triotune"
+  default_prompt: "Use $triotune-skill to inspect this dataset and prepare or run a Triotune training, inference, or evaluation workflow."
+policy:
+  allow_implicit_invocation: true
