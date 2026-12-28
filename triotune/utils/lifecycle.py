@@ -326,6 +326,8 @@ class RunReporter:
             fields = DPO_TRAIN_FIELDS
         elif self.algorithm == "opd":
             fields = OPD_TRAIN_FIELDS
+        elif self.algorithm == "opsd":
+            fields = OPD_TRAIN_FIELDS
         elif self.algorithm == "agent-opd":
             fields = AGENT_OPD_TRAIN_FIELDS
         elif self.algorithm.startswith("agent-"):
@@ -368,6 +370,7 @@ class RunReporter:
             "sft": "SFT",
             "dpo": "DPO",
             "opd": "OPD",
+            "opsd": "OPSD",
             "ppo-family": "PPO-family",
             "agent-opd": "Agent OPD",
             "agent-ppo-family": "Agent PPO-family",

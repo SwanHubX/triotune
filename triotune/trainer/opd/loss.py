@@ -142,3 +142,37 @@ class SampledReverseKLLoss:
 
 
 __all__ = ["SampledReverseKLLoss", "distillation_advantages"]
+
+
+# ---------------------------------------------------------------------------
+# OPSD sampled-token teacher-minus-behavior advantage
+# ---------------------------------------------------------------------------
+
+
+def opsd_advantages(
+    student: Sequence[float], teacher: Sequence[float], *, kl_coef: float
+) -> list[float]:
+    """Compute detached ``kl_coef * (teacher - behavior)`` token signals."""
+    student_values = validate_logprobs(student, source="Student completion")
+    teacher_values = validate_logprobs(teacher, source="Teacher completion")
+    if len(student_values) != len(teacher_values):
+        raise ValueError("Student and teacher logprobs must align.")
+    if (
+        isinstance(kl_coef, bool)
+        or not isinstance(kl_coef, (int, float))
+        or not math.isfinite(kl_coef)
+        or kl_coef <= 0
+    ):
+        raise ValueError("kl_coef must be finite and positive.")
+    values = [
+        float(kl_coef) * (teacher_value - student_value)
+        for student_value, teacher_value in zip(
+            student_values, teacher_values, strict=True
+        )
+    ]
+    if any(not math.isfinite(value) for value in values):
+        raise ValueError("OPSD advantages must be finite.")
+    return values
+
+
+__all__.append("opsd_advantages")

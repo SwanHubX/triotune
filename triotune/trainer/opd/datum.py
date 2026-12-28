@@ -57,3 +57,31 @@ def build_opd_datum(
 
 
 __all__ = ["build_opd_datum"]
+
+
+# ---------------------------------------------------------------------------
+# OPSD policy Datum adapter
+# ---------------------------------------------------------------------------
+
+
+def build_opsd_datum(
+    prompt: Sequence[int] | Any,
+    completion: Sequence[int],
+    behavior_logprobs: Sequence[float],
+    advantages: Sequence[float],
+    *,
+    model_input_factory: Callable[[Sequence[int]], Any] | None = None,
+    datum_factory: Callable[..., Any] | None = None,
+) -> Any:
+    """Build a prompt-masked Datum for the sampled-token OPSD objective."""
+    return build_opd_datum(
+        prompt,
+        completion,
+        behavior_logprobs,
+        advantages,
+        model_input_factory=model_input_factory,
+        datum_factory=datum_factory,
+    )
+
+
+__all__.append("build_opsd_datum")

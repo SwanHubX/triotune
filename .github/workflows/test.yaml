@@ -87,6 +87,15 @@ jobs:
             tests.test_pytrio_compatibility \
             tests.test_tokenizer_policy \
             tests.test_sampler_weight_resume \
+            tests.test_opsd_compatibility \
+            tests.test_opsd_data \
+            tests.test_opsd_loss \
+            tests.test_opsd_checkpoint \
+            tests.test_opsd_sampler_checkpoint \
+            tests.test_opsd_trainer \
+            tests.test_train_cli_dispatch \
+            tests.test_cli_parameter_matrix \
+            tests.test_trainer_config \
             tests.test_sft_trainer \
             tests.test_cli_sft
 

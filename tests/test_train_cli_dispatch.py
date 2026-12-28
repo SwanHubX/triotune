@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, patch
 import yaml
 
 from test_policy_cli import invoke
-from triotune.api.cli_args import DPOConfig, OPDConfig
+from triotune.api.cli_args import DPOConfig, OPDConfig, OPSDConfig
 
 
 class TrainDispatchTests(unittest.TestCase):
@@ -57,6 +57,18 @@ class TrainDispatchTests(unittest.TestCase):
                 self.assertEqual(status, 0, error)
                 self.assertIsInstance(trainer.call_args.kwargs["args"], config)
                 trainer.return_value.train_async.assert_awaited_once_with(stop_after_step=None)
+
+    def test_opsd_dispatches_problem_solution_data_to_opsd_trainer(self):
+        with patch("triotune.cli.rl.OPSDTrainer") as trainer:
+            trainer.return_value.train_async = AsyncMock()
+            status, _, error = invoke(
+                "rl", "train", "--algorithm", "opsd", "--base-model", "base",
+                "--train-dataset", self.write_row(problem="solve", solution="answer"),
+            )
+        self.assertEqual(status, 0, error)
+        self.assertIsInstance(trainer.call_args.kwargs["args"], OPSDConfig)
+        self.assertEqual(trainer.call_args.kwargs["args"].problem_key, "problem")
+        trainer.return_value.train_async.assert_awaited_once_with(stop_after_step=None)
 
     def test_invalid_data_teacher_and_resume_precede_clients(self):
         with patch("pytrio.ServiceClient") as service:

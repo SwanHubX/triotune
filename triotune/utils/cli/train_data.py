@@ -46,7 +46,15 @@ def load_training_data(config, *, algorithm, agent=False, teacher_groups=None,
                         raise ValueError(f"{location}.task must be a mapping.")
                     continue
                 key = config.data.prompt_key if algorithm == "dpo" else config.rollout.prompt_key
-                validate_prompt(row.get(key), f"{location}.{key}")
+                if algorithm == "opsd":
+                    # Dataset column mappings have already been applied by the
+                    # shared dataset loader, so validate the canonical OPSD keys.
+                    for field in (config.problem_key, config.solution_key):
+                        value = row.get(field)
+                        if not isinstance(value, str) or not value.strip():
+                            raise ValueError(f"{location}.{field} must contain non-empty text.")
+                else:
+                    validate_prompt(row.get(key), f"{location}.{key}")
                 if algorithm == "dpo":
                     for completion in ("chosen", "rejected"):
                         validate_prompt(row.get(completion), f"{location}.{completion}")

@@ -7,7 +7,7 @@ from typing import Any
 
 from ...api.client_api import call_async, sdk_object
 from ...api.capabilities import validate_sampling_request
-from .contracts import OPDPrompt, OPDRollout
+from .contracts import OPDPrompt, OPDRollout, OPSDPrompt, OPSDRollout
 
 # ---------------------------------------------------------------------------
 # SDK response compatibility
@@ -136,3 +136,65 @@ class OPDRolloutPhase:
 
 
 __all__ = ["OPDRolloutPhase"]
+
+
+# ---------------------------------------------------------------------------
+# OPSD student rollout phase with configured sampling distribution
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class OPSDRolloutPhase:
+    """Sample OPSD student completions with configured distribution controls."""
+
+    async def sample_prompt(
+        self, *, sampler: Any, prompt: OPSDPrompt, prompt_index: int,
+        behavior_policy_version: int, config: Any, seed_offset: int,
+        sampling_params_factory: Any = None, model_input_factory: Any = None,
+    ) -> list[OPSDRollout]:
+        """Return one validated completion group for a student prompt."""
+        rollout = config.rollout
+        max_tokens = rollout.max_completion_length
+        if rollout.max_length is not None:
+            max_tokens = min(max_tokens, rollout.max_length - len(prompt.student_tokens))
+        if max_tokens < 1:
+            raise ValueError("OPSD student prompt leaves no completion token budget.")
+        seed = config.training.seed
+        if seed is not None:
+            seed += seed_offset + prompt_index
+        params = sdk_object("SamplingParams", {
+            "max_tokens": max_tokens,
+            "temperature": rollout.temperature,
+            "top_p": rollout.top_p,
+            "top_k": rollout.top_k,
+            "seed": seed,
+            "stop": rollout.stop,
+        }, sampling_params_factory)
+        prompt_input = model_input_factory(prompt.student_tokens) if model_input_factory else prompt.student_tokens
+        validate_sampling_request(prompt_input, params, rollout.num_generations)
+        response = await call_async(
+            sampler, "sample", prompt=prompt_input,
+            num_samples=rollout.num_generations, sampling_params=params,
+        )
+        sequences = _field(response, "sequences", _field(response, "samples"))
+        if sequences is None or len(sequences) != rollout.num_generations:
+            raise ValueError("Student sampler returned an unexpected completion count.")
+        results = []
+        for sample_index, sequence in enumerate(sequences):
+            tokens = _field(sequence, "tokens", _field(sequence, "completion_tokens"))
+            logprobs = _field(sequence, "logprobs")
+            if tokens is None or logprobs is None:
+                raise ValueError("Student sampler must return completion tokens and logprobs.")
+            reason = _field(sequence, "stop_reason")
+            reason = str(getattr(reason, "value", reason)).lower()
+            if len(tokens) > max_tokens:
+                raise ValueError("Student completion exceeds its requested token budget.")
+            results.append(OPSDRollout(
+                prompt, tokens, logprobs, sample_index, behavior_policy_version,
+                reason in {"length", "max_tokens", "max_length"} or len(tokens) >= max_tokens,
+                rollout.max_length,
+            ))
+        return results
+
+
+__all__.append("OPSDRolloutPhase")

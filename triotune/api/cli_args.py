@@ -2932,6 +2932,176 @@ class OPDConfig(BaseTrainerConfig):
         return cls(**modules)
 
 
+# ---------------------------------------------------------------------------
+# OPSD CLI configuration
+# ---------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class OPSDRolloutConfig(OPDRolloutConfig):
+    """Configure OPSD student sampling, including its distribution controls."""
+
+    temperature: float = 1.0
+    top_p: float = 1.0
+    top_k: int = -1
+
+    def __post_init__(self, chat_template_kwargs=None) -> None:
+        OPDRolloutConfig.__post_init__(self, chat_template_kwargs)
+        if not isinstance(self.temperature, (int, float)) or self.temperature <= 0:
+            raise ValueError("rollout.temperature must be positive.")
+        if not isinstance(self.top_p, (int, float)) or not 0 < self.top_p <= 1:
+            raise ValueError("rollout.top_p must be in (0, 1].")
+        if isinstance(self.top_k, bool) or not isinstance(self.top_k, int) or self.top_k < -1:
+            raise ValueError("rollout.top_k must be an integer >= -1.")
+
+
+@dataclass(slots=True)
+class OPSDTeacherConfig(TeacherConfig):
+    """Describe the fixed step-zero teacher used by OPSD.
+
+    ``base_model`` reuses the student's base model. A checkpoint can be
+    selected explicitly, while dynamic and EMA teachers remain opt-in and
+    mutually exclusive with the fixed strategy.
+    """
+
+    weight_source: Literal["base_model", "checkpoint"] = "base_model"
+    fixed: bool = True
+    dynamic: bool = False
+    ema_decay: float | None = None
+
+    def __post_init__(self) -> None:
+        TeacherConfig.__post_init__(self)
+        if self.weight_source not in {"base_model", "checkpoint"}:
+            raise ValueError("teacher.weight_source must be base_model or checkpoint.")
+        if not isinstance(self.fixed, bool) or not isinstance(self.dynamic, bool):
+            raise ValueError("teacher.fixed and teacher.dynamic must be boolean.")
+        if self.fixed and self.dynamic:
+            raise ValueError("A fixed OPSD teacher cannot be dynamic.")
+        if self.ema_decay is not None:
+            _probability("teacher.ema_decay", self.ema_decay)
+            if self.fixed or not self.dynamic:
+                raise ValueError("EMA teacher requires fixed=false and dynamic=true.")
+        if self.weight_source == "checkpoint" and not self.model_path:
+            raise ValueError("teacher.model_path is required for checkpoint weights.")
+        if self.weight_source == "base_model" and self.name is not None:
+            raise ValueError("teacher.name is unsupported when weight_source is base_model.")
+
+
+@dataclass(slots=True)
+class OPSDObjectiveConfig(OPDObjectiveConfig):
+    """Configure the sampled-token OPSD policy objective."""
+
+    loss_type: Literal["importance_sampling", "cispo"] = "importance_sampling"
+    token_stabilization: float | None = None
+
+    def __post_init__(self) -> None:
+        OPDObjectiveConfig.__post_init__(self)
+        if self.loss_type not in {"importance_sampling", "cispo"}:
+            raise ValueError("objective.loss_type must be importance_sampling or cispo.")
+        if self.token_stabilization is not None:
+            _nonnegative("objective.token_stabilization", self.token_stabilization)
+
+
+@dataclass(slots=True)
+class OPSDConfig(OPDConfig):
+    """Configure the sampled-token OPSD CLI training contract.
+
+    OPSD shares prompt rollout and execution settings with OPD, but its
+    teacher is the frozen step-zero copy of the student base model. The
+    teacher prompt and thinking settings are kept explicit so CLI/YAML values
+    are preserved for the trainer without creating an external teacher
+    topology.
+    """
+
+    problem_key: str = "problem"
+    solution_key: str = "solution"
+    student_prompt_template: str = "{problem}"
+    teacher_prompt_template: str = "{problem}\n{solution}"
+    student_enable_thinking: bool = False
+    teacher_enable_thinking: bool = False
+
+    _OPSD_ROUTES: ClassVar[dict[str, tuple[str, ...]]] = {
+        **OPDConfig._OPD_ROUTES,
+        "problem_key": ("problem_key",),
+        "solution_key": ("solution_key",),
+        "student_prompt_template": ("student_prompt_template",),
+        "teacher_prompt_template": ("teacher_prompt_template",),
+        "student_enable_thinking": ("student_enable_thinking",),
+        "teacher_enable_thinking": ("teacher_enable_thinking",),
+        "loss_type": ("objective", "loss_type"),
+        "temperature": ("rollout", "temperature"),
+        "top_p": ("rollout", "top_p"),
+        "top_k": ("rollout", "top_k"),
+    }
+
+    def __init__(self, *, problem_key="problem", solution_key="solution",
+                 student_prompt_template="{problem}",
+                 teacher_prompt_template="{problem}\n{solution}",
+                 student_enable_thinking=False, teacher_enable_thinking=False,
+                 teacher=None, **kwargs):
+        # OPSD defaults to the same base model at step zero and does not
+        # construct OPD's external teacher topology.
+        teacher = _coerce_module(teacher, OPSDTeacherConfig)
+        rollout = kwargs.pop("rollout", None)
+        objective = kwargs.pop("objective", None)
+        OPDConfig.__init__(
+            self,
+            teacher=teacher,
+            rollout=_coerce_module(rollout, OPSDRolloutConfig),
+            objective=_coerce_module(objective, OPSDObjectiveConfig),
+            **kwargs,
+        )
+        object.__setattr__(self, "problem_key", problem_key)
+        object.__setattr__(self, "solution_key", solution_key)
+        object.__setattr__(self, "student_prompt_template", student_prompt_template)
+        object.__setattr__(self, "teacher_prompt_template", teacher_prompt_template)
+        object.__setattr__(self, "student_enable_thinking", student_enable_thinking)
+        object.__setattr__(self, "teacher_enable_thinking", teacher_enable_thinking)
+        self.__post_init__()
+
+    @classmethod
+    def _flat_routes(cls):
+        return cls._OPSD_ROUTES
+
+    def __post_init__(self) -> None:
+        OPDConfig.__post_init__(self)
+        # OPDConfig validates itself during its constructor before the OPSD
+        # fields are assigned by this subclass constructor.
+        try:
+            object.__getattribute__(self, "problem_key")
+        except AttributeError:
+            return
+        for name in ("problem_key", "solution_key", "student_prompt_template", "teacher_prompt_template"):
+            _non_empty_string(name, getattr(self, name))
+        if not isinstance(self.student_enable_thinking, bool) or not isinstance(
+            self.teacher_enable_thinking, bool
+        ):
+            raise ValueError("OPSD thinking options must be boolean.")
+        if not isinstance(self.rollout, OPSDRolloutConfig):
+            raise TypeError("rollout must be an OPSDRolloutConfig.")
+        if not isinstance(self.objective, OPSDObjectiveConfig):
+            raise TypeError("objective must be an OPSDObjectiveConfig.")
+        if not isinstance(self.teacher, OPSDTeacherConfig):
+            raise TypeError("teacher must be an OPSDTeacherConfig.")
+
+    @classmethod
+    def from_modules(cls, settings: Mapping[str, Any], **overrides: Any):
+        """Build OPSD modules from YAML sections and legacy ``opsd`` keys."""
+
+        modules = _common_modules(settings)
+        legacy = settings.get("opsd")
+        if isinstance(legacy, Mapping):
+            overrides = {**legacy, **overrides}
+        modules["data"] = _module_values(DatasetSourcesConfig, settings.get("data"))
+        modules["rollout"] = _module_values(OPSDRolloutConfig, settings.get("rollout"))
+        modules["execution"] = _module_values(OPDExecutionConfig, settings.get("execution"))
+        modules["objective"] = _module_values(OPSDObjectiveConfig, settings.get("objective"))
+        modules["teacher"] = settings.get("teacher")
+        modules.update({key: settings[key] for key in cls._OPSD_ROUTES if key in settings})
+        modules.update(overrides)
+        return cls(**modules)
+
+
 __all__ = [
     "BaseTrainerConfig",
     "CheckpointConfig",
@@ -2947,9 +3117,13 @@ __all__ = [
     "MediaConfig",
     "NormConfig",
     "OPDConfig",
+    "OPSDConfig",
     "OPDExecutionConfig",
     "OPDObjectiveConfig",
     "OPDRolloutConfig",
+    "OPSDObjectiveConfig",
+    "OPSDRolloutConfig",
+    "OPSDTeacherConfig",
     "OptimizerConfig",
     "OutputConfig",
     "PPOActorConfig",

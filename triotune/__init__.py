@@ -7,7 +7,7 @@ clients supplied by the caller.
 
 from . import utils
 from .api.client_api import call, call_async, wait, wait_async
-from .trainer import DPOConfig, DPOTrainer, OPDConfig, OPDTrainer
+from .trainer import DPOConfig, DPOTrainer, OPDConfig, OPDTrainer, OPSDConfig, OPSDTrainer
 from .trainer import PPOAlgorithmPlan, PPOConfig, PPOTrainer, RenderedPrompt, render_prompt
 
 __all__ = [
@@ -15,6 +15,8 @@ __all__ = [
     "DPOTrainer",
     "OPDConfig",
     "OPDTrainer",
+    "OPSDConfig",
+    "OPSDTrainer",
     "PPOConfig",
     "PPOAlgorithmPlan",
     "PPOTrainer",

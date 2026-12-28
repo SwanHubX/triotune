@@ -1,4 +1,4 @@
-"""Text-only PPO, DPO, SFT, and OPD trainers backed by PyTRIO."""
+"""Text-only PPO, DPO, SFT, OPD, and OPSD trainers backed by PyTRIO."""
 
 import sys
 from importlib import import_module
@@ -21,6 +21,10 @@ from ..api.cli_args import (
     OPDExecutionConfig,
     OPDObjectiveConfig,
     OPDRolloutConfig,
+    OPSDConfig,
+    OPSDObjectiveConfig,
+    OPSDRolloutConfig,
+    OPSDTeacherConfig,
     OptimizerConfig,
     OutputConfig,
     PPOActorConfig,
@@ -69,6 +73,18 @@ from .opd.rollout import OPDRolloutPhase
 from .opd.targets import OPDTargetBuilder
 from .opd.teacher_phase import OPDTeacherPhase
 from .opd_trainer import OPDTrainer
+from .opd_trainer import OPSDState, OPSDTrainer
+from .opd import (
+    OPSDExecutionPlan,
+    OPSDPrompt,
+    OPSDRollout,
+    OPSDRolloutPhase,
+    OPSDScoredRollout,
+    OPSDTeacherPhase,
+    build_opsd_datum,
+    opsd_advantages,
+    prepare_opsd_prompt,
+)
 from .ppo.advantages import PPOAlgorithmPlan
 from .sft.state import SFTState
 from .sft_trainer import SFTTrainer
@@ -175,6 +191,16 @@ __all__ = [
     "OPDResult",
     "OPDRollout",
     "OPDRolloutConfig",
+    "OPSDConfig",
+    "OPSDObjectiveConfig",
+    "OPSDRolloutConfig",
+    "OPSDTeacherConfig",
+    "OPSDExecutionPlan",
+    "OPSDPrompt",
+    "OPSDRollout",
+    "OPSDRolloutPhase",
+    "OPSDScoredRollout",
+    "OPSDTeacherPhase",
     "OPDRolloutPhase",
     "OPDState",
     "OPDTargetBuilder",
@@ -183,6 +209,8 @@ __all__ = [
     "OPDTeacherSpec",
     "OPDTeacherTarget",
     "OPDTrainer",
+    "OPSDTrainer",
+    "OPSDState",
     "OPDTrainingSample",
     "OptimizerConfig",
     "OutputConfig",
@@ -210,10 +238,13 @@ __all__ = [
     "TrainingConfig",
     "build_dpo_datum",
     "build_opd_datum",
+    "build_opsd_datum",
     "distillation_advantages",
     "prepare_preference",
     "prepare_prompt",
     "prepare_rows",
     "prepare_sft",
+    "opsd_advantages",
+    "prepare_opsd_prompt",
     "render_prompt",
 ]
