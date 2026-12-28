@@ -10,6 +10,7 @@ Pass a YAML file with --config. Start with the [shared training settings](#share
 | PPO, GRPO, Dr.GRPO, LitePPO, RLOO, REINFORCE, REINFORCE Baseline, GSPO, SAPO, CISPO, DAPO | triotune rl train | [PPO-family](#ppo-family) and reward |
 | DPO | triotune rl train | [DPO](#dpo) |
 | Prompt OPD | triotune rl train | [Prompt OPD](#prompt-opd) and [OPD teachers](#opd-teachers) |
+| OPSD | triotune rl train | [OPSD](#opsd) |
 | Agent PPO-family | triotune agent train | [Agent PPO-family](#agent-ppo-family) and [Agent runtime](#agent-runtime) |
 | Agent OPD | triotune agent train | [Agent OPD](#agent-opd), [OPD teachers](#opd-teachers), and [Agent runtime](#agent-runtime) |
 
@@ -23,7 +24,7 @@ SFT automatically detects image, image_url, and image-bearing model_input conten
 
 For RL, Agent, and standalone commands, values from the file are applied first, then repeated --set SECTION.KEY=VALUE overrides in order, then explicit CLI flags. SFT accepts YAML or JSON and applies explicit CLI flags after the file.
 
-For RL and Agent training, set the top-level algorithm to a name such as grpo, dpo, or opd. A mapping such as algorithm: {name: grpo} also works. The default is grpo. Use --print-config to preview settings before loading training data or starting a service client.
+For RL and Agent training, set the top-level algorithm to a name such as grpo, dpo, opd, or opsd. A mapping such as algorithm: {name: grpo} also works. The default is grpo. Use --print-config to preview settings before loading training data or starting a service client.
 
 Dataset paths in the file are resolved relative to the file's directory when identified as local sources. Use ./ for local paths that might look like Hub IDs. Output paths in configuration files are also relative to the file's directory. Relative CLI arguments use the current working directory. SFT previously resolved YAML output paths from the working directory; after upgrading, check output.output_dir and adjust it or use an absolute path. --print-config shows resolved output and checkpoint paths.
 
@@ -33,7 +34,7 @@ When training allocates a run directory, --print-config shows the directory rule
 
 After creating a service client, TrioTune queries PyTRIO's `get_server_capabilities()` for the current workspace's model visibility, training/sampling availability, context, and published limits, and caches the result briefly. It rejects an operation early only when the service explicitly reports it unavailable. An unlisted model, empty field, denied or unsupported query, and transient query failure remain unknown so PyTRIO's final validation and structured errors stay authoritative. Custom model IDs do not depend on a local model-name table.
 
-The `num_generations`/`num_samples` limit is 32 candidates per prompt; 32 is accepted. Infer, evaluation, PPO/OPD rollouts, and Agent sampling share this check. Request bytes are considered per actual request, separately from the per-prompt candidate cap. Generation budgets use the rendered prompt length and available context; Agent requests recompute the budget on every turn. When the service omits length data, TrioTune does not guess a context value and keeps SDK/service validation as the final check.
+The `num_generations`/`num_samples` limit is 32 candidates per prompt; 32 is accepted. Infer, evaluation, PPO/OPD/OPSD rollouts, and Agent sampling share this check. Request bytes are considered per actual request, separately from the per-prompt candidate cap. Generation budgets use the rendered prompt length and available context; Agent requests recompute the budget on every turn. When the service omits length data, TrioTune does not guess a context value and keeps SDK/service validation as the final check.
 
 LoRA rank must be a positive integer. The versioned deployment manifest currently has exact-ID limits for `Qwen/Qwen3.5-4B`, `Qwen/Qwen3.5-4B:peft:256k`, `Qwen/Qwen3.8-27B` (128), and `qwen4-35b-a3b` (64). Other and customized IDs are not assigned a rank limit from their names; server rejection details are preserved. The service-wide active-run capacity does not become TrioTune's default local concurrency.
 
@@ -106,7 +107,7 @@ evaluation:
 | Settings | Values |
 | --- | --- |
 | model.name, model.lora_rank | PyTRIO base model ID and positive LoRA rank. |
-| model.trust_remote_code | `true` allows custom tokenizer code; `false` explicitly rejects it. Default `null` keeps SDK behavior. Applies to SFT, DPO, OPD, every PPO preset and Agent training, including references, teachers and the built-in critic. |
+| model.trust_remote_code | `true` allows custom tokenizer code; `false` explicitly rejects it. Default `null` keeps SDK behavior. Applies to SFT, DPO, OPD, OPSD, every PPO preset and Agent training, including references, teachers and the built-in critic. |
 | training.batch_size | Sequences for SFT, pairs for DPO, prompts for text RL, and tasks for Agent training. |
 | training.epochs | Complete passes over training data, as a positive integer or null, defaulting to null. Re-iterable sources are supported even when they have no length or index access. Each pass ends at EOF and keeps its own short tail batch. When set, epochs takes precedence over max_steps. |
 | training.max_steps, training.seed | Positive total update target or null. Without epochs, re-iterable sources restart at EOF until the total update target. A one-shot iterator can meet the target within its first pass, then training reports an error if it reaches EOF early. With both targets null, training consumes one pass from any iterable. Unknown-length sources with linear or cosine schedules require explicit `scheduler.total_steps`. A seed is a nonnegative integer or null. |
@@ -416,6 +417,50 @@ objective:
 
 max_length caps the prompt plus generated tokens and accepts null. stop accepts null or a nonempty list of strings. Positive concurrency limits control student generation and teacher scoring independently. discount_factor is in [0, 1]. Set importance_ratio_cap to a positive value or null for uncapped ratios. [Distillation objective](../algorithms/opd.md#teacher-and-distillation)
 
+## OPSD
+
+OPSD rows need nonempty problem and solution fields. The student prompt uses the problem. The fixed teacher prompt can use both fields. The teacher defaults to the same base model at step zero.
+
+~~~yaml
+algorithm: opsd
+model:
+  name: Qwen/Qwen3.5-4B
+training:
+  batch_size: 2
+  max_steps: 10
+data:
+  train_dataset: [examples/opsd/train.jsonl]
+  valid_dataset: [examples/opsd/valid.jsonl]
+problem_key: problem
+solution_key: solution
+student_prompt_template: "{problem}"
+teacher_prompt_template: "{problem}\nReference solution: {solution}"
+rollout:
+  num_generations: 1
+  max_completion_length: 512
+  max_length: 2048
+  temperature: 1.0
+  top_p: 1.0
+  top_k: -1
+  stop: null
+execution:
+  max_concurrent_sampling: 16
+  max_concurrent_scoring: 32
+objective:
+  kl_coef: 1.0
+  loss_type: importance_sampling
+  importance_ratio_cap: 5.0
+teacher:
+  weight_source: base_model
+  fixed: true
+reporting:
+  report_to: null
+~~~
+
+`rollout.temperature`, `top_p`, and `top_k` configure student sampling. `objective.loss_type` accepts `importance_sampling` or `cispo`. The ratio cap applies to CISPO. Set data.dataset_columns as a source-to-target mapping when source rows use other names, for example `{question: problem, answer: solution}`. The CLI exposes these values as OPSD-specific options; see the [CLI guide](./cli.md#opsd).
+
+The current Trainer requires a fixed step-zero teacher. Dynamic and EMA teacher fields are validated but not executed. `objective.token_stabilization` and the student/teacher thinking flags are accepted by configuration, but do not currently change the objective or rendered prompts. [OPSD algorithm](../algorithms/opsd.md)
+
 ## OPD teachers
 
 Set one teacher with its PyTRIO model ID and optional checkpoint URI.
@@ -584,4 +629,4 @@ Standalone recipes can also use agent.evaluation.temperature, top_p, seed, and n
 
 ## Python configuration
 
-Use PPOConfig.for_algorithm("grpo", ...) to apply a preset and override selected fields, or construct PPOConfig(...) with explicit module settings. SFTConfig, DPOConfig, and OPDConfig use their corresponding sections above. Python recipes can also pass runtime objects such as a PPO algorithm plan. [Configuration classes](../../../triotune/api/cli_args.py)
+Use PPOConfig.for_algorithm("grpo", ...) to apply a preset and override selected fields, or construct PPOConfig(...) with explicit module settings. SFTConfig, DPOConfig, OPDConfig, and OPSDConfig use their corresponding sections above. Python recipes can also pass runtime objects such as a PPO algorithm plan. [Configuration classes](../../../triotune/api/cli_args.py)

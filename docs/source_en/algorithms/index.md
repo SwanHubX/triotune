@@ -2,7 +2,7 @@
 
 [中文](../../source_cn/algorithms/index.md) · [Documentation index](../index.md)
 
-Triotune exposes four training families. PPO-family presets share one trainer; DPO, SFT, and OPD use their own trainer interfaces. Choose a guide for algorithm behavior and configuration, then use a tutorial or example for a runnable task.
+PPO-family presets share one trainer. SFT and DPO have their own training interfaces; OPD and OPSD share the OPD training modules. Choose a guide for algorithm behavior and configuration, then use a tutorial or example for a runnable task.
 
 | Family | Algorithm guide | Runnable path |
 | --- | --- | --- |
@@ -10,3 +10,4 @@ Triotune exposes four training families. PPO-family presets share one trainer; D
 | SFT | [SFT](./sft.md) | [First SFT run](../get-started/quickstart.md) · [SFT example](../../../examples/sft/README.md) |
 | Preference optimization | [DPO](./dpo.md) | [DPO tutorial](../tutorials/dpo-preference-training.md) · [DPO example](../../../examples/dpo/README.md) |
 | On-policy distillation | [OPD](./opd.md) | [OPD tutorial](../tutorials/opd-distillation.md) · [OPD example](../../../examples/opd/README.md) |
+| Sampled-token on-policy distillation | [OPSD](./opsd.md) | [OPSD example](../../../examples/opsd/README.md) |

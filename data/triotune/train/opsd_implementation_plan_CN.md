@@ -70,11 +70,11 @@ PyTRIO 的 `SamplingClient.compute_logprobs()` 返回与输入 token 对齐的 `
 | Trainer 测试 | `/data/home/lxy/project/triotune/tests/test_opsd_trainer.py` | 新建文件，覆盖初始化、rollout、teacher scoring、单步更新、评估和失败恢复 | 验证 teacher 不生成新轨迹、student sampler 逐步刷新、训练更新只发生在 completion token，并覆盖成功和失败路径。 | 已完成 |
 | Checkpoint 测试 | `/data/home/lxy/project/triotune/tests/test_checkpoint_resume.py` | DPO/OPD checkpoint 测试附近增加 OPSD 恢复场景 | 验证 OPSD 的数据游标、策略版本、采样 seed 和固定 teacher 语义在恢复后保持一致。 | 已完成 |
 | Sampler 导出测试 | `/data/home/lxy/project/triotune/tests/test_sampler_checkpoint.py` | 算法列表和 sampler save/resume 测试附近增加 `opsd` | 验证 OPSD student 权重的周期导出、最终导出、命名和 resume 兼容性。 | 已完成 |
-| 算法文档 | `/data/home/lxy/project/triotune/docs/source_cn/algorithms/opsd.md`、`/data/home/lxy/project/triotune/docs/source_en/algorithms/opsd.md` | 新建 OPSD 算法说明 | 说明 sampled-token OPSD 的公式、数据格式、student/teacher prompt、固定 teacher、PyTRIO loss 和实现边界。 | 未完成 |
-| CLI 配置文档 | `/data/home/lxy/project/triotune/docs/source_cn/interfaces/configuration.md`、`/data/home/lxy/project/triotune/docs/source_en/interfaces/configuration.md` | 新增 OPSD 配置章节 | 公开配置字段、默认值、字段路由和与 OPD 的差异。 | 未完成 |
-| CLI 使用文档 | `/data/home/lxy/project/triotune/docs/source_cn/interfaces/cli.md`、`/data/home/lxy/project/triotune/docs/source_en/interfaces/cli.md` | 算法列表和 `rl train` 章节 | 增加 `--algorithm opsd` 命令示例，说明训练数据必须包含 problem 和 solution，并说明当前实现是 sampled-token 版本。 | 未完成 |
-| 训练示例 | `/data/home/lxy/project/triotune/examples/opsd/` | 新建 README、YAML 配置、数据准备脚本和最小训练示例 | 提供可复现的 problem/solution 数据、student/teacher prompt 和 CLI 运行方式。 | 未完成 |
-| 项目算法列表 | `/data/home/lxy/project/triotune/README.md` | Supported algorithms 表格和相关教程索引 | 对外声明 `opsd` 已支持，并明确其使用 sampled-token OPSD 目标。 | 未完成 |
+| 算法文档 | `/data/home/lxy/project/triotune/docs/source_cn/algorithms/opsd.md`、`/data/home/lxy/project/triotune/docs/source_en/algorithms/opsd.md` | OPSD 流程、目标公式、数据、teacher 策略和实现边界 | 中英文算法说明已加入。 | 已完成 |
+| CLI 配置文档 | `/data/home/lxy/project/triotune/docs/source_cn/interfaces/configuration.md`、`/data/home/lxy/project/triotune/docs/source_en/interfaces/configuration.md` | OPSD YAML 示例、配置字段、默认值和实现边界 | 中英文配置章节已加入，并说明当前 teacher 和 stabilization 支持范围。 | 已完成 |
+| CLI 使用文档 | `/data/home/lxy/project/triotune/docs/source_cn/interfaces/cli.md`、`/data/home/lxy/project/triotune/docs/source_en/interfaces/cli.md` | RL 算法列表、OPSD 命令、参数和数据说明 | 中英文 CLI 文档已增加 OPSD 入口、参数说明和示例命令。 | 已完成 |
+| 训练示例 | `/data/home/lxy/project/triotune/examples/opsd/README.md`、`config.yaml`、`train.jsonl`、`valid.jsonl` | CLI 配方和本地最小数据文件 | 已提供配置预览及训练命令；配置预览解析到本地训练和验证文件。 | 已完成 |
+| 项目算法列表 | `/data/home/lxy/project/triotune/README.md`、`/data/home/lxy/project/triotune/README_CN.md` | Key Features 的算法链接与 Supported algorithms 表格 | 英文和中文 README 均加入 OPSD 链接，其他说明未改动。 | 已完成 |
 
 ## 不在本次改造范围内的内容
 

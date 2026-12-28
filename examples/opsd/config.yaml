@@ -1,0 +1,47 @@
+algorithm: opsd
+model:
+  name: Qwen/Qwen3.5-4B
+  lora_rank: 8
+training:
+  batch_size: 2
+  max_steps: 2
+  seed: 42
+optimizer:
+  learning_rate: 0.00001
+data:
+  train_dataset:
+    - train.jsonl
+  valid_dataset:
+    - valid.jsonl
+problem_key: problem
+solution_key: solution
+student_prompt_template: "{problem}"
+teacher_prompt_template: "{problem}\nReference solution: {solution}"
+teacher:
+  weight_source: base_model
+  fixed: true
+rollout:
+  num_generations: 1
+  max_completion_length: 128
+  max_length: 512
+  temperature: 1.0
+  top_p: 1.0
+  top_k: -1
+execution:
+  max_concurrent_sampling: 2
+  max_concurrent_scoring: 2
+objective:
+  kl_coef: 1.0
+  loss_type: importance_sampling
+  importance_ratio_cap: 5.0
+evaluation:
+  after_train: true
+checkpoint:
+  sampler:
+    enabled: true
+    save_every: 0
+reporting:
+  report_to: null
+  project: trio-cookbook-opsd
+output:
+  output_dir: ../../output/opsd-demo

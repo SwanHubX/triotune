@@ -14,6 +14,7 @@ The environment-specific README files are currently maintained in English. The d
 | GSM8K GRPO | [Script and YAML](./grpo/gsm8k_grpo.py) | [GRPO guide](../docs/source_en/algorithms/grpo.md) |
 | GSM8K DPO | [Script and YAML](./dpo/gsm8k_dpo.py) | [DPO guide](../docs/source_en/algorithms/dpo.md) |
 | GSM8K OPD | [Script and YAML](./opd/gsm8k_opd.py) | [OPD guide](../docs/source_en/algorithms/opd.md) |
+| OPSD | [CLI recipe and local data](./opsd/README.md) | [OPSD guide](../docs/source_en/algorithms/opsd.md) |
 | Calculator tool agent | [Training entry](./agent/calculator/train.py) | [Calculator guide](./agent/calculator/README.md) |
 | WebShop GiGPO | [Training recipe](./gigpo/README.md) | [GiGPO guide](./gigpo/README.md) |
 | WebShop AgentRL and OPD | [Training guide](./agent/webshop-tcod/README.md) | [Evaluation guide](./agent/webshop-tcod/eval/README.md) |
