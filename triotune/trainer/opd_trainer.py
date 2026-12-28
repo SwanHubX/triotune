@@ -697,22 +697,6 @@ class OPDTrainer:
             )
         self._busy = True
 
-    def _ensure_run_started(self) -> None:
-        """Start OPSD artifacts and metrics lazily at the first public call."""
-        if self._artifacts.started:
-            return
-        paths = self._artifacts.start(algorithm="opsd", create_episodes=False)
-        self._checkpoint.bind_run_directory(
-            paths.run_dir if paths is not None else None,
-            state_dir=paths.state if paths is not None else None,
-        )
-        self._metrics_api.start(log_dir=str(paths.logs) if paths is not None else None)
-        self._run_reporter.start(
-            state_dir=self._checkpoint.directory if self._checkpoint.enabled else None,
-            metrics_path=self._metrics_api.history_path,
-            artifact_paths=self._artifacts.display_paths(include_result=False),
-        )
-
     # ------------------------------------------------------------------
     # Prompt preparation, student rollout, and teacher scoring
     # ------------------------------------------------------------------
@@ -1553,6 +1537,22 @@ class OPSDTrainer:
 
     # The trainer keeps the same high-level lifecycle as OPD while replacing
     # routed teacher groups with one fixed teacher and two prompt contexts.
+
+    def _ensure_run_started(self) -> None:
+        """Start OPSD artifacts and metrics lazily at the first public call."""
+        if self._artifacts.started:
+            return
+        paths = self._artifacts.start(algorithm="opsd", create_episodes=False)
+        self._checkpoint.bind_run_directory(
+            paths.run_dir if paths is not None else None,
+            state_dir=paths.state if paths is not None else None,
+        )
+        self._metrics_api.start(log_dir=str(paths.logs) if paths is not None else None)
+        self._run_reporter.start(
+            state_dir=self._checkpoint.directory if self._checkpoint.enabled else None,
+            metrics_path=self._metrics_api.history_path,
+            artifact_paths=self._artifacts.display_paths(include_result=False),
+        )
 
     def __init__(self, *, args: OPSDConfig | None = None,
                  train_dataset: Iterable[Mapping[str, Any]] | None = None,

@@ -3061,7 +3061,7 @@ class OPSDConfig(OPDConfig):
 
     @classmethod
     def _flat_routes(cls):
-        return cls._OPSD_ROUTES
+        return {**cls._COMMON_ROUTES, **cls._OPSD_ROUTES}
 
     def __post_init__(self) -> None:
         OPDConfig.__post_init__(self)
