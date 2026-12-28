@@ -10,7 +10,8 @@ import asyncio
 import math
 import time
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field as dataclass_field
+from string import Formatter
 from typing import Any
 from uuid import uuid4
 
@@ -18,7 +19,7 @@ import numpy as np
 import pytrio as trio
 from tqdm import tqdm
 
-from ..api.cli_args import OPDConfig, _resolve_media_config_context
+from ..api.cli_args import OPSDConfig, OPDConfig, _resolve_media_config_context
 from ..api.client_api import call_async, optimizer_params
 from ..api.capabilities import validate_operation_sync, validate_image_config_capability
 from ..api.media import inspect_local_media_adapter, require_media_dependencies
@@ -57,6 +58,55 @@ from .opd.contracts import (
     OPDTrainingSample,
 )
 from .opd.execution import OPDExecutionPlan
+from .opd.execution import OPSDExecutionPlan
+from .opd.contracts import OPSDPrompt
+
+
+# ---------------------------------------------------------------------------
+# OPSD prompt rendering: student problem context and privileged teacher context
+# ---------------------------------------------------------------------------
+
+
+def _render_opsd_template(template: str, values: Mapping[str, Any], label: str) -> str:
+    """Render a prompt template and reject unavailable or empty fields."""
+    fields = {field for _, field, _, _ in Formatter().parse(template) if field}
+    missing = fields.difference(values)
+    if missing:
+        raise ValueError(f"{label} prompt template refers to unavailable fields: {', '.join(sorted(missing))}.")
+    try:
+        rendered = template.format_map(values)
+    except (KeyError, ValueError, IndexError) as error:
+        raise ValueError(f"Could not render {label} prompt template: {error}") from error
+    if not rendered.strip():
+        raise ValueError(f"{label} prompt must render non-empty text.")
+    return rendered
+
+
+def prepare_opsd_prompt(row: Mapping[str, Any], tokenizer: Any, *, config: Any,
+                        row_index: int) -> OPSDPrompt:
+    """Build separate student and privileged teacher prompt token sequences."""
+    for key in (config.problem_key, config.solution_key):
+        if key not in row or not isinstance(row[key], str) or not row[key].strip():
+            raise ValueError(f"OPSD prompt requires non-empty text in {key!r}.")
+    values = {"problem": row[config.problem_key], "solution": row[config.solution_key]}
+    student_text = _render_opsd_template(config.student_prompt_template, {"problem": values["problem"]}, "Student")
+    teacher_text = _render_opsd_template(config.teacher_prompt_template, values, "Teacher")
+    rollout = config.rollout
+    student = prepare_prompt(
+        {"prompt": student_text}, tokenizer, prompt_key="prompt",
+        add_generation_prompt=rollout.add_generation_prompt,
+        chat_template_kwargs=rollout.chat_template_kwargs,
+        max_length=rollout.max_length, min_completion_tokens=1, row_index=row_index,
+    )
+    teacher = prepare_prompt(
+        {"prompt": teacher_text}, tokenizer, prompt_key="prompt",
+        add_generation_prompt=rollout.add_generation_prompt,
+        chat_template_kwargs=rollout.chat_template_kwargs,
+        max_length=rollout.max_length, min_completion_tokens=1, row_index=row_index,
+    )
+    return OPSDPrompt(
+        student.text, teacher.text, student.tokens, teacher.tokens, row_index
+    )
 
 
 def _remote_metrics(*responses: Any) -> dict[str, float]:
@@ -1209,6 +1259,7 @@ class OPDTrainer:
         dataset = eval_dataset if eval_dataset is not None else self.eval_dataset
         if dataset is None:
             raise ValueError("eval_dataset is required for evaluate_async().")
+        self._ensure_run_started()
         self._enter()
         try:
             return await self._evaluate_async(dataset)
@@ -1454,3 +1505,520 @@ class OPDTrainer:
     def train(self, *, stop_after_step: int | None = None) -> OPDState:
         """Synchronous entry point for train_async()."""
         return self._run_sync(self.train_async, stop_after_step=stop_after_step)
+
+
+# ---------------------------------------------------------------------------
+# OPSD trainer state and staged lifecycle
+# ---------------------------------------------------------------------------
+
+
+@dataclass(slots=True)
+class OPSDState:
+    """Track update and on-policy behavior-version counters."""
+
+    global_step: int = 0
+    optimizer_steps: int = 0
+    behavior_policy_version: int = 0
+    data_cursor: int = 0
+    metrics: dict[str, float] = dataclass_field(default_factory=dict)
+    checkpoint_path: str | None = None
+    checkpoint_manifest_path: str | None = None
+    sampler_checkpoint_path: str | None = None
+
+
+class OPSDTrainer:
+    """Train a student with sampled-token OPSD and a frozen step-zero teacher.
+
+    The teacher sampling client is created once from the base model and is
+    never replaced. Student sampling clients are exported after initialization
+    and after every successful optimizer step, ensuring each rollout batch is
+    on-policy for one immutable student version.
+    """
+
+    # The trainer keeps the same high-level lifecycle as OPD while replacing
+    # routed teacher groups with one fixed teacher and two prompt contexts.
+
+    def _ensure_run_started(self) -> None:
+        """Start OPSD artifacts and metrics lazily at the first public call."""
+        if self._artifacts.started:
+            return
+        paths = self._artifacts.start(algorithm="opsd", create_episodes=False)
+        self._checkpoint.bind_run_directory(
+            paths.run_dir if paths is not None else None,
+            state_dir=paths.state if paths is not None else None,
+        )
+        self._metrics_api.start(log_dir=str(paths.logs) if paths is not None else None)
+        self._run_reporter.start(
+            state_dir=self._checkpoint.directory if self._checkpoint.enabled else None,
+            metrics_path=self._metrics_api.history_path,
+            artifact_paths=self._artifacts.display_paths(include_result=False),
+        )
+
+    def __init__(self, *, args: OPSDConfig | None = None,
+                 train_dataset: Iterable[Mapping[str, Any]] | None = None,
+                 eval_dataset: Iterable[Mapping[str, Any]] | None = None,
+                 execution_plan: OPSDExecutionPlan | None = None) -> None:
+        self.args = _resolve_media_config_context(args or OPSDConfig())
+        if self.args.model is None or not self.args.model.name:
+            raise ValueError("OPSD requires model.name.")
+        self.model = self.args.model.name
+        if (
+            not self.args.teacher.fixed
+            or self.args.teacher.dynamic
+            or self.args.teacher.ema_decay is not None
+        ):
+            raise ValueError("OPSDTrainer currently requires a fixed step-zero teacher.")
+        # Phase 1: bind local datasets and the immutable execution plan.
+        self.train_dataset = train_dataset
+        self.eval_dataset = eval_dataset
+        self.execution_plan = execution_plan or OPSDExecutionPlan()
+        self.state = OPSDState()
+        self._last_eval_step: int | None = None
+        self._total_tokens = 0
+        self._sampling_seed_offset = 0
+        self._sample_input_tokens = 0
+        self._sample_output_tokens = 0
+        # Use the shared manifest and sampler formats with an explicit OPSD
+        # algorithm identity so OPD checkpoints cannot resume this objective.
+        self._checkpoint = TrainingCheckpoint(
+            self.args,
+            "opsd",
+            train_dataset,
+            eval_dataset,
+            identity={
+                "model": self.model,
+                "lora_rank": self.args.model.lora_rank,
+                "problem_key": self.args.problem_key,
+                "solution_key": self.args.solution_key,
+                "student_prompt_template": self.args.student_prompt_template,
+                "teacher_prompt_template": self.args.teacher_prompt_template,
+                "teacher": asdict(self.args.teacher),
+                "objective": asdict(self.args.objective),
+                "rollout": asdict(self.args.rollout),
+            },
+        )
+        if self._checkpoint.enabled:
+            self._checkpoint.bind_loop()
+        self._sampler_checkpoint = SamplerCheckpoint.from_config(
+            self._checkpoint.config, "opsd"
+        )
+        self._artifacts = RunArtifacts(
+            "opsd", self.args, model=self.model,
+            lora_rank=self.args.model.lora_rank,
+            train_dataset=train_dataset, eval_dataset=eval_dataset,
+            metadata={
+                "teacher_strategy": "fixed_step_zero",
+                "problem_key": self.args.problem_key,
+                "solution_key": self.args.solution_key,
+                "kl_coef": self.args.objective.kl_coef,
+                "loss_type": self.args.objective.loss_type,
+            },
+        )
+        # Phase 2: create the trainable student client and its tokenizer.
+        session = self._checkpoint.config.session_kwargs()
+        self._service_client = trio.ServiceClient(**session)
+        rank = self.args.model.lora_rank
+        training_kwargs = {"base_model": self.model, "rank": rank}
+        if self.args.training.seed is not None:
+            training_kwargs["seed"] = self.args.training.seed
+        self._training_client = self._checkpoint.create_client(
+            self._service_client, **training_kwargs
+        )
+        trust_remote_code = getattr(self.args.model, "trust_remote_code", None)
+        self._tokenizer = load_tokenizer(self._training_client, trust_remote_code)
+        # Phase 3: create the fixed step-zero teacher sampling resource once.
+        teacher = self.args.teacher
+        teacher_model_path = (
+            teacher.model_path if teacher.weight_source == "checkpoint" else None
+        )
+        # This client is intentionally independent of the trainable client and
+        # is created once, preserving the fixed step-zero teacher contract.
+        self._teacher_client = self._service_client.create_sampling_client(
+            base_model=self.model, model_path=teacher_model_path,
+        )
+        teacher_tokenizer = load_tokenizer(self._teacher_client, trust_remote_code)
+        if self._tokenizer.get_vocab() != teacher_tokenizer.get_vocab():
+            raise ValueError("OPSD student and teacher token-to-ID vocabularies must match.")
+        self._metrics_api = MetricsAPI.from_config(
+            self.args,
+            default_name=f"{self.model.rsplit('/', 1)[-1]}-opsd",
+            metadata={
+                "algorithm": "opsd",
+                "model": self.model,
+                "teacher_strategy": "fixed_step_zero",
+                "problem_key": self.args.problem_key,
+                "solution_key": self.args.solution_key,
+                "kl_coef": self.args.objective.kl_coef,
+                "loss_type": self.args.objective.loss_type,
+                "sampling_temperature": self.args.rollout.temperature,
+                "sampling_top_p": self.args.rollout.top_p,
+                "sampling_top_k": self.args.rollout.top_k,
+                "dataset_provenance": dataset_provenance_metadata(
+                    self.train_dataset, self.eval_dataset
+                ),
+            },
+            logging_steps=self.args.logging_steps,
+            defer_start=True,
+        )
+        self._run_reporter = RunReporter(
+            "opsd", self.args, model=self.model,
+            lora_rank=self.args.model.lora_rank,
+            train_dataset=train_dataset, eval_dataset=eval_dataset,
+            teacher_models=[self.model], artifacts=self._artifacts,
+        )
+        self._student_sampler: Any = None
+        self._busy = False
+        self._requires_restart = False
+        self._checkpoint.restore(self)
+
+    def _enter(self) -> None:
+        """Reject overlapping calls and reuse after a failed remote update."""
+        if self._busy:
+            raise RuntimeError("Calls on one OPSDTrainer must not overlap.")
+        if self._requires_restart:
+            raise RuntimeError(
+                "An OPSD update failed or was cancelled. Recreate the trainer."
+            )
+        self._busy = True
+
+    async def _refresh_student_sampler(self) -> Any:
+        """Export a sampler for the current student policy version.
+
+        This export is deliberately performed after the previous optimizer
+        step has completed, so every rollout in the next batch shares one
+        immutable behavior-policy version.
+        """
+        self._student_sampler = await call_async(
+            self._training_client, "save_weights_and_get_sampling_client",
+        )
+        return self._student_sampler
+
+    async def _save_state_async(self, *, final: bool = False) -> str:
+        """Save the OPSD student optimizer state through the shared checkpoint API."""
+        path = await save_checkpoint_async(
+            self._training_client,
+            "opsd",
+            self.state.global_step,
+            error_method="save_state",
+            config=self._checkpoint.config,
+            final=final,
+        )
+        self.state.checkpoint_path = path
+        self._checkpoint.remote_saved(self, publish=False)
+        return path
+
+    async def evaluate_async(
+        self, eval_dataset: Iterable[Mapping[str, Any]] | None = None
+    ) -> dict[str, float]:
+        """Evaluate sampled reverse-KL without applying an optimizer update."""
+        dataset = eval_dataset if eval_dataset is not None else self.eval_dataset
+        if dataset is None:
+            raise ValueError("eval_dataset is required for evaluate_async().")
+        self._enter()
+        try:
+            sampler = await self._refresh_student_sampler()
+            token_count = 0
+            reverse_kl_sum = 0.0
+            sample_count = 0
+            for rows in iter_batches(
+                dataset,
+                self.args.evaluation.batch_size or self.args.training.batch_size,
+                max_batches=self.args.evaluation.max_batches,
+            ):
+                prompts = await asyncio.to_thread(self._prompts, rows)
+                samples = await self.execution_plan.materialize(
+                    prompts,
+                    sampler=sampler,
+                    teacher_client=self._teacher_client,
+                    config=self.args,
+                    behavior_policy_version=self.state.behavior_policy_version,
+                    seed_offset=self._sampling_seed_offset,
+                    sampling_params_factory=trio.SamplingParams,
+                    model_input_factory=trio.ModelInput.from_ints,
+                )
+                for sample in samples:
+                    token_count += len(sample.rollout.completion_tokens)
+                    reverse_kl_sum += sum(
+                        student - teacher
+                        for student, teacher in zip(
+                            sample.rollout.behavior_logprobs,
+                            sample.teacher_logprobs,
+                            strict=True,
+                        )
+                    )
+                    sample_count += 1
+            if token_count == 0:
+                raise ValueError("eval_dataset must contain trainable OPSD prompts.")
+            metrics = {
+                "eval/reverse_kl_sampled": reverse_kl_sum / token_count,
+                "eval/completion_tokens": float(token_count),
+                "eval/valid_samples": float(sample_count),
+            }
+            self._last_eval_step = self.state.global_step
+            self.state.metrics.update(metrics)
+            self._metrics_api.publish(metrics, step=self.state.global_step)
+            return metrics
+        finally:
+            self._busy = False
+            self._student_sampler = None
+
+    def evaluate(self, eval_dataset: Iterable[Mapping[str, Any]] | None = None):
+        """Synchronous facade for sampled-token OPSD evaluation."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self.evaluate_async(eval_dataset))
+        raise RuntimeError(
+            "Use await evaluate_async() inside an existing event loop."
+        )
+
+    def _prompts(self, rows: Sequence[Mapping[str, Any]]):
+        """Render separate student and privileged teacher prompt tokens."""
+        return [
+            prepare_opsd_prompt(
+                row, self._tokenizer, config=self.args, row_index=index
+            )
+            for index, row in enumerate(rows)
+        ]
+
+    async def step_async(self, rows: Sequence[Mapping[str, Any]]):
+        """Run prompt, rollout, scoring, advantage, and optimizer phases."""
+        self._ensure_run_started()
+        self._enter()
+        self._requires_restart = True
+        try:
+            # Phase 4: render independent student and privileged teacher prompts.
+            prompts = await asyncio.to_thread(self._prompts, rows)
+            if self._student_sampler is None:
+                await self._refresh_student_sampler()
+            # Phase 5: sample on-policy completions, score them, and build Datums.
+            samples = await self.execution_plan.materialize(
+                prompts, sampler=self._student_sampler,
+                teacher_client=self._teacher_client, config=self.args,
+                behavior_policy_version=self.state.behavior_policy_version,
+                seed_offset=self.state.global_step,
+                sampling_params_factory=trio.SamplingParams,
+                model_input_factory=trio.ModelInput.from_ints,
+            )
+            adam = optimizer_params(
+                self.args,
+                trio.AdamParams,
+                step=self.state.optimizer_steps + 1,
+                total_steps=planned_update_total(
+                    self.args, self.train_dataset
+                ),
+            )
+            # Phase 6: submit the selected PyTRIO objective and optimizer step.
+            update = await self.execution_plan.update(
+                self._training_client, samples, config=self.args,
+                optimizer_params=adam,
+            )
+            self.state.global_step += 1
+            self.state.optimizer_steps += 1
+            self.state.behavior_policy_version += 1
+            self._sampling_seed_offset += len(prompts)
+            input_tokens = sum(len(prompt.student_tokens) for prompt in prompts)
+            output_tokens = sum(len(sample.rollout.completion_tokens) for sample in samples)
+            train_tokens = compute_train_tokens([sample.datum for sample in samples])
+            self._sample_input_tokens += input_tokens
+            self._sample_output_tokens += output_tokens
+            self._total_tokens += train_tokens
+            remote_metrics = _remote_metrics(update.forward, update.optimizer)
+            reverse_kl = sum(
+                student - teacher
+                for sample in samples
+                for student, teacher in zip(
+                    sample.rollout.behavior_logprobs,
+                    sample.teacher_logprobs,
+                    strict=True,
+                )
+            ) / max(1, output_tokens)
+            metrics = {
+                **remote_metrics,
+                "distill/reverse_kl_sampled": reverse_kl,
+                "optim/lr": adam.learning_rate,
+                "data/input_tokens": float(train_tokens),
+                "data/prompts": float(len(prompts)),
+                "data/completions": float(len(samples)),
+                "data/completion_tokens": float(output_tokens),
+                "usage/train_tokens": float(train_tokens),
+                "usage/train_tokens_total": float(self._total_tokens),
+                "usage/sample_input_tokens": float(input_tokens),
+                "usage/sample_output_tokens": float(output_tokens),
+                "usage/sample_input_tokens_total": float(self._sample_input_tokens),
+                "usage/sample_output_tokens_total": float(self._sample_output_tokens),
+            }
+            if self.train_dataset is not None and hasattr(self.train_dataset, "__len__"):
+                metrics["train/epoch"] = self.state.data_cursor / max(
+                    1, len(self.train_dataset)
+                )
+            self.state.metrics = metrics
+            self._metrics_api.record(
+                metrics,
+                step=self.state.global_step,
+                weights={
+                    "distill/reverse_kl_sampled": max(1, output_tokens),
+                    "train/loss": max(1, train_tokens),
+                },
+            )
+            if self.args.checkpoint.save_every and (
+                self.state.global_step % self.args.checkpoint.save_every == 0
+            ):
+                await self._save_state_async()
+            if self._checkpoint.enabled and self.state.checkpoint_path:
+                self._checkpoint.publish(self)
+            if self._sampler_checkpoint.due(self.state.global_step):
+                await self._sampler_checkpoint.save_async(
+                    self._training_client, self.state, self._metrics_api
+                )
+                if self._checkpoint.enabled and self.state.checkpoint_path:
+                    self._checkpoint.publish(self)
+            # Phase 7: invalidate the old sampler before the next rollout batch.
+            self._student_sampler = None
+            self._requires_restart = False
+            return metrics
+        finally:
+            self._busy = False
+
+    async def train_async(self, *, stop_after_step: int | None = None):
+        """Consume training rows in batches until the configured step limit."""
+        progress = None
+        train_started = time.perf_counter()
+        initial_step = self.state.global_step
+        initial_tokens = self._total_tokens
+        try:
+            self._ensure_run_started()
+            if self.train_dataset is None:
+                raise ValueError("train_dataset is required for train_async().")
+            limit, _ = training_limit(self.args, self.state.global_step, stop_after_step)
+            if limit is None and self.args.training.epochs is not None:
+                limit = planned_update_total(self.args, self.train_dataset)
+            if self.args.training.epochs is not None or self.args.training.max_steps is not None:
+                if hasattr(self.train_dataset, "__len__") and hasattr(
+                    self.train_dataset, "__getitem__"
+                ):
+                    batches = iter_training_batches(
+                        self.train_dataset,
+                        self.args.training.batch_size,
+                        self.state.data_cursor,
+                    )
+                else:
+                    if self.args.training.epochs is not None:
+                        raise ValueError("OPSD epoch training requires a replayable dataset.")
+                    batches = iter_batches(self.train_dataset, self.args.training.batch_size)
+            else:
+                batches = iter_batches(self.train_dataset, self.args.training.batch_size)
+            progress = tqdm(
+                total=planned_update_total(self.args, self.train_dataset),
+                initial=self.state.global_step,
+                desc="OPSD train",
+                unit="step",
+                dynamic_ncols=True,
+                leave=False,
+            )
+            for batch in batches:
+                if limit is not None and self.state.global_step >= limit:
+                    break
+                if hasattr(batch, "rows") and hasattr(batch, "end_cursor"):
+                    rows = batch.rows
+                    end_cursor = batch.end_cursor
+                elif isinstance(batch, tuple) and len(batch) == 3:
+                    rows, end_cursor, _ = batch
+                else:
+                    rows = batch
+                    end_cursor = self.state.data_cursor + len(rows)
+                previous_cursor = self.state.data_cursor
+                self.state.data_cursor = end_cursor
+                try:
+                    await self.step_async(rows)
+                except BaseException:
+                    self.state.data_cursor = previous_cursor
+                    raise
+                progress.update(1)
+                write_step_progress(
+                    progress,
+                    self.state.metrics,
+                    OPD_TRAIN_FIELDS,
+                    log_callback=self._run_reporter.log_step,
+                )
+            if self.eval_dataset is not None and self.args.evaluation.after_train:
+                await self.evaluate_async(self.eval_dataset)
+            if self.state.global_step > 0 and self._sampler_checkpoint.due(
+                self.state.global_step, final=True
+            ):
+                await self._sampler_checkpoint.save_async(
+                    self._training_client, self.state, self._metrics_api, final=True
+                )
+            if self._checkpoint.enabled and self.state.global_step > 0 and not self.state.checkpoint_path:
+                await self._save_state_async(final=True)
+            if self._checkpoint.enabled and self.state.checkpoint_path:
+                self._checkpoint.publish(self)
+            if self.state.global_step > 0:
+                elapsed = time.perf_counter() - train_started
+                summary = {
+                    "time/train_runtime": elapsed,
+                    "time/train_steps_per_second": (
+                        self.state.global_step - initial_step
+                    ) / elapsed,
+                    "time/train_tokens_per_second": (
+                        self._total_tokens - initial_tokens
+                    ) / elapsed,
+                    "usage/train_tokens_total": float(self._total_tokens),
+                    "usage/sample_input_tokens_total": float(
+                        self._sample_input_tokens
+                    ),
+                    "usage/sample_output_tokens_total": float(
+                        self._sample_output_tokens
+                    ),
+                }
+                self.state.metrics.update(summary)
+                self._metrics_api.publish(
+                    summary,
+                    step=self.state.global_step,
+                )
+            self._metrics_api.flush(step=self.state.global_step)
+        finally:
+            if progress is not None:
+                progress.close()
+            await self.close()
+        return self.state
+
+    async def close(self) -> None:
+        """Close the owned student and fixed-teacher clients."""
+        self._student_sampler = None
+        self._metrics_api.finish(state="success", flush=False)
+        self._artifacts.release_reservation()
+        if self._artifacts.started:
+            self._artifacts.finish(
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+                sampler_step=self._sampler_checkpoint.saved_step,
+            )
+            self._run_reporter.complete(
+                self.state,
+                metrics_path=self._metrics_api.history_path,
+                artifact_paths=self._artifacts.display_paths(include_result=True),
+                sampler_step=self._sampler_checkpoint.saved_step,
+            )
+        for client in (self._training_client, self._teacher_client, self._service_client):
+            close = getattr(client, "close", None)
+            if callable(close):
+                result = close()
+                if hasattr(result, "__await__"):
+                    await result
+
+    def step(self, rows: Sequence[Mapping[str, Any]]):
+        """Synchronous facade for one OPSD update."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self.step_async(rows))
+        raise RuntimeError("Use await step_async() inside an existing event loop.")
+
+    def train(self, *, stop_after_step: int | None = None):
+        """Synchronous facade for OPSD dataset training."""
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return asyncio.run(self.train_async(stop_after_step=stop_after_step))
+        raise RuntimeError("Use await train_async() inside an existing event loop.")

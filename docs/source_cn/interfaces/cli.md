@@ -9,7 +9,7 @@
 
 - triotune：查看可用的子命令和全局选项。
 - triotune sft：对模型进行监督微调。
-- triotune rl train：训练文本模型，可用 --algorithm 选择 13 种算法，包括 11 种 PPO-family 算法（ppo、grpo、drgrpo、liteppo、rloo、reinforce、reinforce_baseline、gspo、sapo、cispo、dapo）、DPO（dpo）和 Prompt OPD（opd）。
+- triotune rl train：训练文本模型，可用 --algorithm 选择 14 种算法，包括 11 种 PPO-family 算法（ppo、grpo、drgrpo、liteppo、rloo、reinforce、reinforce_baseline、gspo、sapo、cispo、dapo）、DPO（dpo）、Prompt OPD（opd）和 OPSD（opsd）。
 - triotune agent train：使用 Agent workflow 训练模型，可用 --algorithm 选择 12 种算法，包括上面列出的 11 种 PPO-family 算法和同步 Agent OPD（opd）。
 - triotune agent probe：检查 tokenizer 和聊天模板，也可试运行 Agent workflow。
 - triotune eval：评测文本生成结果或由 workflow 评分的 Agent episode。
@@ -20,7 +20,7 @@
 - [命令概览](#命令概览)
 - [配置文件与覆盖](#配置文件与覆盖)
 - [SFT](#sft-监督微调)
-- [PPO-family、DPO 和 OPD](#rl-trainppo-familydpo-和-opd)
+- [PPO-family、DPO、OPD 和 OPSD](#rl-trainppo-familydpoopd-和-opsd)
 - [AgentRL 训练](#agentrl-训练)
 - [Tokenizer 与 workflow 检查](#agent-probe检查-tokenizer-与-workflow)
 - [推理](#文本推理与无评分-agent-运行)
@@ -35,7 +35,7 @@
 | 命令 | 用途 |
 | --- | --- |
 | triotune sft | 监督微调，支持 YAML/JSON 配置和显式参数覆盖。 |
-| triotune rl train | 训练 PPO-family、DPO 或 prompt OPD。 |
+| triotune rl train | 训练 PPO-family、DPO、prompt OPD 或 OPSD。 |
 | triotune agent train | 用 Agent workflow 训练 PPO-family 或同步 Agent OPD。 |
 | triotune agent probe | 检查 tokenizer/template，或显式运行最多 10 个任务的 live probe。 |
 | triotune infer | 生成文本，或运行不评分的 Agent episode。 |
@@ -118,7 +118,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 
 --dataset 是隐藏的旧式训练数据别名；--dataset-split、--dataset-max-examples、--dataset-shuffle、--eval-dataset、--eval-dataset-split、--eval-max-examples 也是隐藏的兼容别名，分别映射到训练数据 split/样本数/shuffle 和验证数据路径/split/样本数。新脚本建议使用上表中的 train/valid 参数。
 
-## rl train：PPO-family、DPO 和 OPD
+## rl train：PPO-family、DPO、OPD 和 OPSD
 
 ### PPO-family
 
@@ -159,17 +159,33 @@ OPD 数据行需要 prompt，且需要有效 teacher 配置。除公共参数外
 
 教程演示如何构造只有 prompt 的数据行、设置 token 预算并查看验证结果。[Prompt OPD 教程](../tutorials/opd-distillation.md)
 
+### OPSD
+
+```bash
+triotune rl train --algorithm opsd --base-model Qwen/Qwen3.5-4B \
+  --train-dataset examples/opsd/train.jsonl \
+  --valid-dataset examples/opsd/valid.jsonl \
+  --problem-key problem --solution-key solution \
+  --kl-coef 1.0 --loss-type importance_sampling --max-steps 10
+```
+
+每行需要提供非空的 problem 和 solution 文本。student 只看到 problem。固定的 step-0 teacher 接收 problem 和 reference solution，再对同一条 student completion 评分。OPSD 专属参数包括 --problem-key、--solution-key、--student-prompt-template、--teacher-prompt-template、--student-enable-thinking、--teacher-enable-thinking、--num-generations、--max-completion-length、--max-length、--temperature、--top-p、--top-k、--max-concurrent-sampling、--max-concurrent-scoring、--kl-coef、--importance-ratio-cap 和 --loss-type。`--dataset-columns` 将源列映射到目标字段。
+
+Thinking 参数为配置兼容保留；当前 prompt 渲染使用所提供的模板，不应用这两个参数。
+
+仓库中的配方包含本地训练和验证 JSONL 文件。[OPSD 示例](../../../examples/opsd/README.md) · [OPSD 算法说明](../algorithms/opsd.md)
+
 ### 公共训练参数
 
 | 参数 | 说明 |
 | --- | --- |
 | --config、--set、--print-config | 配置文件、重复的点路径覆盖、打印有效配置。 |
 | --algorithm | 选择上述算法；Agent 命令另有算法限制。算法专属 flags 不适用时会被 parser 拒绝。 |
-| --train-dataset、--valid-dataset | 可重复数据来源。PPO/OPD 要求 prompt rows，DPO 要求偏好对。 |
+| --train-dataset、--valid-dataset | 可重复数据来源。PPO/OPD 要求 prompt rows，OPSD 要求 problem/solution rows，DPO 要求偏好对。 |
 | --dataset-info、--dataset-split | 可重复 registry 路径；split 覆盖所有训练数据来源。 |
 | --base-model、--lora-rank | 学生/策略基础模型和 LoRA rank。 |
 | --batch-size、--max-steps、--seed、--learning-rate | 训练 batch、更新步数、seed 和学习率。 |
-| --epochs | 完整遍历训练行的轮数，适用于 PPO-family、DPO、文本 OPD 和 Agent 入口；设置后优先于 max_steps。 |
+| --epochs | 完整遍历训练行的轮数，适用于 PPO-family、DPO、文本 OPD、OPSD 和 Agent 入口；设置后优先于 max_steps。 |
 | --eval-steps、--save-steps | 验证和 Train checkpoint 的周期保存间隔。 |
 | --sampler-enabled、--sampler-save-steps | 用 `--sampler-enabled true` 开启 sampler 权重导出。间隔为 0 时只在训练成功结束时导出，设为正整数时也会每隔指定步数导出。 |
 | --state-dir、--resume-from、--weights-from | 训练 checkpoint 目录、续训 manifest 或 PyTRIO Train URI，以及 sampler 权重初始化 URI。需要重放数据的恢复使用本地 manifest；Agent loop 恢复也需要本地 manifest。 |

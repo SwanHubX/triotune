@@ -14,6 +14,7 @@
 | GSM8K GRPO | [脚本与 YAML](./grpo/gsm8k_grpo.py) | [GRPO 指南](../docs/source_cn/algorithms/grpo.md) |
 | GSM8K DPO | [脚本与 YAML](./dpo/gsm8k_dpo.py) | [DPO 指南](../docs/source_cn/algorithms/dpo.md) |
 | GSM8K OPD | [脚本与 YAML](./opd/gsm8k_opd.py) | [OPD 指南](../docs/source_cn/algorithms/opd.md) |
+| OPSD | [CLI 配方与本地数据](./opsd/README.md) | [OPSD 指南](../docs/source_cn/algorithms/opsd.md) |
 | Calculator 工具 Agent | [训练入口](./agent/calculator/train.py) | [Calculator 指南](./agent/calculator/README.md) |
 | WebShop GiGPO | [训练配方](./gigpo/README.md) | [GiGPO 指南](./gigpo/README.md) |
 | WebShop AgentRL 与 OPD | [训练指南](./agent/webshop-tcod/README.md) | [评测指南](./agent/webshop-tcod/eval/README.md) |

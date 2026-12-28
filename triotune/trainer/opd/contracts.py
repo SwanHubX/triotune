@@ -280,6 +280,77 @@ class OPDResult:
     checkpoint_path: str | None = None
 
 
+# ---------------------------------------------------------------------------
+# OPSD contracts for separate prompts and aligned sampled-token phases
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class OPSDPrompt:
+    """Separate student and privileged teacher contexts for one data row."""
+
+    student_text: str
+    teacher_text: str
+    student_tokens: list[int]
+    teacher_tokens: list[int]
+    row_index: int
+
+    def __post_init__(self) -> None:
+        if not self.student_text or not self.teacher_text:
+            raise ValueError("OPSD prompt texts must be non-empty.")
+        object.__setattr__(self, "student_tokens", validate_tokens(self.student_tokens, source="Student prompt"))
+        object.__setattr__(self, "teacher_tokens", validate_tokens(self.teacher_tokens, source="Teacher prompt"))
+        if isinstance(self.row_index, bool) or not isinstance(self.row_index, int) or self.row_index < 0:
+            raise ValueError("row_index must be a nonnegative integer.")
+
+
+@dataclass(slots=True)
+class OPSDRollout:
+    """One student completion with behavior scores and policy version."""
+
+    prompt: OPSDPrompt
+    completion_tokens: list[int]
+    behavior_logprobs: list[float]
+    sample_index: int
+    behavior_policy_version: int
+    truncated: bool = False
+    max_length: int | None = None
+
+    def __post_init__(self) -> None:
+        self.completion_tokens = validate_tokens(self.completion_tokens, source="Student completion")
+        self.behavior_logprobs = validate_logprobs(self.behavior_logprobs, source="Student completion")
+        if len(self.completion_tokens) != len(self.behavior_logprobs):
+            raise ValueError("Student completion tokens and logprobs must align.")
+        for name in ("sample_index", "behavior_policy_version"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{name} must be a nonnegative integer.")
+        if not isinstance(self.truncated, bool):
+            raise TypeError("truncated must be boolean.")
+        if self.max_length is not None:
+            if isinstance(self.max_length, bool) or not isinstance(self.max_length, int) or self.max_length < 2:
+                raise ValueError("max_length must be an integer >= 2 or None.")
+
+
+@dataclass(slots=True)
+class OPSDScoredRollout:
+    """Teacher scores and detached token advantages aligned to one rollout."""
+
+    rollout: OPSDRollout
+    teacher_logprobs: list[float]
+    advantages: list[float]
+    datum: Any
+
+    def __post_init__(self) -> None:
+        self.teacher_logprobs = validate_logprobs(self.teacher_logprobs, source="Teacher completion")
+        self.advantages = [float(value) for value in self.advantages]
+        length = len(self.rollout.completion_tokens)
+        if len(self.teacher_logprobs) != length or len(self.advantages) != length:
+            raise ValueError("OPSD teacher scores and advantages must align with completion tokens.")
+        if any(not math.isfinite(value) for value in self.advantages):
+            raise ValueError("OPSD advantages must be finite.")
+
+
 __all__ = [
     "OPDPrompt",
     "OPDResult",
@@ -289,6 +360,9 @@ __all__ = [
     "OPDTeacherSpec",
     "OPDTeacherTarget",
     "OPDTrainingSample",
+    "OPSDPrompt",
+    "OPSDRollout",
+    "OPSDScoredRollout",
     "validate_logprobs",
     "validate_tokens",
 ]

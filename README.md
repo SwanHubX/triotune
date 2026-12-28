@@ -45,7 +45,7 @@ Triotune also supports an Agent Skill for Codex, Claude Code, and other compatib
 
 ## 🔑 Key Features
 
-- **Fine-tuning and distillation.** Start with [SFT](./examples/sft/README.md), [DPO](./examples/dpo/README.md), or [OPD](./examples/opd/README.md).
+- **Fine-tuning and distillation.** Start with [SFT](./examples/sft/README.md), [DPO](./examples/dpo/README.md), [OPD](./examples/opd/README.md), or [OPSD](./examples/opsd/README.md).
 - **Reward-based RL.** Run [PPO](./examples/ppo/README.md), [GRPO](./examples/grpo/README.md), [GiGPO](./examples/gigpo/README.md), or the [CISPO ReViSQL example](./examples/agent/revisql/README.md). Additional PPO-family presets include Dr.GRPO, LitePPO, RLOO, REINFORCE, REINFORCE with a baseline, GSPO, SAPO, and DAPO. See the [PPO-family guide](./docs/source_en/algorithms/ppo-family.md).
 - **Tool-using agents.** Try [Calculator](./examples/agent/calculator/README.md), [ReViSQL](./examples/agent/revisql/README.md), and [WebShop](./examples/agent/webshop-tcod/README.md) AgentRL workflows with multi-turn tool calls and task rewards.
 - **Training metrics observability.** Training metrics can be monitored with [SwanLab](https://swanlab.cn/), [TensorBoard](https://www.tensorflow.org/tensorboard), and [Weights & Biases](https://wandb.ai/site).
@@ -267,6 +267,7 @@ The recipe enables asynchronous rollout prefetch by default. Set agent.async_rol
 | [DAPO](./docs/source_en/algorithms/ppo-family.md#dapo-filling-the-batch-with-informative-prompt-groups) | triotune rl train --algorithm dapo | — |
 | [Direct preference optimization (DPO)](./docs/source_en/algorithms/dpo.md) | triotune rl train --algorithm dpo | ✅ |
 | [On-policy distillation (OPD)](./docs/source_en/algorithms/opd.md) | triotune rl train --algorithm opd | ✅ |
+| [On-policy sampled distillation (OPSD)](./docs/source_en/algorithms/opsd.md) | triotune rl train --algorithm opsd | ✅ |
 | [AgentRL](./docs/source_en/services/agentrl/index.md) | triotune agent train | ✅ |
 | [GiGPO](./examples/gigpo/README.md) | bash examples/gigpo/scripts/run-gigpo-webshop.sh | ✅ |
 

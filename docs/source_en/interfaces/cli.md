@@ -9,7 +9,7 @@ Add `--help` to a command to see the options available in your installed version
 
 - triotune – Show available subcommands and global options.
 - triotune sft – Run supervised fine-tuning on a model.
-- triotune rl train – Train text models with one of 13 algorithms selected using --algorithm, including 11 PPO-family algorithms (ppo, grpo, drgrpo, liteppo, rloo, reinforce, reinforce_baseline, gspo, sapo, cispo, dapo), DPO (dpo), and Prompt OPD (opd).
+- triotune rl train – Train text models with one of 14 algorithms selected using --algorithm, including 11 PPO-family algorithms (ppo, grpo, drgrpo, liteppo, rloo, reinforce, reinforce_baseline, gspo, sapo, cispo, dapo), DPO (dpo), Prompt OPD (opd), and OPSD (opsd).
 - triotune agent train – Train a model with an Agent workflow and use --algorithm to choose from 12 algorithms, including the 11 PPO-family algorithms listed above and synchronous Agent OPD (opd).
 - triotune agent probe – Inspect the tokenizer and chat template or run a live Agent workflow probe.
 - triotune eval – Evaluate text generation results or Agent episodes scored by the workflow.
@@ -20,7 +20,7 @@ Add `--help` to a command to see the options available in your installed version
 - [Command overview](#command-overview)
 - [Configuration and overrides](#configuration-and-overrides)
 - [SFT](#sft-supervised-fine-tuning)
-- [PPO-family, DPO, and OPD training](#rl-train-ppo-family-dpo-and-opd)
+- [PPO-family, DPO, OPD, and OPSD training](#rl-train-ppo-family-dpo-opd-and-opsd)
 - [AgentRL training](#agent-train-agentrl-training)
 - [Tokenizer and workflow probe](#agent-probe-tokenizer-and-workflow-diagnostics)
 - [Inference](#infer-text-generation-and-unscored-agent-runs)
@@ -35,7 +35,7 @@ Use uv run triotune ... to run with the repository's locked environment. If the 
 | Command | Purpose |
 | --- | --- |
 | triotune sft | Supervised fine-tuning with YAML/JSON configuration and explicit CLI overrides. |
-| triotune rl train | PPO-family, DPO, or prompt OPD training. |
+| triotune rl train | PPO-family, DPO, prompt OPD, or OPSD training. |
 | triotune agent train | Agent workflow training with PPO-family or synchronous Agent OPD. |
 | triotune agent probe | Inspect a tokenizer/template, or explicitly run a live probe on at most 10 tasks. |
 | triotune infer | Generate text or run unscored Agent episodes. |
@@ -123,7 +123,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 
 --dataset is a hidden legacy alias for the training dataset. Other hidden compatibility aliases are --dataset-split, --dataset-max-examples, --dataset-shuffle, --eval-dataset, --eval-dataset-split, and --eval-max-examples. They map to the training data split/sample limit/shuffle and validation data path/split/sample limit, respectively. New scripts should use the train/valid options listed above.
 
-## rl train: PPO-family, DPO, and OPD
+## rl train: PPO-family, DPO, OPD, and OPSD
 
 ### PPO-family
 
@@ -164,17 +164,33 @@ OPD rows need a prompt and a valid teacher configuration. OPD-specific options a
 
 See how to prepare prompt-only rows, choose the token budget, and read validation results in the tutorial. [Prompt OPD tutorial](../tutorials/opd-distillation.md)
 
+### OPSD
+
+```bash
+triotune rl train --algorithm opsd --base-model Qwen/Qwen3.5-4B \
+  --train-dataset examples/opsd/train.jsonl \
+  --valid-dataset examples/opsd/valid.jsonl \
+  --problem-key problem --solution-key solution \
+  --kl-coef 1.0 --loss-type importance_sampling --max-steps 10
+```
+
+Each row must provide nonempty problem and solution text. The student sees the problem. A fixed step-zero teacher sees the problem and reference solution, then scores the exact student completion. OPSD-specific options include --problem-key, --solution-key, --student-prompt-template, --teacher-prompt-template, --student-enable-thinking, --teacher-enable-thinking, --num-generations, --max-completion-length, --max-length, --temperature, --top-p, --top-k, --max-concurrent-sampling, --max-concurrent-scoring, --kl-coef, --importance-ratio-cap, and --loss-type. `--dataset-columns` maps source column names to target fields.
+
+The thinking flags are accepted for configuration compatibility, but current prompt rendering uses the supplied templates and does not apply those flags.
+
+The checked-in recipe includes local training and validation JSONL files. [OPSD example](../../../examples/opsd/README.md) · [OPSD algorithm](../algorithms/opsd.md)
+
 ### Common training options
 
 | Option | Description |
 | --- | --- |
 | --config, --set, --print-config | Configuration file, repeatable dotted-path overrides, and effective configuration preview. |
 | --algorithm | Select a supported algorithm from the list above. Agent training accepts the PPO-family presets and OPD. The parser rejects options that do not apply to the selected algorithm. |
-| --train-dataset, --valid-dataset | Repeatable data sources. PPO/OPD require prompt rows; DPO requires preference pairs. |
+| --train-dataset, --valid-dataset | Repeatable data sources. PPO/OPD require prompt rows, OPSD requires problem/solution rows, and DPO requires preference pairs. |
 | --dataset-info, --dataset-split | Repeatable registry paths; override the split for all training sources. |
 | --base-model, --lora-rank | Student/policy base model and LoRA rank. |
 | --batch-size, --max-steps, --seed, --learning-rate | Training batch, update limit, seed, and learning rate. |
-| --epochs | Number of complete passes over training rows, supported by PPO-family, DPO, text OPD, and Agent entry points. When set, it takes precedence over max_steps. |
+| --epochs | Number of complete passes over training rows, supported by PPO-family, DPO, text OPD, OPSD, and Agent entry points. When set, it takes precedence over max_steps. |
 | --eval-steps, --save-steps | Intervals for evaluation and periodic Train checkpoints. |
 | --sampler-enabled, --sampler-save-steps | Use `--sampler-enabled true` to export sampler weights. An interval of 0 exports only at successful completion. A positive interval also exports every N updates. |
 | --state-dir, --resume-from, --weights-from | Training checkpoint directory, resume manifest or PyTRIO Train URI, and sampler-weight initialization URI. Use a local manifest when resuming replayed data. Agent loop resume also requires a local manifest. |

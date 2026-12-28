@@ -11,11 +11,15 @@ from ...api.loss_api import Objective
 from ...api.capabilities import partition_sampling_requests, validate_client_request
 from ...api.client_api import sdk_object
 from ...utils.asyncio_compat import gather_cancel_on_error
-from .contracts import OPDPrompt, OPDRollout, OPDTeacherTarget, OPDTrainingSample
+from .contracts import OPDPrompt, OPDRollout, OPDTeacherTarget, OPDTrainingSample, OPSDScoredRollout, OPSDPrompt
 from .loss import SampledReverseKLLoss
 from .rollout import OPDRolloutPhase
 from .targets import OPDTargetBuilder
-from .teacher_phase import OPDTeacherPhase
+from .teacher_phase import OPDTeacherPhase, OPSDTeacherPhase
+from .datum import build_opsd_datum
+from .loss import opsd_advantages
+from ...api.loss_api import BuiltinPyTrioObjective, LossSpec
+from ...utils.updates import run_update_async
 
 # ---------------------------------------------------------------------------
 # Replaceable phase protocols
@@ -333,3 +337,90 @@ __all__ = [
     "TargetBuilder",
     "TeacherPhase",
 ]
+
+
+# ---------------------------------------------------------------------------
+# OPSD rollout -> teacher score -> advantage -> Datum transaction
+# ---------------------------------------------------------------------------
+
+
+class OPSDExecutionPlan:
+    """Compose OPSD rollout, fixed-teacher scoring, and policy update phases."""
+
+    def __init__(self, *, rollout_phase=None, teacher_phase=None):
+        from .rollout import OPSDRolloutPhase
+
+        self.rollout_phase = rollout_phase or OPSDRolloutPhase()
+        self.teacher_phase = teacher_phase or OPSDTeacherPhase()
+
+    async def materialize(self, prompts: Sequence[OPSDPrompt], *, sampler: Any,
+                          teacher_client: Any, config: Any,
+                          behavior_policy_version: int = 0, seed_offset: int = 0,
+                          sampling_params_factory: Any = None,
+                          model_input_factory: Any = None,
+                          datum_factory: Any = None) -> list[OPSDScoredRollout]:
+        """Run bounded rollout and teacher scoring while preserving row order."""
+        if not prompts:
+            raise ValueError("OPSD execution requires at least one prompt.")
+        sampling_slots = asyncio.Semaphore(config.execution.max_concurrent_sampling)
+        scoring_slots = asyncio.Semaphore(config.execution.max_concurrent_scoring)
+        results: list[list[OPSDScoredRollout] | None] = [None] * len(prompts)
+
+        async def process(index, prompt):
+            async with sampling_slots:
+                rollouts = await self.rollout_phase.sample_prompt(
+                    sampler=sampler, prompt=prompt, prompt_index=index,
+                    behavior_policy_version=behavior_policy_version, config=config,
+                    seed_offset=seed_offset,
+                    sampling_params_factory=sampling_params_factory,
+                    model_input_factory=model_input_factory,
+                )
+            async def score(rollout):
+                async with scoring_slots:
+                    teacher_scores = await self.teacher_phase.score(
+                        teacher_client=teacher_client, rollout=rollout,
+                        model_input_factory=model_input_factory,
+                    )
+                advantages = opsd_advantages(
+                    rollout.behavior_logprobs, teacher_scores,
+                    kl_coef=config.objective.kl_coef,
+                )
+                datum = build_opsd_datum(
+                    rollout.prompt.student_tokens, rollout.completion_tokens,
+                    rollout.behavior_logprobs, advantages,
+                    model_input_factory=model_input_factory, datum_factory=datum_factory,
+                )
+                return OPSDScoredRollout(rollout, teacher_scores, advantages, datum)
+            return await gather_cancel_on_error(*(score(item) for item in rollouts))
+
+        async def worker(indices):
+            for index in indices:
+                results[index] = await process(index, prompts[index])
+        workers = min(len(prompts), config.execution.max_concurrent_sampling + config.execution.max_concurrent_scoring)
+        await gather_cancel_on_error(*(worker(range(index, len(prompts), workers)) for index in range(workers)))
+        if any(result is None for result in results):
+            raise RuntimeError("OPSD execution did not finish every prompt.")
+        return [sample for group in results if group is not None for sample in group]
+
+    # -----------------------------------------------------------------------
+    # OPSD PyTRIO policy objective and optimizer update
+    # -----------------------------------------------------------------------
+
+    async def update(self, training_client: Any, samples: list[OPSDScoredRollout], *,
+                     config: Any, optimizer_params: Any) -> Any:
+        """Submit importance sampling or optional CISPO and then optim_step."""
+        if not samples:
+            raise ValueError("OPSD update requires at least one scored rollout.")
+        if config.objective.loss_type == "cispo":
+            cap = config.objective.importance_ratio_cap or 4.0
+            spec = LossSpec("cispo", {"clip_low_threshold": 0.0,
+                                      "clip_high_threshold": float(cap)})
+        else:
+            spec = LossSpec("importance_sampling")
+        return await run_update_async(
+            training_client, BuiltinPyTrioObjective(spec),
+            [sample.datum for sample in samples], optimizer_params,
+        )
+
+
+__all__.append("OPSDExecutionPlan")

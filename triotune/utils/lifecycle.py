@@ -326,6 +326,8 @@ class RunReporter:
             fields = DPO_TRAIN_FIELDS
         elif self.algorithm == "opd":
             fields = OPD_TRAIN_FIELDS
+        elif self.algorithm == "opsd":
+            fields = OPD_TRAIN_FIELDS
         elif self.algorithm == "agent-opd":
             fields = AGENT_OPD_TRAIN_FIELDS
         elif self.algorithm.startswith("agent-"):
@@ -368,6 +370,7 @@ class RunReporter:
             "sft": "SFT",
             "dpo": "DPO",
             "opd": "OPD",
+            "opsd": "OPSD",
             "ppo-family": "PPO-family",
             "agent-opd": "Agent OPD",
             "agent-ppo-family": "Agent PPO-family",
@@ -388,7 +391,7 @@ class RunReporter:
         elif self.algorithm == "dpo":
             self._info("max_context_tokens", args.max_length)
             self._info("max_completion_tokens", "not_applicable")
-        elif "opd" in self.algorithm:
+        elif self.algorithm in {"opd", "opsd", "agent-opd"}:
             self._info("max_context_tokens", args.max_length)
             self._info("max_completion_tokens", args.max_completion_length)
             self._info("generations_per_prompt", args.num_generations)

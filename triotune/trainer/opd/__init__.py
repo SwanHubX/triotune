@@ -5,7 +5,7 @@ import sys
 # Public configuration and algorithm components are collected here so research
 # code can import extension points from one stable package boundary.
 from ...api.cli_args import OPDConfig
-from ..opd_trainer import OPDTrainer
+from ..opd_trainer import OPDTrainer, prepare_opsd_prompt
 from .contracts import (
     OPDPrompt,
     OPDResult,
@@ -15,6 +15,9 @@ from .contracts import (
     OPDTeacherSpec,
     OPDTeacherTarget,
     OPDTrainingSample,
+    OPSDPrompt,
+    OPSDRollout,
+    OPSDScoredRollout,
 )
 from .contracts import (
     validate_logprobs as _validate_logprobs,
@@ -30,6 +33,11 @@ from .targets import OPDTargetBuilder
 from .teacher_phase import (
     OPDTeacherPhase,
 )
+from .datum import build_opsd_datum
+from .execution import OPSDExecutionPlan
+from .loss import opsd_advantages
+from .rollout import OPSDRolloutPhase
+from .teacher_phase import OPSDTeacherPhase
 from .teacher_phase import (
     teacher_completion_logprobs as _teacher_completion_logprobs,
 )
@@ -71,4 +79,13 @@ __all__ = [
     "SampledReverseKLLoss",
     "build_opd_datum",
     "distillation_advantages",
+    "OPSDExecutionPlan",
+    "OPSDPrompt",
+    "OPSDRollout",
+    "OPSDRolloutPhase",
+    "OPSDScoredRollout",
+    "OPSDTeacherPhase",
+    "build_opsd_datum",
+    "opsd_advantages",
+    "prepare_opsd_prompt",
 ]

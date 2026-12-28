@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 import yaml
 
-from triotune.api import CheckpointConfig, DPOConfig, OPDConfig, PPOConfig, SFTConfig
+from triotune.api import CheckpointConfig, DPOConfig, OPDConfig, OPSDConfig, PPOConfig, SFTConfig
 from triotune.agentrl import AgentConfig
 from triotune.cli.agent import OPTIONS as AGENT_OPTIONS
 from triotune.cli.config import PYTRIO_OPTION_ROUTES, build_sft_config, render_config
@@ -89,6 +89,8 @@ def _sample_value(action, *, algorithm=None):
         return "trio://sampler/example"
     if destination == "workflow":
         return WORKFLOW
+    if destination == "loss_type":
+        return "importance_sampling"
     if destination == "dataset_provider":
         return "huggingface"
     if destination == "evaluator":
@@ -260,7 +262,7 @@ class CLIParameterMatrixTests(unittest.TestCase):
                             self.assertEqual(config.checkpoint.metadata_kwargs(), {action.dest: value})
 
     def test_every_rl_and_agent_train_option_builds_typed_configs(self):
-        algorithms = (*PPOConfig.ALGORITHMS, "dpo", "opd")
+        algorithms = (*PPOConfig.ALGORITHMS, "dpo", "opd", "opsd")
         for path, selected in (
             (("rl", "train"), algorithms),
             (("agent", "train"), (*PPOConfig.ALGORITHMS, "opd")),
@@ -290,6 +292,8 @@ class CLIParameterMatrixTests(unittest.TestCase):
                                 config,
                                 DPOConfig
                                 if namespace.algorithm == "dpo"
+                                else OPSDConfig
+                                if namespace.algorithm == "opsd"
                                 else OPDConfig
                                 if namespace.algorithm == "opd"
                                 else PPOConfig,

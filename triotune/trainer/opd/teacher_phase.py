@@ -9,7 +9,7 @@ from numbers import Real
 from typing import Any
 
 from ...utils.scoring import completion_logprobs, score_completion_async
-from .contracts import OPDRollout, OPDTeacherTarget
+from .contracts import OPDRollout, OPDTeacherTarget, OPSDRollout, validate_logprobs
 
 # ---------------------------------------------------------------------------
 # Full-sequence response alignment
@@ -96,3 +96,35 @@ class OPDTeacherPhase:
 
 
 __all__ = ["OPDTeacherPhase", "teacher_completion_logprobs"]
+
+
+# ---------------------------------------------------------------------------
+# OPSD fixed-teacher scoring phase for existing student actions
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class OPSDTeacherPhase:
+    """Score existing OPSD student actions with one fixed teacher client."""
+
+    async def score(
+        self, *, teacher_client: Any, rollout: OPSDRollout,
+        model_input_factory: Any = None,
+    ) -> list[float]:
+        """Return teacher scores only for the completion suffix."""
+        if (
+            rollout.max_length is not None
+            and len(rollout.prompt.teacher_tokens) + len(rollout.completion_tokens)
+            > rollout.max_length
+        ):
+            raise ValueError("Teacher prompt and completion exceed OPSD max_length.")
+        scores = await score_completion_async(
+            teacher_client, rollout.prompt.teacher_tokens, rollout.completion_tokens,
+            model_input_factory=model_input_factory, source="OPSD teacher",
+        )
+        scores = validate_logprobs(scores, source="Teacher completion")
+        if len(scores) != len(rollout.completion_tokens):
+            raise ValueError("Teacher logprobs must align with completion tokens.")
+        return scores
+
+__all__.append("OPSDTeacherPhase")

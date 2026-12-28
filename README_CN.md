@@ -46,7 +46,7 @@ Triotune 还支持供 Codex、Claude Code 和其他兼容助手使用的 Agent S
 
 ## 🔑 主要功能
 
-- **微调与蒸馏。** 使用 [SFT](./examples/sft/README.md)、[DPO](./examples/dpo/README.md) 或 [OPD](./examples/opd/README.md) 训练模型。
+- **微调与蒸馏。** 使用 [SFT](./examples/sft/README.md)、[DPO](./examples/dpo/README.md)、[OPD](./examples/opd/README.md) 或 [OPSD](./examples/opsd/README.md) 训练模型。
 - **基于奖励的强化学习。** 运行 [PPO](./examples/ppo/README.md)、[GRPO](./examples/grpo/README.md)、[GiGPO](./examples/gigpo/README.md)，或 [CISPO ReViSQL 示例](./examples/agent/revisql/README.md)。PPO 系列还提供 Dr.GRPO、LitePPO、RLOO、REINFORCE、带 baseline 的 REINFORCE、GSPO、SAPO 和 DAPO 等预设，详见 [PPO 系列算法指南](./docs/source_cn/algorithms/ppo-family.md)。
 - **工具调用型 Agent。** 通过 [Calculator](./examples/agent/calculator/README.md)、[ReViSQL](./examples/agent/revisql/README.md) 和 [WebShop](./examples/agent/webshop-tcod/README.md) AgentRL 工作流进行多轮工具交互，并根据任务结果评分。
 - **训练指标可观测。** 支持使用 [SwanLab](https://swanlab.cn/)、[TensorBoard](https://www.tensorflow.org/tensorboard) 和 [Weights & Biases](https://wandb.ai/site) 查看训练指标。
@@ -271,6 +271,7 @@ PYTHONPATH=. uv run --extra ppo triotune agent train \
 | [DAPO](./docs/source_cn/algorithms/ppo-family.md) | triotune rl train --algorithm dapo | — |
 | [直接偏好优化（DPO）](./docs/source_cn/algorithms/dpo.md) | triotune rl train --algorithm dpo | ✅ |
 | [在线策略蒸馏（OPD）](./docs/source_cn/algorithms/opd.md) | triotune rl train --algorithm opd | ✅ |
+| [在线策略采样蒸馏（OPSD）](./docs/source_cn/algorithms/opsd.md) | triotune rl train --algorithm opsd | ✅ |
 | [AgentRL](./docs/source_cn/services/agentrl/index.md) | triotune agent train | ✅ |
 | [GiGPO](./examples/gigpo/README.md) | bash examples/gigpo/scripts/run-gigpo-webshop.sh | ✅ |
 

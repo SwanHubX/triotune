@@ -22,6 +22,10 @@ from triotune.trainer import (
     EvaluationConfig,
     ModelConfig,
     OPDConfig,
+    OPSDConfig,
+    OPSDObjectiveConfig,
+    OPSDRolloutConfig,
+    OPSDTeacherConfig,
     OptimizerConfig,
     OutputConfig,
     PPOActorConfig,
@@ -37,6 +41,21 @@ from triotune.trainer import (
 
 
 class TrainerConfigTests(unittest.TestCase):
+    def test_opsd_modules_defaults_and_boundaries(self):
+        config = OPSDConfig(model={"name": "base"})
+        self.assertIsInstance(config.rollout, OPSDRolloutConfig)
+        self.assertIsInstance(config.objective, OPSDObjectiveConfig)
+        self.assertIsInstance(config.teacher, OPSDTeacherConfig)
+        self.assertTrue(config.teacher.fixed)
+        self.assertEqual(config.objective.loss_type, "importance_sampling")
+        self.assertEqual(config.rollout.top_k, -1)
+        self.assertEqual(config.reporting.project, "trio-cookbook-opsd")
+        with self.assertRaises(ValueError):
+            OPSDRolloutConfig(temperature=0)
+        with self.assertRaises(ValueError):
+            OPSDTeacherConfig(fixed=True, dynamic=True)
+        with self.assertRaises(ValueError):
+            OPSDObjectiveConfig(loss_type="ppo")
     def test_media_is_shared_strict_and_round_trips(self):
         from types import MappingProxyType
         from triotune.api import MediaConfig

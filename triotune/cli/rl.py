@@ -8,9 +8,11 @@ import importlib
 import inspect
 from collections.abc import Mapping
 
-from ..api.cli_args import DPOConfig, OPDConfig, PPOConfig
+import yaml
+
+from ..api.cli_args import DPOConfig, OPDConfig, OPSDConfig, PPOConfig
 from ..trainer.dpo_trainer import DPOTrainer
-from ..trainer.opd_trainer import OPDTrainer, resolve_teacher_topology
+from ..trainer.opd_trainer import OPSDTrainer, OPDTrainer, resolve_teacher_topology
 from ..trainer.opd.contracts import OPDTeacherGroup, OPDTeacherSpec
 from ..trainer.rl_trainer import PPOTrainer
 from ..trainer.rollout_pipeline import RolloutSchedule
@@ -85,7 +87,26 @@ OPD_OPTIONS = {
     "kl_coef": (float, ("objective", "kl_coef")),
     "importance_ratio_cap": (float, ("objective", "importance_ratio_cap")),
 }
-DATA_OPTIONS = ("train_dataset", "valid_dataset", "dataset_info")
+OPSD_OPTIONS = {
+    "problem_key": (str, ("problem_key",)),
+    "solution_key": (str, ("solution_key",)),
+    "kl_coef": (float, ("objective", "kl_coef")),
+    "importance_ratio_cap": (float, ("objective", "importance_ratio_cap")),
+    "max_completion_length": (int, ("rollout", "max_completion_length")),
+    "max_length": (int, ("rollout", "max_length")),
+    "num_generations": (int, ("rollout", "num_generations")),
+    "max_concurrent_sampling": (int, ("execution", "max_concurrent_sampling")),
+    "max_concurrent_scoring": (int, ("execution", "max_concurrent_scoring")),
+    "temperature": (float, ("rollout", "temperature")),
+    "top_p": (float, ("rollout", "top_p")),
+    "top_k": (int, ("rollout", "top_k")),
+    "student_prompt_template": (str, ("student_prompt_template",)),
+    "teacher_prompt_template": (str, ("teacher_prompt_template",)),
+    "student_enable_thinking": (bool, ("student_enable_thinking",)),
+    "teacher_enable_thinking": (bool, ("teacher_enable_thinking",)),
+    "loss_type": (str, ("objective", "loss_type")),
+}
+DATA_OPTIONS = ("train_dataset", "valid_dataset", "dataset_info", "dataset_columns")
 
 
 def _algorithm_options(algorithm, *, agent):
@@ -96,6 +117,8 @@ def _algorithm_options(algorithm, *, agent):
             return {name: route for name, route in OPD_OPTIONS.items()
                     if name not in {"max_completion_length", "max_concurrent_sampling"}}
         return OPD_OPTIONS
+    if algorithm == "opsd" and not agent:
+        return OPSD_OPTIONS
     return PPO_OPTIONS | ({} if agent else {"reward": (str, ("reward", "factory"))})
 
 
@@ -144,7 +167,7 @@ def selected_train_algorithm(argv):
 
 def add_train_parser(actions, handler, *, agent=False, options=None, algorithm="grpo"):
     """Register common and selected algorithm options on the train action."""
-    algorithms = (*PPOConfig.ALGORITHMS, "opd") if agent else (*PPOConfig.ALGORITHMS, "dpo", "opd")
+    algorithms = (*PPOConfig.ALGORITHMS, "opd") if agent else (*PPOConfig.ALGORITHMS, "dpo", "opd", "opsd")
     train = actions.add_parser(
         "train", help="Train a policy.", allow_abbrev=False,
         epilog="Select an algorithm with --algorithm NAME before --help to see its options.",
@@ -158,7 +181,13 @@ def add_train_parser(actions, handler, *, agent=False, options=None, algorithm="
         train.add_argument("--async-rollouts", action="store_true",
                            default=argparse.SUPPRESS, help="Enable asynchronous rollout prefetch.")
     for name in DATA_OPTIONS:
-        train.add_argument("--" + name.replace("_", "-"), action="append", default=argparse.SUPPRESS)
+        if name == "dataset_columns":
+            train.add_argument(
+                "--dataset-columns", type=yaml.safe_load, default=argparse.SUPPRESS,
+                help="Map source columns to OPSD fields, for example '{question: problem, answer: solution}'.",
+            )
+        else:
+            train.add_argument("--" + name.replace("_", "-"), action="append", default=argparse.SUPPRESS)
     train.add_argument("--dataset-split", default=argparse.SUPPRESS,
                        help="Split override for all training dataset sources.")
     for name, (kind, _) in (TRAIN_OPTIONS | _algorithm_options(algorithm, agent=agent) | (options or {})).items():
@@ -191,7 +220,7 @@ def resolve_settings(namespace, *, agent=False, options=None):
         apply_overrides(settings, [override])
         key = override.partition("=")[0]
     algorithm = _selected_algorithm(getattr(namespace, "algorithm", settings.pop("algorithm", "grpo")))
-    allowed = (*PPOConfig.ALGORITHMS, "opd") if agent else (*PPOConfig.ALGORITHMS, "dpo", "opd")
+    allowed = (*PPOConfig.ALGORITHMS, "opd") if agent else (*PPOConfig.ALGORITHMS, "dpo", "opd", "opsd")
     if algorithm not in allowed:
         raise ValueError(f"Unsupported training algorithm {algorithm!r}. Choose from {', '.join(allowed)}.")
     extension = "workflow" if agent else "reward"
@@ -238,6 +267,8 @@ def resolve_settings(namespace, *, agent=False, options=None):
     opd_options = {}
     if algorithm == "dpo":
         config = DPOConfig(**settings)
+    elif algorithm == "opsd":
+        config = OPSDConfig(**settings)
     elif algorithm == "opd":
         for key in ("teachers", "teacher_groups", "teacher_group_key", "teacher_group"):
             if key in settings:
@@ -290,9 +321,10 @@ def resolve_opd_options(config, settings, *, agent):
 
 
 def _run_preference_or_distillation(namespace, config, opd_options):
-    """Run the existing DPO or prompt OPD trainer with its own checkpoint type."""
-    is_opd = isinstance(config, OPDConfig)
-    algorithm = "opd" if is_opd else "dpo"
+    """Run DPO, prompt OPD or sampled-token OPSD with its own trainer."""
+    is_opsd = isinstance(config, OPSDConfig)
+    is_opd = isinstance(config, OPDConfig) and not is_opsd
+    algorithm = "opsd" if is_opsd else "opd" if is_opd else "dpo"
     stop = namespace.stop_after_step
     loaded = resolve_resume(config, "trainer", algorithm=algorithm)
     validate_stop(config, loaded, stop)
@@ -300,13 +332,13 @@ def _run_preference_or_distillation(namespace, config, opd_options):
         print(render_config(config, algorithm=algorithm, **opd_options.get("display", {})))
         return 0
     report_training_paths(namespace, config)
-    trainer_options = opd_options.get("trainer", {})
+    trainer_options = {} if is_opsd else opd_options.get("trainer", {})
     bundle = load_training_data(
         config, algorithm=algorithm, teacher_groups=opd_options.get("names"),
         teacher_group_key=trainer_options.get("teacher_group_key"),
         require_teacher_group=is_opd and opd_options["teacher_group"] is None,
     )
-    trainer_type = OPDTrainer if is_opd else DPOTrainer
+    trainer_type = OPSDTrainer if is_opsd else OPDTrainer if is_opd else DPOTrainer
     trainer = trainer_type(args=config, train_dataset=bundle.train, eval_dataset=bundle.validation,
                            **trainer_options)
     asyncio.run(trainer.train_async(stop_after_step=stop))

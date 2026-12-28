@@ -19,7 +19,7 @@
 
 RL、Agent 和独立命令先加载配置文件，再按顺序应用重复传入的 --set SECTION.KEY=VALUE，最后应用显式 CLI 参数。SFT 接受 YAML 或 JSON，显式 CLI 参数覆盖配置文件。
 
-RL 和 Agent 训练通过顶层 algorithm 选择算法，例如 grpo、dpo 或 opd。也可写成 algorithm: {name: grpo}。默认使用 grpo。用 --print-config 可在加载训练数据或启动服务客户端前预览生效配置。
+RL 和 Agent 训练通过顶层 algorithm 选择算法，例如 grpo、dpo、opd 或 opsd。也可写成 algorithm: {name: grpo}。默认使用 grpo。用 --print-config 可在加载训练数据或启动服务客户端前预览生效配置。
 
 配置文件中的本地数据集和输出路径以配置文件所在目录为基准。对于容易被识别成 Hub ID 的本地路径，请加上 ./ 前缀。CLI 直接传入的相对路径以当前工作目录为基准。SFT 的 YAML 输出路径此前以当前工作目录为基准，升级后请检查已有的 output.output_dir，必要时调整路径或使用绝对路径。--print-config 显示解析后的输出和 checkpoint 路径。
 
@@ -33,7 +33,7 @@ SFT 会自动识别 image、image_url 内容块和包含图片的 model_input。
 
 创建服务客户端后，TrioTune 使用 PyTRIO 的 `get_server_capabilities()` 查询当前工作区可见模型的训练/采样可用性、上下文和已公布容量，并短时缓存结果。只有服务明确报告操作不可用时才会提前拒绝；模型未列出、字段为空、权限不足、查询接口不可用或暂时失败时，能力按未知处理，保留 PyTRIO 的最终校验和结构化错误。自定义模型 ID 不依赖本地模型名表。
 
-每条 prompt 的 `num_generations`/`num_samples` 上限为 32，恰好 32 可用。infer、评测、PPO/OPD rollout 和 Agent 的请求入口统一执行该检查；整次请求的体积按各个实际请求分别计算，不能把候选数上限套到整个数据集。生成预算还会结合已渲染 prompt 的 token 长度和上下文预算；Agent 每轮按当前 prompt 重新计算预算。服务没有报告长度时不会猜测上下文值，仍由 SDK/服务报告最终限制错误。
+每条 prompt 的 `num_generations`/`num_samples` 上限为 32，恰好 32 可用。infer、评测、PPO/OPD/OPSD rollout 和 Agent 的请求入口统一执行该检查；整次请求的体积按各个实际请求分别计算，不能把候选数上限套到整个数据集。生成预算还会结合已渲染 prompt 的 token 长度和上下文预算；Agent 每轮按当前 prompt 重新计算预算。服务没有报告长度时不会猜测上下文值，仍由 SDK/服务报告最终限制错误。
 
 LoRA rank 必须是正整数。版本化的部署清单目前只对精确模型 ID `Qwen/Qwen3.5-4B`、`Qwen/Qwen3.5-4B:peft:256k`、`Qwen/Qwen3.8-27B` 和 `qwen4-35b-a3b` 提供已知上限（前三者 128，Qwen4 为 64）；其他或定制 ID 不按名称推断 rank 上限，服务端拒绝时保留其错误详情。服务总体在线 run 容量不会转成 TrioTune 本地默认并发。
 
@@ -106,7 +106,7 @@ evaluation:
 | 设置 | 取值 |
 | --- | --- |
 | model.name、model.lora_rank | PyTRIO 基础模型 ID 和正整数 LoRA rank。 |
-| model.trust_remote_code | `true` 允许执行 tokenizer 自定义代码，`false` 明确拒绝；默认 `null` 沿用 SDK 行为。适用于 SFT、DPO、OPD、全部 PPO 预设及 Agent 训练，并覆盖 reference、teacher 和内置 critic。 |
+| model.trust_remote_code | `true` 允许执行 tokenizer 自定义代码，`false` 明确拒绝；默认 `null` 沿用 SDK 行为。适用于 SFT、DPO、OPD、OPSD、全部 PPO 预设及 Agent 训练，并覆盖 reference、teacher 和内置 critic。 |
 | training.batch_size | 每批的样本数。SFT 按序列计，DPO 按偏好对计，文本 RL 按提示词计，Agent 训练按任务计。 |
 | training.epochs | 完整遍历训练数据的轮数，正整数或 null，默认 null。可用于可重建的 iterable，即使它没有长度或下标；每轮在 EOF 结束并保留独立尾批。设置后优先于 max_steps。 |
 | training.max_steps、training.seed | 更新步数目标为正整数或 null。未设置 epochs 时，可重建的 iterable 会在 EOF 后从头继续，直到总更新数。一次性 iterator 可在首轮内达到目标，若先遇到 EOF 则报错。两者都为 null 时遍历一次。未知长度 iterable 配合线性或余弦 scheduler 时，需显式设置 `scheduler.total_steps`。随机种子为非负整数或 null。 |
@@ -412,6 +412,50 @@ objective:
 
 max_length 限制提示词与生成内容的 token 总数，也可设为 null。stop 可设为 null 或非空字符串列表。学生模型采样和教师模型评分分别使用各自的正整数并发上限。discount_factor 的范围为 [0, 1]。importance_ratio_cap 可设为正值，或设为 null 取消比率上限。[蒸馏目标](../algorithms/opd.md#teacher-与蒸馏目标)
 
+## OPSD
+
+OPSD 每行需要非空的 problem 和 solution 字段。student prompt 使用 problem。固定 teacher 的 prompt 可使用两个字段。teacher 默认使用相同基础模型的 step-0 权重。
+
+~~~yaml
+algorithm: opsd
+model:
+  name: Qwen/Qwen3.5-4B
+training:
+  batch_size: 2
+  max_steps: 10
+data:
+  train_dataset: [examples/opsd/train.jsonl]
+  valid_dataset: [examples/opsd/valid.jsonl]
+problem_key: problem
+solution_key: solution
+student_prompt_template: "{problem}"
+teacher_prompt_template: "{problem}\n参考答案：{solution}"
+rollout:
+  num_generations: 1
+  max_completion_length: 512
+  max_length: 2048
+  temperature: 1.0
+  top_p: 1.0
+  top_k: -1
+  stop: null
+execution:
+  max_concurrent_sampling: 16
+  max_concurrent_scoring: 32
+objective:
+  kl_coef: 1.0
+  loss_type: importance_sampling
+  importance_ratio_cap: 5.0
+teacher:
+  weight_source: base_model
+  fixed: true
+reporting:
+  report_to: null
+~~~
+
+`rollout.temperature`、`top_p` 和 `top_k` 配置 student 采样。`objective.loss_type` 可选 `importance_sampling` 或 `cispo`，importance ratio 上限只作用于 CISPO。源数据列名不同时，可通过 data.dataset_columns 做 source-to-target 映射，例如 `{question: problem, answer: solution}`。CLI 可用 OPSD 专属参数设置这些值，详见 [CLI 指南](./cli.md#opsd)。
+
+当前 Trainer 要求固定 step-0 teacher。动态和 EMA teacher 字段会校验，但尚未执行。配置接受 `objective.token_stabilization` 和 student/teacher thinking 字段，但它们目前不会改变目标函数或渲染出的 prompt。[OPSD 算法说明](../algorithms/opsd.md)
+
 ## OPD 教师配置
 
 配置单个教师时，指定 PyTRIO 模型 ID 和可选的检查点 URI。
@@ -580,4 +624,4 @@ Agent 配方也可把训练器配置段放在顶层 trainer 映射中。每个�
 
 ## Python 配置
 
-用 PPOConfig.for_algorithm("grpo", ...) 应用预设并覆盖指定字段，也可用 PPOConfig(...) 显式填写各模块设置。SFTConfig、DPOConfig 和 OPDConfig 使用上文对应的配置段。Python 配方还可传入 PPO 算法计划等运行时对象。[配置类定义](../../../triotune/api/cli_args.py)
+用 PPOConfig.for_algorithm("grpo", ...) 应用预设并覆盖指定字段，也可用 PPOConfig(...) 显式填写各模块设置。SFTConfig、DPOConfig、OPDConfig 和 OPSDConfig 使用上文对应的配置段。Python 配方还可传入 PPO 算法计划等运行时对象。[配置类定义](../../../triotune/api/cli_args.py)

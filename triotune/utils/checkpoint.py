@@ -46,7 +46,7 @@ def checkpoint_name(algorithm: str, step: int) -> str:
 
 def training_checkpoint_uri(uri: str) -> tuple[str, int]:
     """Read the algorithm and step encoded in a PyTRIO Train checkpoint URI."""
-    match = re.search(r"(?:^|/)weights/(sft|dpo|opd|ppo)(?:-trainer)?-step-(\d{8,})$", uri)
+    match = re.search(r"(?:^|/)weights/(sft|dpo|opd|opsd|ppo)(?:-trainer)?-step-(\d{8,})$", uri)
     if not uri.startswith("trio://") or match is None:
         raise ValueError(
             "checkpoint.resume_from URI must identify a PyTRIO Train checkpoint. "
@@ -273,7 +273,7 @@ def load_training_checkpoint(path):
     }
     if payload["algorithm"] == "ppo":
         state_fields |= {"critic_optimizer_steps", "critic_checkpoint_path"}
-    elif payload["algorithm"] == "opd":
+    elif payload["algorithm"] in {"opd", "opsd"}:
         state_fields.add("behavior_policy_version")
     # Playground export metadata is optional so older manifests remain loadable.
     if "sampler_checkpoint_path" in state:
@@ -382,6 +382,13 @@ def load_training_checkpoint(path):
             "_sample_output_tokens",
         },
         "opd": {
+            "_last_eval_step",
+            "_total_tokens",
+            "_sampling_seed_offset",
+            "_sample_input_tokens",
+            "_sample_output_tokens",
+        },
+        "opsd": {
             "_last_eval_step",
             "_total_tokens",
             "_sampling_seed_offset",
@@ -554,7 +561,7 @@ class TrainingCheckpoint:
             values["data"].pop("media")
         if algorithm != "sft" and values["data"].get("template_name") is None:
             values["data"].pop("template_name", None)
-        if algorithm in {"ppo", "opd"}:
+        if algorithm in {"ppo", "opd", "opsd"}:
             values["rollout"]["chat_template_kwargs"] = values["data"].pop("chat_template_kwargs")
         # Omitting the unselected conversation adapter preserves SFT identities
         # from before template_name existed; explicit formats affect training.
@@ -996,7 +1003,7 @@ class TrainingCheckpoint:
                 capability = validate_operation_sync(service, model, "training")
                 validate_trainer_config_capability(
                     self.config, capability, model,
-                    component={"opd": "student", "dpo": "policy"}.get(getattr(self, "algorithm", None), "actor"),
+                    component={"opd": "student", "opsd": "student", "dpo": "policy"}.get(getattr(self, "algorithm", None), "actor"),
                 )
             if method == "create_lora_training_client":
                 client = service.create_lora_training_client(**options)
