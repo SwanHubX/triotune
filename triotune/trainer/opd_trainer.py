@@ -1861,6 +1861,7 @@ class OPSDTrainer:
 
     async def train_async(self, *, stop_after_step: int | None = None):
         """Consume training rows in batches until the configured step limit."""
+        progress = None
         try:
             self._ensure_run_started()
             if self.train_dataset is None:
@@ -1883,6 +1884,14 @@ class OPSDTrainer:
                     batches = iter_batches(self.train_dataset, self.args.training.batch_size)
             else:
                 batches = iter_batches(self.train_dataset, self.args.training.batch_size)
+            progress = tqdm(
+                total=planned_update_total(self.args, self.train_dataset),
+                initial=self.state.global_step,
+                desc="OPSD train",
+                unit="step",
+                dynamic_ncols=True,
+                leave=False,
+            )
             for batch in batches:
                 if limit is not None and self.state.global_step >= limit:
                     break
@@ -1896,6 +1905,7 @@ class OPSDTrainer:
                     end_cursor = self.state.data_cursor + len(rows)
                 await self.step_async(rows)
                 self.state.data_cursor = end_cursor
+                progress.update(1)
             if self.eval_dataset is not None and self.args.evaluation.after_train:
                 await self.evaluate_async(self.eval_dataset)
             if self.state.global_step > 0 and self._sampler_checkpoint.due(
@@ -1910,6 +1920,8 @@ class OPSDTrainer:
                 self._checkpoint.publish(self)
             self._metrics_api.flush(step=self.state.global_step)
         finally:
+            if progress is not None:
+                progress.close()
             await self.close()
         return self.state
 
