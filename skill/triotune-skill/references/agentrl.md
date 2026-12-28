@@ -4,6 +4,12 @@
 
 > 需安装 `triotune[ppo]`；OpenAI 集成另装 `triotune[openai]`（本地 HTTP 代理/第三方回调装 `triotune[openai-proxy]`）。仓库完整案例见 `examples/agent/{calculator,webshop-tcod,revisql}/` 与 `examples/gigpo/`。
 
+## 训练数据准备
+
+AgentRL 的数据行必须和 workflow 的输入契约一致，通常至少包含 `task_id`、`messages` 和 workflow 需要的环境字段；最终 reward 由 workflow/scorer 计算，不是普通 GRPO 的 `answer` 字段。用户给出 URL、Hub ID 或本地任务文件时，先读取 [训练数据准备与落盘](dataset-prep.md)，在当前项目的 `data/` 下生成 `data/prepare_agent_dataset.py`，将原始字段转换为 workflow 可读取的 JSONL，并固定 `task_id`、split 和环境配置。
+
+AgentRL 不能无条件把 GSM8K 当作可运行数据集：没有工具 workflow、环境和 scorer 时，GSM8K 只能作为普通 GRPO 的默认数据。用户没有 AgentRL 数据时，优先复用 `examples/agent/calculator/` 的任务文件和 workflow，或先询问工具、环境和成功条件；不要生成一个缺少 workflow 的伪 AgentRL 训练命令。准备脚本输出后先运行 `triotune agent probe`，再运行训练 CLI。
+
 ## 1. 训练前必做：`triotune agent probe`
 
 ```bash

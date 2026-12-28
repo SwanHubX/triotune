@@ -15,17 +15,27 @@ Triotune 是构建在 **PyTRIO** 公共 API 之上的客户端后训练、推理
 
 1. **确认目标与边界**：明确训练/推理/评测目标、数据位置、基座模型、成本范围与产物需求。用户只给数据时，抽检样本并说明推荐依据，不替用户擅自定业务目标。
 2. **检查环境与权限**：核对项目已安装的 `triotune` / `pytrio` 版本及可选依赖（`ppo` / `dpo` / `vision` / `openai` / `tensorboard` / `wandb`），**不擅自升级已锁定依赖**。首次使用可安装 `pip install triotune`（源码仓库 `uv sync --locked`），并用 `trio login`（或 `PYTRIO_API_KEY`）、`trio status`、`trio model list` 检查登录与模型权限。
-3. **预检数据格式**：抽检样本列名、空值、长度与角色结构，按 [数据准备与预检](references/data.md) 先在本地跑 Triotune 数据加载器预检再构造命令。
+3. **准备并预检数据**：用户给出 URL、Hub ID 或本地数据时，按 [训练数据准备与落盘](references/dataset-prep.md) 在项目 `data/` 生成 `prepare_<algorithm>_dataset.py` 和标准 JSONL；用户未给数据时默认用 `openai/gsm8k` 的 train/test 生成对应算法数据。随后按 [数据准备与预检](references/data.md) 检查列名、空值、长度与角色结构。
 4. **选择入口并预览配置**：按下方路由选用 CLI 或 Python API，优先复用仓库已有配置/示例；Agent 任务训练前先跑 `triotune agent probe`。正式运行前必加 `--print-config` 核对合并配置，并说明模型、LoRA rank、样本量、步数/epochs 与每次更新采样量（如 `batch_size * num_generations`）。**`--print-config` 不会校验数据行、tokenizer、图片或远端权限。**
 5. **按范围执行并核对产物**：仅在用户要求实际运行时启动远端任务；成本不明确先跑小规模 smoke 并明示非正式训练；用户已给正式范围时不要擅自缩成 smoke。结束后核对 `run.json`、`result.json`、`artifacts.json` / `metrics.json`，报告状态、step、关键指标、checkpoint URI 与本地目录。
 
-## 任务路由（按需只读 1–2 份）
+## 任务路由（按需只读 1–3 份）
+
+**默认路由规则**：如果用户没有明确训练算法、任务目标或训练入口，只读取 [架构、地图与 Python API](references/overview.md)、[数据准备与预检](references/data.md) 和 [训练共用流程](references/training.md)，然后询问用户要解决的任务、期望训练信号、基座模型和数据来源；不要预先读取所有算法指南，也不要擅自选择 SFT、GRPO 或 DPO。若用户只给出外部数据地址但没有目标算法，额外读取 [训练数据准备与落盘](references/dataset-prep.md)，先检查字段并等待算法目标确认。
+
+用户明确算法或训练目标后，只读取通用流程和对应算法指南；用户给出 URL、Hub ID 或本地原始数据并要求转换时，再读取 `dataset-prep.md`。例如，GRPO 任务读取 `training.md`、`grpo.md` 和（需要转换数据时）`dataset-prep.md`；DPO 任务读取 `training.md`、`dpo.md` 和（需要转换数据时）`dataset-prep.md`。
 
 | 用户场景 | 读取文档 |
 | --- | --- |
 | 理解 Triotune 与 PyTRIO 边界、三层选型、仓库文档/示例地图、Python API 底层契约 | [架构、地图与 Python API](references/overview.md) |
 | 检查本地/HF/ModelScope 数据源、列映射、注册表、行格式、图文输入与预检脚本 | [数据准备与预检](references/data.md) |
-| 文本 SFT、Qwen4 多轮模板、原生图像 SFT、11 种 PPO 系列、DPO、Prompt OPD 配方与红线 | [训练算法与配方](references/training.md) |
+| 用户给出 URL、Hub ID 或本地文件，需要生成 `data/prepare_<algorithm>_dataset.py` 和标准 JSONL | [训练数据准备与落盘](references/dataset-prep.md) |
+| 文本/图像 SFT、Qwen4 多轮模板 | [SFT 训练指南](references/sft.md) |
+| GRPO、reward factory、rollout 与 Python Trainer | [GRPO 训练指南](references/grpo.md) |
+| PPO-family 算法选择与训练；指定变体时读取对应页 | [GRPO 与 PPO-family 共用训练指南](references/grpo.md)、[PPO](references/ppo.md)、[Dr.GRPO](references/drgrpo.md)、[LitePPO](references/liteppo.md)、[RLOO](references/rloo.md)、[REINFORCE](references/reinforce.md)、[REINFORCE baseline](references/reinforce_baseline.md)、[GSPO](references/gspo.md)、[SAPO](references/sapo.md)、[CISPO](references/cispo.md)、[DAPO](references/dapo.md) |
+| chosen/rejected 偏好训练 | [DPO 训练指南](references/dpo.md) |
+| Prompt 在线蒸馏与 Teacher 配置 | [OPD 训练指南](references/opd.md) |
+| 通用训练工作流、输出目录约定和算法索引 | [训练共用流程](references/training.md) |
 | 多轮工具 AgentRL、`agent probe`、Agent OPD、GiGPO、OpenAI 集成 | [AgentRL 与 GiGPO](references/agentrl.md) |
 | CLI 覆盖规则、`infer` / `eval`（32 基准）、Checkpoint 续训、资源命名、日志与排错 | [CLI、评测、Checkpoint 与运维](references/eval-and-ops.md) |
 
@@ -46,7 +56,7 @@ triotune sft --base-model Qwen/Qwen3.5-4B --train-dataset ./train.jsonl --max-st
 # DPO / Prompt OPD 预览（任意目录无需 YAML；仓库内示例见 examples/{dpo,opd}/baseline.yaml）
 triotune rl train --algorithm dpo --base-model Qwen/Qwen3.5-4B --train-dataset ./prefs.jsonl --max-steps 2 --print-config
 triotune rl train --algorithm opd --base-model Qwen/Qwen3.5-4B --teacher-model Qwen/Qwen3.8-27B --train-dataset ./prompts.jsonl --max-steps 2 --print-config
-# PPO 系列预览（含 grpo/dapo/gspo...；YAML 模板见 references/training.md）
+# GRPO 预览（通用流程见 references/training.md；算法指南见 references/grpo.md）
 PYTHONPATH=. triotune rl train --algorithm grpo --config <path/to/grpo.yaml> --print-config
 PYTHONPATH=. triotune agent probe --live true --base-model M --dataset <tasks.jsonl> --dataset-split test --limit 2 --workflow pkg:fn
 triotune infer --base-model M --checkpoint "trio://..." --prompt "Hello"              # 推理（Sampler URI）
