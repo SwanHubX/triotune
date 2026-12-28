@@ -1800,14 +1800,18 @@ class OPSDTrainer:
                 sampling_params_factory=trio.SamplingParams,
                 model_input_factory=trio.ModelInput.from_ints,
             )
+            adam = optimizer_params(
+                self.args,
+                trio.AdamParams,
+                step=self.state.optimizer_steps + 1,
+                total_steps=planned_update_total(
+                    self.args, self.train_dataset
+                ),
+            )
             # Phase 6: submit the selected PyTRIO objective and optimizer step.
             update = await self.execution_plan.update(
                 self._training_client, samples, config=self.args,
-                optimizer_params=optimizer_params(
-                    self.args, trio.AdamParams,
-                    step=self.state.optimizer_steps + 1,
-                    total_steps=planned_update_total(self.args, self.train_dataset),
-                ),
+                optimizer_params=adam,
             )
             self.state.global_step += 1
             self.state.optimizer_steps += 1
@@ -1815,9 +1819,10 @@ class OPSDTrainer:
             self._sampling_seed_offset += len(prompts)
             input_tokens = sum(len(prompt.student_tokens) for prompt in prompts)
             output_tokens = sum(len(sample.rollout.completion_tokens) for sample in samples)
+            train_tokens = compute_train_tokens([sample.datum for sample in samples])
             self._sample_input_tokens += input_tokens
             self._sample_output_tokens += output_tokens
-            self._total_tokens += input_tokens + output_tokens
+            self._total_tokens += train_tokens
             remote_metrics = _remote_metrics(update.forward, update.optimizer)
             reverse_kl = sum(
                 student - teacher
@@ -1830,16 +1835,32 @@ class OPSDTrainer:
             ) / max(1, output_tokens)
             metrics = {
                 **remote_metrics,
-                "train/reverse_kl_sampled": reverse_kl,
+                "distill/reverse_kl_sampled": reverse_kl,
+                "optim/lr": adam.learning_rate,
+                "data/input_tokens": float(train_tokens),
                 "data/prompts": float(len(prompts)),
                 "data/completions": float(len(samples)),
                 "data/completion_tokens": float(output_tokens),
+                "usage/train_tokens": float(train_tokens),
+                "usage/train_tokens_total": float(self._total_tokens),
                 "usage/sample_input_tokens": float(input_tokens),
                 "usage/sample_output_tokens": float(output_tokens),
-                "usage/train_tokens": float(input_tokens + output_tokens),
+                "usage/sample_input_tokens_total": float(self._sample_input_tokens),
+                "usage/sample_output_tokens_total": float(self._sample_output_tokens),
             }
+            if self.train_dataset is not None and hasattr(self.train_dataset, "__len__"):
+                metrics["train/epoch"] = self.state.data_cursor / max(
+                    1, len(self.train_dataset)
+                )
             self.state.metrics = metrics
-            self._metrics_api.record(metrics, step=self.state.global_step)
+            self._metrics_api.record(
+                metrics,
+                step=self.state.global_step,
+                weights={
+                    "distill/reverse_kl_sampled": max(1, output_tokens),
+                    "train/loss": max(1, train_tokens),
+                },
+            )
             if self.args.checkpoint.save_every and (
                 self.state.global_step % self.args.checkpoint.save_every == 0
             ):
@@ -1862,6 +1883,9 @@ class OPSDTrainer:
     async def train_async(self, *, stop_after_step: int | None = None):
         """Consume training rows in batches until the configured step limit."""
         progress = None
+        train_started = time.perf_counter()
+        initial_step = self.state.global_step
+        initial_tokens = self._total_tokens
         try:
             self._ensure_run_started()
             if self.train_dataset is None:
@@ -1903,9 +1927,20 @@ class OPSDTrainer:
                 else:
                     rows = batch
                     end_cursor = self.state.data_cursor + len(rows)
-                await self.step_async(rows)
+                previous_cursor = self.state.data_cursor
                 self.state.data_cursor = end_cursor
+                try:
+                    await self.step_async(rows)
+                except BaseException:
+                    self.state.data_cursor = previous_cursor
+                    raise
                 progress.update(1)
+                write_step_progress(
+                    progress,
+                    self.state.metrics,
+                    OPD_TRAIN_FIELDS,
+                    log_callback=self._run_reporter.log_step,
+                )
             if self.eval_dataset is not None and self.args.evaluation.after_train:
                 await self.evaluate_async(self.eval_dataset)
             if self.state.global_step > 0 and self._sampler_checkpoint.due(
@@ -1918,6 +1953,29 @@ class OPSDTrainer:
                 await self._save_state_async(final=True)
             if self._checkpoint.enabled and self.state.checkpoint_path:
                 self._checkpoint.publish(self)
+            if self.state.global_step > 0:
+                elapsed = time.perf_counter() - train_started
+                summary = {
+                    "time/train_runtime": elapsed,
+                    "time/train_steps_per_second": (
+                        self.state.global_step - initial_step
+                    ) / elapsed,
+                    "time/train_tokens_per_second": (
+                        self._total_tokens - initial_tokens
+                    ) / elapsed,
+                    "usage/train_tokens_total": float(self._total_tokens),
+                    "usage/sample_input_tokens_total": float(
+                        self._sample_input_tokens
+                    ),
+                    "usage/sample_output_tokens_total": float(
+                        self._sample_output_tokens
+                    ),
+                }
+                self.state.metrics.update(summary)
+                self._metrics_api.publish(
+                    summary,
+                    step=self.state.global_step,
+                )
             self._metrics_api.flush(step=self.state.global_step)
         finally:
             if progress is not None:

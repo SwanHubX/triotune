@@ -3041,6 +3041,11 @@ class OPSDConfig(OPDConfig):
                  teacher=None, **kwargs):
         # OPSD defaults to the same base model at step zero and does not
         # construct OPD's external teacher topology.
+        reporting = kwargs.get("reporting")
+        if reporting is None:
+            kwargs["reporting"] = {"project": "trio-cookbook-opsd"}
+        elif isinstance(reporting, Mapping) and "project" not in reporting:
+            kwargs["reporting"] = {**reporting, "project": "trio-cookbook-opsd"}
         teacher = _coerce_module(teacher, OPSDTeacherConfig)
         rollout = kwargs.pop("rollout", None)
         objective = kwargs.pop("objective", None)

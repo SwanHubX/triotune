@@ -49,6 +49,7 @@ class TrainerConfigTests(unittest.TestCase):
         self.assertTrue(config.teacher.fixed)
         self.assertEqual(config.objective.loss_type, "importance_sampling")
         self.assertEqual(config.rollout.top_k, -1)
+        self.assertEqual(config.reporting.project, "trio-cookbook-opsd")
         with self.assertRaises(ValueError):
             OPSDRolloutConfig(temperature=0)
         with self.assertRaises(ValueError):

@@ -21,7 +21,7 @@ class OPSDTrainerTests(unittest.IsolatedAsyncioTestCase):
         trainer._prompts = lambda rows: [SimpleNamespace(student_tokens=[1])]
         sample = SimpleNamespace(rollout=SimpleNamespace(
             completion_tokens=[2], behavior_logprobs=[-1.0],
-        ), teacher_logprobs=[-0.5])
+        ), teacher_logprobs=[-0.5], datum=SimpleNamespace(model_input=[1, 2]))
         trainer.execution_plan = SimpleNamespace(
             materialize=AsyncMock(return_value=[sample]),
             update=AsyncMock(return_value=SimpleNamespace(
@@ -45,9 +45,13 @@ class OPSDTrainerTests(unittest.IsolatedAsyncioTestCase):
         trainer._checkpoint = SimpleNamespace(enabled=False)
         trainer._sampler_checkpoint = SimpleNamespace(due=lambda *args, **kwargs: False)
         trainer.train_dataset = None
-        with patch("triotune.trainer.opd_trainer.optimizer_params", return_value=object()):
+        with patch(
+            "triotune.trainer.opd_trainer.optimizer_params",
+            return_value=SimpleNamespace(learning_rate=1e-5),
+        ):
             metrics = await trainer.step_async([{"problem": "x", "solution": "y"}])
         self.assertEqual(trainer.state.global_step, 1)
         self.assertEqual(trainer.state.behavior_policy_version, 1)
         self.assertIsNone(trainer._student_sampler)
-        self.assertEqual(metrics["train/reverse_kl_sampled"], -0.5)
+        self.assertEqual(metrics["distill/reverse_kl_sampled"], -0.5)
+        self.assertEqual(metrics["usage/train_tokens_total"], 2.0)
