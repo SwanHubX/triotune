@@ -22,6 +22,8 @@
 
 Triotune provides Python trainers and CLI recipes for fine-tuning, preference optimization, online RL, distillation, and tool-using agents. Bring your own data, reward functions, or agent tools. PyTRIO runs model sampling, optimization, and checkpoint storage remotely, so training does not require a local GPU.
 
+Triotune also supports an Agent Skill for Codex, Claude Code, and other compatible assistants. See [SKILL](./skill/README.md) for task routing, data preparation, training, inference, and evaluation guidance.
+
 - **Fine-tune and distill.** Train with supervised fine-tuning (SFT), direct preference optimization (DPO), or on-policy distillation (OPD).
 - **Optimize with rewards.** Run PPO-family algorithms such as PPO and GRPO with your own reward functions.
 - **Train tool-using agents.** Define tasks, tools, and scorers for multi-turn AgentRL workflows.
@@ -48,6 +50,7 @@ Triotune provides Python trainers and CLI recipes for fine-tuning, preference op
 - **Tool-using agents.** Try [Calculator](./examples/agent/calculator/README.md), [ReViSQL](./examples/agent/revisql/README.md), and [WebShop](./examples/agent/webshop-tcod/README.md) AgentRL workflows with multi-turn tool calls and task rewards.
 - **Training metrics observability.** Training metrics can be monitored with [SwanLab](https://swanlab.cn/), [TensorBoard](https://www.tensorflow.org/tensorboard), and [Weights & Biases](https://wandb.ai/site).
 - **Asynchronous rollouts.** PPO-family and AgentRL workflows can prefetch a rollout while updating the current batch. Fixed snapshots and policy-age limits bound collection, while optimizer updates remain ordered.
+- **Use the Agent Skill.** Open [SKILL](./skill/README.md) to let an AI assistant prepare Triotune data, write CLI configurations, and build training or evaluation workflows.
 
 ## 📦 Installation
 
@@ -381,6 +384,28 @@ PYTHONPATH=. uv run triotune eval \
   --episodes-per-task 2 \
   --set 'agent.evaluation.pass_ks=[1,2]' \
   --output-dir output/eval/calculator
+```
+
+## 📖 SKILLs
+
+Use [SKILL](./skill/README.md) when an AI assistant needs to prepare data or write a Triotune training, inference, or evaluation workflow. The guide selects the relevant algorithm instructions and explains how to use the repository Skill files.
+
+```text
+skill/
+├── README.md
+└── triotune-skill/
+    ├── SKILL.md
+    ├── agents/
+    │   └── openai.yaml
+    └── references/
+        ├── data.md
+        ├── dataset-prep.md
+        ├── eval-and-ops.md
+        ├── sft.md
+        ├── grpo.md
+        ├── dpo.md
+        ├── opd.md
+        └── ...
 ```
 
 ## 📚 Documentation

@@ -23,6 +23,8 @@
 
 Triotune 提供 Python 训练器和命令行配方，支持模型微调、偏好优化、在线强化学习、蒸馏和工具调用型 Agent。你可以使用自己的数据、奖励函数和工具，由 Triotune 准备数据并组织训练流程。PyTRIO 在远端执行模型采样、优化和 checkpoint 存储，因此训练无需本地 GPU。
 
+Triotune 还支持供 Codex、Claude Code 和其他兼容助手使用的 Agent Skill。请参阅 [SKILL](./skill/README.md)，了解任务路由、数据准备、训练、推理和评测流程。
+
 - **微调与蒸馏。** 使用监督微调（SFT）、直接偏好优化（DPO）或在线策略蒸馏（OPD）训练模型。
 - **基于奖励优化。** 使用自定义奖励函数运行 PPO、GRPO 等 PPO 系列算法。
 - **训练工具调用型 Agent。** 定义任务、工具和评分器，组织 AgentRL 多轮交互训练。
@@ -49,6 +51,7 @@ Triotune 提供 Python 训练器和命令行配方，支持模型微调、偏好
 - **工具调用型 Agent。** 通过 [Calculator](./examples/agent/calculator/README.md)、[ReViSQL](./examples/agent/revisql/README.md) 和 [WebShop](./examples/agent/webshop-tcod/README.md) AgentRL 工作流进行多轮工具交互，并根据任务结果评分。
 - **训练指标可观测。** 支持使用 [SwanLab](https://swanlab.cn/)、[TensorBoard](https://www.tensorflow.org/tensorboard) 和 [Weights & Biases](https://wandb.ai/site) 查看训练指标。
 - **异步 rollout。** PPO 系列和 AgentRL 流程可以在更新当前批次时预取下一批。固定策略快照和策略年龄限制控制预取范围，优化器更新仍按顺序执行。
+- **使用 Agent Skill。** 打开 [SKILL](./skill/README.md)，让 AI 助手准备 Triotune 数据、编写 CLI 配置，并构建训练或评测流程。
 
 ## 📦 环境安装
 
@@ -387,7 +390,27 @@ PYTHONPATH=. uv run triotune eval \
   --output-dir output/eval/calculator
 ```
 
+## 📖 SKILLs
 
+当 AI 助手需要准备数据，或编写 Triotune 训练、推理和评测流程时，可以使用 [SKILL](./skill/README.md)。它会根据任务选择对应的算法说明，并介绍如何使用仓库中的 Skill 文件。
+
+```text
+skill/
+├── README.md
+└── triotune-skill/
+    ├── SKILL.md
+    ├── agents/
+    │   └── openai.yaml
+    └── references/
+        ├── data.md
+        ├── dataset-prep.md
+        ├── eval-and-ops.md
+        ├── sft.md
+        ├── grpo.md
+        ├── dpo.md
+        ├── opd.md
+        └── ...
+```
 ## 📚 文档
 
 | 主题 | 指南或教程 |
