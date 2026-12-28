@@ -176,6 +176,11 @@ def _apply_columns(row: Mapping[str, Any], columns: Mapping[str, str]) -> dict[s
 def _detect_format(row: Mapping[str, Any]) -> str:
     if "input_ids" in row:
         return "pretokenized"
+    # OPSD rows intentionally keep problem/reference solution as separate
+    # fields. Preserve this native shape so algorithm specific validation can
+    # inspect both fields without forcing a generic prompt/completion format.
+    if "problem" in row and "solution" in row:
+        return "native"
     if "chosen" in row and "rejected" in row:
         return "preference"
     if "conversations" in row or "conversation" in row:

@@ -38,6 +38,9 @@ class OPSDTrainerTests(unittest.IsolatedAsyncioTestCase):
         trainer.args = SimpleNamespace(
             objective=SimpleNamespace(loss_type="importance_sampling"),
             checkpoint=SimpleNamespace(save_every=0),
+            epochs=None,
+            max_steps=1,
+            batch_size=1,
         )
         trainer._checkpoint = SimpleNamespace(enabled=False)
         trainer._sampler_checkpoint = SimpleNamespace(due=lambda *args, **kwargs: False)

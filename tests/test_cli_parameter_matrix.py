@@ -89,6 +89,8 @@ def _sample_value(action, *, algorithm=None):
         return "trio://sampler/example"
     if destination == "workflow":
         return WORKFLOW
+    if destination == "loss_type":
+        return "importance_sampling"
     if destination == "dataset_provider":
         return "huggingface"
     if destination == "evaluator":
