@@ -391,7 +391,7 @@ class RunReporter:
         elif self.algorithm == "dpo":
             self._info("max_context_tokens", args.max_length)
             self._info("max_completion_tokens", "not_applicable")
-        elif "opd" in self.algorithm:
+        elif self.algorithm in {"opd", "opsd"}:
             self._info("max_context_tokens", args.max_length)
             self._info("max_completion_tokens", args.max_completion_length)
             self._info("generations_per_prompt", args.num_generations)
