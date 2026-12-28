@@ -1889,6 +1889,8 @@ class OPSDTrainer:
                 if hasattr(batch, "rows") and hasattr(batch, "end_cursor"):
                     rows = batch.rows
                     end_cursor = batch.end_cursor
+                elif isinstance(batch, tuple) and len(batch) == 3:
+                    rows, end_cursor, _ = batch
                 else:
                     rows = batch
                     end_cursor = self.state.data_cursor + len(rows)
