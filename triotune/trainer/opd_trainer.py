@@ -1886,8 +1886,14 @@ class OPSDTrainer:
             for batch in batches:
                 if limit is not None and self.state.global_step >= limit:
                     break
-                await self.step_async(batch)
-                self.state.data_cursor += len(batch)
+                if hasattr(batch, "rows") and hasattr(batch, "end_cursor"):
+                    rows = batch.rows
+                    end_cursor = batch.end_cursor
+                else:
+                    rows = batch
+                    end_cursor = self.state.data_cursor + len(rows)
+                await self.step_async(rows)
+                self.state.data_cursor = end_cursor
             if self.eval_dataset is not None and self.args.evaluation.after_train:
                 await self.evaluate_async(self.eval_dataset)
             if self.state.global_step > 0 and self._sampler_checkpoint.due(
