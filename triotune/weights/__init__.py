@@ -1,9 +1,7 @@
 """Public entry point for downloading and preparing trained model weights.
 
-The package exposes the complete planned API from one namespace while loading
-each implementation module only when its symbol is first requested. This
-keeps ``import triotune.weights`` and API discovery independent of optional
-model-building dependencies such as PyTorch and Transformers.
+The package collects the public API in one namespace. Model and Hub
+dependencies are imported only when an operation needs them.
 """
 
 from __future__ import annotations
@@ -11,6 +9,7 @@ from __future__ import annotations
 from importlib import import_module
 from typing import Any
 
+from .download import download
 from .errors import (
     WeightsArtifactError,
     WeightsBuildError,
@@ -18,11 +17,11 @@ from .errors import (
     WeightsError,
     WeightsPublishError,
 )
+from .release import ReleaseResult, release
 
-# Keep this map as the single public-symbol registry. Later implementation
-# steps can fill in each module without changing the public import paths.
+# Bind download and release above because the matching submodule names would
+# otherwise replace the package functions when the submodules are imported.
 _LAZY_EXPORTS = {
-    "download": (".download", "download"),
     "build_hf_model": (".merge", "build_hf_model"),
     "build_ms_model": (".merge", "build_ms_model"),
     "build_lora_adapter": (".adapter", "build_lora_adapter"),
@@ -34,6 +33,7 @@ _LAZY_EXPORTS = {
 
 __all__ = [
     "ModelCardConfig",
+    "ReleaseResult",
     "WeightsArtifactError",
     "WeightsBuildError",
     "WeightsDownloadError",
@@ -46,6 +46,7 @@ __all__ = [
     "generate_model_card",
     "publish_to_hf_hub",
     "publish_to_ms_hub",
+    "release",
 ]
 
 

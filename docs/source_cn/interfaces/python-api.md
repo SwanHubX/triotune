@@ -4,6 +4,25 @@
 
 当应用代码需要组合数据加载、奖励函数、trainer 或 Agent workflow 时，使用 Python API。命令行配方见 [CLI 使用指南](./cli.md)。主要 trainer 和 config 类从 `triotune` 或 `triotune.trainer` 导出。
 
+## 发布 checkpoint 权重
+
+一次 release 会下载 checkpoint、构建完整模型或 PEFT adapter，再发布到 Hugging Face 或魔搭。
+
+```python
+from triotune import weights
+
+result = weights.release(
+    checkpoint_id="ckpt_example",
+    base_model="Qwen/Qwen3.5-4B",
+    artifact="adapter",
+    base_source="huggingface",
+    hub="huggingface",
+    repo_id="namespace/finetuned-adapter",
+    output_dir="./runs/weights-release",
+)
+print(result.local_path, result.url)
+```
+
 ## 用应用中的数据训练
 
 应用已经持有训练样本时，可以直接把数据交给训练器。先安装 Triotune 并登录 PyTRIO，将脚本保存为 train_sft.py，再从仓库根目录用 uv 运行。[安装与登录](../get-started/installation.md)

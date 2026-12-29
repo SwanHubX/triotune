@@ -7,6 +7,7 @@ import shutil
 import tarfile
 import unittest
 from contextlib import ExitStack
+from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
@@ -26,12 +27,15 @@ class DownloadTests(unittest.TestCase):
         self.archive = self.output / "ckpt_example.tar"
         self.extracted = self.output / "ckpt_example"
         self.client = Mock()
-        self.create_client = stack.enter_context(patch(
-            "triotune.weights.download.create_checkpoint_rest_client",
+        # The package also exports a function named download. Resolve the
+        # implementation module explicitly for Python 3.10's mock resolver.
+        module = import_module("triotune.weights.download")
+        self.create_client = stack.enter_context(patch.object(
+            module, "create_checkpoint_rest_client",
             return_value=CheckpointRestClient(self.client),
         ))
-        self.transfer = stack.enter_context(patch(
-            "triotune.weights.download.download_checkpoint_archive",
+        self.transfer = stack.enter_context(patch.object(
+            module, "download_checkpoint_archive",
             side_effect=self._copy_fixture,
         ))
 

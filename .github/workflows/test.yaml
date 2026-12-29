@@ -195,15 +195,19 @@ jobs:
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/triotune-wheel-test/bin/python" - <<'PY'
           from importlib.metadata import metadata, version
+          import sys
 
           import pytrio
           import triotune
           import triotune.cli
+          from triotune.weights import ReleaseResult, download, release
 
           requirements = metadata("triotune").get_all("Requires-Dist")
           assert "pytrio>=0.2.9" in requirements
           assert "swanlab>=0.10.1" in requirements
           assert version("pytrio") == "0.2.13"
+          assert callable(download) and callable(release) and callable(ReleaseResult)
+          assert "torch" not in sys.modules and "transformers" not in sys.modules
           print(triotune.__name__, version("pytrio"))
           PY
           "$RUNNER_TEMP/triotune-wheel-test/bin/triotune" --help

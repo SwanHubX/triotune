@@ -11,6 +11,12 @@ from .model_card import ModelCardConfig, generate_model_card
 from .errors import WeightsArtifactError, WeightsPublishError
 
 
+def _repo_url(hub: Literal["huggingface", "modelscope"], repo_id: str) -> str:
+    """Build the repository URL for both a fresh upload and a saved release."""
+    prefix = "https://huggingface.co" if hub == "huggingface" else "https://www.modelscope.cn/models"
+    return f"{prefix}/{repo_id}"
+
+
 def _validate_upload_path(model_path: str | os.PathLike[str]) -> Path:
     """Accept either a complete Transformers model or a standard PEFT adapter."""
 
@@ -49,7 +55,7 @@ def publish_to_hf_hub(
         api = HfApi(token=token)
         api.create_repo(repo_id=repo_id, repo_type="model", private=private, exist_ok=True)
         api.upload_folder(folder_path=str(path), repo_id=repo_id, repo_type="model")
-        return f"https://huggingface.co/{repo_id}"
+        return _repo_url("huggingface", repo_id)
     except Exception as error:
         # SDK exceptions may echo credentials. The stable public error omits
         # remote response details while retaining the original exception cause.
@@ -74,11 +80,24 @@ def publish_to_ms_hub(
     generated_card = _prepare_model_card(path, model_card)
     try:
         from modelscope_hub import HubApi
+        from modelscope_hub.constants import Visibility
+        from modelscope_hub.errors import AlreadyExistsError
 
         api = HubApi(token=token)
-        api.create_repo(repo_id=repo_id, repo_type="model", visibility=visibility)
+        try:
+            api.create_repo(repo_id=repo_id, repo_type="model", visibility=visibility)
+        except AlreadyExistsError:
+            # A previous attempt may have created the repo before the upload
+            # failed. Confirm its visibility before sending any model files.
+            existing = api.get_repo(repo_id=repo_id, repo_type="model")
+            if existing.visibility != Visibility.from_label(visibility):
+                raise WeightsPublishError(
+                    f"Existing ModelScope repo {repo_id!r} has a different visibility."
+                ) from None
         api.upload_folder(repo_id=repo_id, repo_type="model", folder_path=str(path))
-        return f"https://www.modelscope.cn/models/{repo_id}"
+        return _repo_url("modelscope", repo_id)
+    except WeightsPublishError:
+        raise
     except Exception as error:
         raise WeightsPublishError(f"Could not publish model to ModelScope repo {repo_id!r}.") from error
     finally:

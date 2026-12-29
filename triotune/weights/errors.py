@@ -5,6 +5,8 @@ be imported by lightweight callers without importing a model framework or a
 Hub client.
 """
 
+from pathlib import Path
+
 
 class WeightsError(RuntimeError):
     """Base class for failures while downloading, building, or publishing weights."""
@@ -24,3 +26,7 @@ class WeightsBuildError(WeightsError):
 
 class WeightsPublishError(WeightsError):
     """A validated local artifact could not be published to a model Hub."""
+
+    def __init__(self, message: str, *, local_path: Path | None = None) -> None:
+        super().__init__(message)
+        self.local_path = local_path

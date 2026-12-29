@@ -37,11 +37,16 @@ import triotune.weights as weights
 expected = {
     'download', 'build_hf_model', 'build_ms_model', 'build_lora_adapter',
     'publish_to_hf_hub', 'publish_to_ms_hub', 'ModelCardConfig',
-    'generate_model_card',
+    'generate_model_card', 'release', 'ReleaseResult',
 }
+from triotune.weights.download import download
+from triotune.weights.release import ReleaseResult, release
 assert expected.issubset(set(weights.__all__))
 assert expected.issubset(set(dir(weights)))
 assert all(callable(getattr(weights, name)) for name in expected)
+assert weights.download is download
+assert weights.release is release
+assert weights.ReleaseResult is ReleaseResult
 assert 'torch' not in sys.modules
 assert 'transformers' not in sys.modules
 """

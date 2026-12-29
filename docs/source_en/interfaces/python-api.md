@@ -4,6 +4,25 @@
 
 Use the Python API when you need to compose data loading, reward functions, trainers, or Agent workflows in application code. For command-line recipes, start with the [CLI guide](./cli.md). The package exports the main trainer and config classes from `triotune` and `triotune.trainer`.
 
+## Release checkpoint weights
+
+A release downloads a checkpoint, builds a merged model or PEFT adapter, and publishes it to Hugging Face or ModelScope.
+
+```python
+from triotune import weights
+
+result = weights.release(
+    checkpoint_id="ckpt_example",
+    base_model="Qwen/Qwen3.5-4B",
+    artifact="adapter",
+    base_source="huggingface",
+    hub="huggingface",
+    repo_id="namespace/finetuned-adapter",
+    output_dir="./runs/weights-release",
+)
+print(result.local_path, result.url)
+```
+
 ## Train from application data
 
 Use the trainer directly when your app already holds the rows in memory. Install Triotune and sign in to PyTRIO first. Save this script as train_sft.py and run it from the checkout with uv. [Installation and login](../get-started/installation.md)
