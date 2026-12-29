@@ -23,6 +23,23 @@ result = weights.release(
 print(result.local_path, result.url)
 ```
 
+分步下载和合并时，在 `weights.download` 和 `weights.build_hf_model` 或 `weights.build_ms_model` 中设置 `show_progress=True`，可查看下载字节数和合并进度。下载时设置 `reuse_existing=True`，可复用本地归档，并校验已解压的 adapter。显式启用 `overwrite` 或 `resume` 时，该次调用会走下载流程。PyTRIO 0.2.9 和 0.2.10 支持显示从头下载的进度，断点续传的进度需要 PyTRIO 0.2.11 或更高版本。
+
+```python
+adapter_path = weights.download(
+    checkpoint_id="ckpt_example",
+    output_dir="./runs/checkpoints",
+    reuse_existing=True,
+    show_progress=True,
+)
+model_path = weights.build_ms_model(
+    base_model="Qwen/Qwen3.5-4B",
+    adapter_path=adapter_path,
+    output_path="./runs/merged-model",
+    show_progress=True,
+)
+```
+
 ## 用应用中的数据训练
 
 应用已经持有训练样本时，可以直接把数据交给训练器。先安装 Triotune 并登录 PyTRIO，将脚本保存为 train_sft.py，再从仓库根目录用 uv 运行。[安装与登录](../get-started/installation.md)

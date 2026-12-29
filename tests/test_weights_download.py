@@ -6,11 +6,13 @@ import io
 import shutil
 import tarfile
 import unittest
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stderr
 from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
+
+from tqdm import tqdm
 
 from triotune.weights import WeightsArtifactError, WeightsDownloadError
 from triotune.weights.compat import CheckpointRestClient
@@ -65,8 +67,30 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(list(self.output.iterdir()), [self.archive])
         self.client.close.assert_called_once_with()
 
-        self.assertEqual(self._download(extract=False, resume=True), self.archive)
+        self.assertEqual(self._download(extract=False, resume=True, reuse_existing=True), self.archive)
         self.transfer.assert_called_with(self.client, "ckpt_example", self.archive, resume=True)
+
+    def test_download_displays_bytes_after_an_sdk_restart(self):
+        self._write_tar({})
+        size = self.source.stat().st_size
+
+        def download_fixture(client, checkpoint_id, destination, *, resume, on_progress):
+            # Resumed transfers may restart from byte zero if the source changes.
+            on_progress(size // 2, size)
+            on_progress(0, size)
+            shutil.copyfile(self.source, destination)
+            on_progress(size, size)
+            return destination
+
+        self.transfer.side_effect = download_fixture
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            self.assertEqual(self._download(extract=False, resume=True, show_progress=True), self.archive)
+        progress = stderr.getvalue()
+        self.assertIn("Downloading checkpoint", progress)
+        self.assertIn("100%", progress)
+        scaled_size = tqdm.format_sizeof(size, divisor=1024)
+        self.assertIn(f"{scaled_size}/{scaled_size}", progress)
 
     def test_sampler_and_train_checkpoints_return_the_unique_adapter(self):
         for prefix, extra in (("", {}), ("run/adapter/", {"run/optimizer.bin": b"unused"})):
@@ -95,6 +119,41 @@ class DownloadTests(unittest.TestCase):
         self.create_client.assert_not_called()
         self.transfer.assert_not_called()
 
+    def test_reuses_archive_and_adapter_without_invoking_the_sdk(self):
+        self._write_tar({
+            "nested/adapter_config.json": b"{}",
+            "nested/adapter_model.safetensors": b"adapter",
+        })
+        self.output.mkdir()
+        shutil.copyfile(self.source, self.archive)
+        with self.assertLogs("triotune.weights.download", level="INFO") as messages:
+            self.assertEqual(self._download(extract=False, reuse_existing=True), self.archive)
+            expected = self.extracted / "nested"
+            self.assertEqual(self._download(reuse_existing=True), expected)
+            self.assertEqual(self._download(reuse_existing=True), expected)
+        self.assertEqual(len(messages.output), 3)
+        self.assertTrue(all("Checkpoint already downloaded" in line for line in messages.output))
+        self.assertEqual((expected / "adapter_model.safetensors").read_bytes(), b"adapter")
+        self.assertEqual(self.archive.read_bytes(), self.source.read_bytes())
+        self.create_client.assert_not_called()
+        self.transfer.assert_not_called()
+
+    def test_reuse_rejects_invalid_archive_or_incomplete_extraction(self):
+        self.output.mkdir()
+        self.archive.write_bytes(b"invalid tar")
+        with self.assertRaisesRegex(WeightsArtifactError, "Cached checkpoint archive is invalid"):
+            self._download(extract=False, reuse_existing=True)
+        self.assertEqual(self.archive.read_bytes(), b"invalid tar")
+
+        self._write_tar({"adapter_config.json": b"{}", "adapter_model.safetensors": b"adapter"})
+        shutil.copyfile(self.source, self.archive)
+        self.extracted.mkdir()
+        with self.assertRaisesRegex(WeightsArtifactError, "found 0 valid adapters"):
+            self._download(reuse_existing=True)
+        self.assertEqual(list(self.extracted.iterdir()), [])
+        self.create_client.assert_not_called()
+        self.transfer.assert_not_called()
+
     def test_failed_overwrite_preserves_existing_archive_and_removes_partial(self):
         self.output.mkdir()
         self.archive.write_bytes(b"previous archive")
@@ -106,7 +165,7 @@ class DownloadTests(unittest.TestCase):
 
         self.transfer.side_effect = write_partial
         with self.assertRaises(WeightsDownloadError) as caught:
-            self._download(overwrite=True)
+            self._download(overwrite=True, reuse_existing=True)
         self.assertIs(caught.exception, failure)
         self.assertEqual(self.archive.read_bytes(), b"previous archive")
         self.assertEqual(list(self.output.iterdir()), [self.archive])

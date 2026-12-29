@@ -57,8 +57,44 @@ def resolve_huggingface_model(base_model: str, *, token: str | None = None) -> P
         return Path(model_ref)
     try:
         from huggingface_hub import snapshot_download
+        from huggingface_hub.utils import tqdm
 
-        return Path(snapshot_download(repo_id=model_ref, token=token))
+        snapshot_bars: list[tqdm] = []
+
+        class SnapshotProgress(tqdm):
+            """Show byte counters once a snapshot transfer does actual work."""
+
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                snapshot_bars.append(self)
+
+            def display(self, msg=None, pos=None):
+                # Cache hits can create byte bars without moving any data.
+                # Keep the file-count bar and show byte bars as soon as they advance.
+                if self.unit == "B" and self.n == 0:
+                    return False
+                return super().display(msg=msg, pos=pos)
+
+            def close(self):
+                if getattr(self, "disable", True):
+                    return
+                if getattr(self, "unit", None) == "B" and getattr(self, "n", 0) == 0:
+                    # An undisplayed bar has no terminal line to leave behind.
+                    self.leave = False
+                elif getattr(self, "leave", False) and getattr(self, "pos", 0):
+                    # tqdm prints the final state on the first row. Clear the
+                    # previous row first so the next status message has a clean line.
+                    self.clear()
+                super().close()
+
+        try:
+            return Path(snapshot_download(repo_id=model_ref, token=token, tqdm_class=SnapshotProgress))
+        finally:
+            # Close the SDK's aggregate counters before the local merge bar
+            # starts, even when an empty counter was never displayed.
+            for bar in reversed(snapshot_bars):
+                bar.close()
+            snapshot_bars.clear()
     except Exception as error:
         raise WeightsBuildError(f"Could not resolve Hugging Face model {model_ref!r}.") from error
 

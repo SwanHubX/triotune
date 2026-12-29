@@ -11,9 +11,9 @@ from __future__ import annotations
 import inspect
 import os
 import tempfile
-import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from http.client import HTTPException
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, Callable
@@ -161,6 +161,13 @@ def _download_with_sdk(
 
     if on_progress is not None:
         if not _accepts_keyword(download, "on_progress"):
+            # PyTRIO 0.2.9/0.2.10 expose a signed URL but do not report
+            # offsets from their downloader. Stream fresh transfers ourselves
+            # when a caller requests progress, and leave SDK resume semantics intact.
+            if not resume and callable(getattr(rest_client, "get_checkpoint_archive_url", None)):
+                return _download_from_archive_url(
+                    rest_client, checkpoint_id, destination_path, resume=False, on_progress=on_progress
+                )
             raise WeightsDownloadError(
                 "Checkpoint download progress callbacks require PyTRIO >= 0.2.11."
             )
@@ -187,13 +194,13 @@ def _download_from_archive_url(
     destination_path: Path,
     *,
     resume: bool,
+    on_progress: Callable[[int, int | None], None] | None = None,
     chunk_size: int = 1024 * 1024,
 ) -> Path:
-    """Fallback to the public signed-URL API for future SDK variants.
+    """Stream a fresh archive through the SDK's public signed-URL API.
 
-    The supported PyTRIO releases all have ``download_checkpoint``. This path
-    exists for a future SDK that removes that convenience method but retains
-    the documented archive URL operation.
+    Use this path when a native downloader or its byte-offset callback is
+    unavailable. Read the total from HTTP when the server reports it.
     """
 
     if resume:
@@ -227,18 +234,31 @@ def _download_from_archive_url(
         ) as temporary_file:
             temporary_path = Path(temporary_file.name)
             with urllib.request.urlopen(download_url) as response_stream:
+                try:
+                    total = int(response_stream.headers.get("Content-Length"))
+                except (TypeError, ValueError):
+                    total = None
+                offset = 0
+                if on_progress is not None:
+                    on_progress(offset, total)
                 while chunk := response_stream.read(chunk_size):
                     temporary_file.write(chunk)
+                    offset += len(chunk)
+                    if on_progress is not None:
+                        on_progress(offset, total)
+                if total is not None and offset != total:
+                    raise OSError("Checkpoint archive transfer did not match Content-Length.")
             temporary_file.flush()
             os.fsync(temporary_file.fileno())
         temporary_path.replace(destination_path)
-    except (OSError, urllib.error.URLError) as error:
-        if temporary_path is not None:
-            temporary_path.unlink(missing_ok=True)
+    except (OSError, HTTPException) as error:
         # Do not expose the signed URL embedded in a transport exception.
         raise WeightsDownloadError(
             f"Could not download checkpoint {checkpoint_id!r} from its signed URL."
         ) from error
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
 
     return destination_path
 
@@ -254,8 +274,8 @@ def download_checkpoint_archive(
     """Download one PyTRIO checkpoint archive and return its local path.
 
     The SDK downloader is preferred because it owns signed URL refresh and
-    transfer recovery. The public archive URL route is only a compatibility
-    fallback for SDK versions that remove the higher-level method.
+    transfer recovery. A fresh transfer can use the public archive URL when
+    the SDK lacks the downloader or a requested progress callback.
     """
 
     destination = Path(destination_path)
@@ -270,15 +290,10 @@ def download_checkpoint_archive(
             on_progress=on_progress,
         )
 
-    if on_progress is not None:
-        raise WeightsDownloadError(
-            "Checkpoint download progress callbacks require PyTRIO's "
-            "download_checkpoint API."
-        )
-
     return _download_from_archive_url(
         rest_client,
         checkpoint_id,
         destination,
         resume=resume,
+        on_progress=on_progress,
     )

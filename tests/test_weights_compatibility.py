@@ -168,6 +168,7 @@ class PyTrioDownloadCompatibilityTests(unittest.TestCase):
         result.set_result(SimpleNamespace(path="checkpoint.tar"))
         rest_client = Mock()
         rest_client.download_checkpoint.return_value = result
+        rest_client.get_checkpoint_archive_url = None
         progress = Mock()
 
         with patch.object(
@@ -180,6 +181,42 @@ class PyTrioDownloadCompatibilityTests(unittest.TestCase):
                     "checkpoint.tar",
                     resume=False,
                     on_progress=progress,
+                )
+
+    def test_older_sdk_streams_progress_through_the_archive_url(self):
+        class LegacyClient:
+            def download_checkpoint(self, checkpoint_id, destination, *, resume=True):
+                raise AssertionError("The legacy downloader cannot report progress.")
+
+            def get_checkpoint_archive_url(self, checkpoint_id):
+                future = Future()
+                future.set_result(SimpleNamespace(url="https://example.invalid/signed"))
+                return future
+
+        client = LegacyClient()
+        for header, total in (({"Content-Length": "6"}, 6), ({}, None)):
+            with (
+                self.subTest(header=header),
+                tempfile.TemporaryDirectory() as directory,
+                patch.object(compat.urllib.request, "urlopen") as open_url,
+            ):
+                response = open_url.return_value.__enter__.return_value
+                response.headers = header
+                response.read.side_effect = [b"abc", b"def", b""]
+                offsets = []
+                destination = Path(directory) / "checkpoint.tar"
+                result = compat.download_checkpoint_archive(
+                    client, "checkpoint-id", destination, resume=False,
+                    on_progress=lambda offset, size: offsets.append((offset, size)),
+                )
+                self.assertEqual(offsets, [(0, total), (3, total), (6, total)])
+                self.assertEqual(result.read_bytes(), b"abcdef")
+                self.assertEqual(list(Path(directory).iterdir()), [destination])
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(WeightsDownloadError, ">= 0.2.11"):
+                compat.download_checkpoint_archive(
+                    client, "checkpoint-id", Path(directory) / "checkpoint.tar",
+                    resume=True, on_progress=Mock(),
                 )
 
     def test_sdk_transfer_error_keeps_the_original_cause(self):

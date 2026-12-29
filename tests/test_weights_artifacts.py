@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 from triotune.weights import WeightsArtifactError, WeightsBuildError, artifacts, models
 
@@ -39,11 +40,53 @@ class ModelRegistryTests(unittest.TestCase):
             for resolve in (models.resolve_huggingface_model, models.resolve_modelscope_model):
                 self.assertEqual(resolve(deployment, token="fake-token"), Path(directory))
                 self.assertEqual(resolve(directory), Path(directory).resolve())
-        hf_download.assert_called_once_with(repo_id="Qwen/Qwen3.5-4B", token="fake-token")
+        hf_download.assert_called_once_with(repo_id="Qwen/Qwen3.5-4B", token="fake-token", tqdm_class=ANY)
         ms_api.assert_called_once_with(token="fake-token")
         ms_api.return_value.download_repo.assert_called_once_with(
             repo_id="Qwen/Qwen3.5-4B", repo_type="model"
         )
+
+    def test_snapshot_progress_hides_empty_byte_bars_and_keeps_real_work(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("huggingface_hub.snapshot_download", return_value=directory) as snapshot,
+        ):
+            models.resolve_huggingface_model("Qwen/Qwen3.5-4B")
+        progress = snapshot.call_args.kwargs["tqdm_class"]
+        terminal = io.StringIO()
+        for label in ("Download complete", "Reconstruction complete"):
+            with progress(desc=label, unit="B", total=0, file=terminal):
+                pass
+        self.assertEqual(terminal.getvalue(), "")
+        with progress(desc="Empty transfer", unit="B", total=0, file=terminal):
+            # An empty byte bar can still occupy the first tqdm position
+            # while the file counter is displayed on a lower terminal row.
+            files = progress(desc="Fetching files", total=2, file=terminal)
+            with files, patch.object(files, "clear", wraps=files.clear) as clear:
+                files.update(2)
+                files.close()
+                clear.assert_called_once_with()
+        with progress(desc="Downloading bytes", unit="B", total=512, file=terminal) as transfer:
+            transfer.update(512)
+        self.assertIn("Fetching files", terminal.getvalue())
+        self.assertIn("512/512", terminal.getvalue())
+
+    def test_resolver_closes_snapshot_bars_left_open_by_the_sdk(self):
+        terminal = io.StringIO()
+        bars = []
+        with tempfile.TemporaryDirectory() as directory:
+            def open_snapshot_bars(*, repo_id, token, tqdm_class):
+                for label in ("Downloading", "Reconstructing"):
+                    bars.append(tqdm_class(desc=label, unit="B", total=0, file=terminal))
+                return directory
+
+            with patch("huggingface_hub.snapshot_download", side_effect=open_snapshot_bars):
+                models.resolve_huggingface_model("Qwen/Qwen3.5-4B")
+            # Leave the references alive to verify cleanup doesn't depend on
+            # the SDK dropping its last reference before local merge starts.
+            self.assertEqual(len(bars), 2)
+            self.assertTrue(all(bar.disable for bar in bars))
+            self.assertEqual(terminal.getvalue(), "")
 
 
 class ArtifactValidationTests(unittest.TestCase):

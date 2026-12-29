@@ -23,6 +23,23 @@ result = weights.release(
 print(result.local_path, result.url)
 ```
 
+When downloading and merging in separate steps, pass `show_progress=True` to `weights.download` and either `weights.build_hf_model` or `weights.build_ms_model` to see transferred bytes and merge progress. On download, `reuse_existing=True` lets TrioTune reuse a local archive and validate an already extracted adapter. Explicitly enabling `overwrite` or `resume` takes precedence. PyTRIO 0.2.9 and 0.2.10 can show progress for fresh downloads. Progress for resumed downloads requires PyTRIO 0.2.11 or newer.
+
+```python
+adapter_path = weights.download(
+    checkpoint_id="ckpt_example",
+    output_dir="./runs/checkpoints",
+    reuse_existing=True,
+    show_progress=True,
+)
+model_path = weights.build_ms_model(
+    base_model="Qwen/Qwen3.5-4B",
+    adapter_path=adapter_path,
+    output_path="./runs/merged-model",
+    show_progress=True,
+)
+```
+
 ## Train from application data
 
 Use the trainer directly when your app already holds the rows in memory. Install Triotune and sign in to PyTRIO first. Save this script as train_sft.py and run it from the checkout with uv. [Installation and login](../get-started/installation.md)

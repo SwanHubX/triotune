@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import json
 import tempfile
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest.mock import Mock, patch
@@ -17,11 +19,12 @@ class MergeApiTests(unittest.TestCase):
     """Verify numerical dense and expert LoRA merges on tiny safe fixtures."""
 
     def _run_merge(
-        self, base: Path, adapter: Path, output: Path, *, strategy: str = "shard"
+        self, base: Path, adapter: Path, output: Path, *, strategy: str = "shard",
+        show_progress: bool = False,
     ) -> None:
         merge.build_hf_model(
             base_model=str(base), adapter_path=adapter, output_path=output,
-            dtype="float32", merge_strategy=strategy,
+            dtype="float32", merge_strategy=strategy, show_progress=show_progress,
         )
 
     def test_dense_merge_applies_scaled_delta_and_preserves_sidecars(self):
@@ -57,6 +60,45 @@ class MergeApiTests(unittest.TestCase):
             for name, content in sidecars.items():
                 self.assertEqual((output / name).read_text(encoding="utf-8"), content)
 
+    def test_qwen35_tied_head_is_saved_separately_from_input_embeddings(self):
+        import torch
+        from safetensors.torch import load_file, save_file
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base, adapter, output = root / "base", root / "adapter", root / "merged"
+            base.mkdir()
+            config = {
+                "model_type": "qwen3_5",
+                "tie_word_embeddings": True,
+                "text_config": {"tie_word_embeddings": True},
+            }
+            (base / "config.json").write_text(json.dumps(config), encoding="utf-8")
+            embedding_key = "model.language_model.embed_tokens.weight"
+            shard = "model-00001-of-00001.safetensors"
+            index = "model.safetensors.index.json"
+            embedding = torch.tensor([[1., 2.], [3., 4.]])
+            save_file({embedding_key: embedding}, str(base / shard))
+            (base / index).write_text(json.dumps({"weight_map": {embedding_key: shard}}), encoding="utf-8")
+            write_adapter(adapter, {
+                "base_model.model.lm_head.lora_A.weight": torch.eye(2),
+                "base_model.model.lm_head.lora_B.weight": torch.eye(2),
+            })
+
+            self._run_merge(base, adapter, output, strategy="auto")
+
+            tensors = load_file(str(output / shard))
+            torch.testing.assert_close(tensors[embedding_key], embedding)
+            torch.testing.assert_close(tensors["lm_head.weight"], embedding + 2 * torch.eye(2))
+            self.assertEqual(json.loads((output / index).read_text())["weight_map"], {
+                embedding_key: shard,
+                "lm_head.weight": shard,
+            })
+            merged_config = json.loads((output / "config.json").read_text())
+            self.assertFalse(merged_config["tie_word_embeddings"])
+            self.assertFalse(merged_config["text_config"]["tie_word_embeddings"])
+            self.assertEqual(json.loads((base / "config.json").read_text()), config)
+
     def test_moe_merge_updates_every_expert_projection_across_shards(self):
         import torch
         from safetensors.torch import load_file, save_file
@@ -88,8 +130,14 @@ class MergeApiTests(unittest.TestCase):
             (base / index_file).write_text(json.dumps({"weight_map": weight_map}), encoding="utf-8")
             write_adapter(adapter, adapter_tensors, model="Qwen/Qwen4-35B-A3B")
 
-            self._run_merge(base, adapter, output, strategy="auto")
+            progress = io.StringIO()
+            with redirect_stderr(progress):
+                self._run_merge(base, adapter, output, strategy="auto", show_progress=True)
 
+            written = sum((output / shard).stat().st_size for shard in set(weight_map.values()))
+            self.assertIn("Merging LoRA shards", progress.getvalue())
+            self.assertIn("2/2", progress.getvalue())
+            self.assertIn(f"{written:,} B written", progress.getvalue())
             self.assertEqual(json.loads((output / index_file).read_text())["weight_map"], weight_map)
             result = {}
             for shard in set(weight_map.values()):
