@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
-import sys
+import inspect
 import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import Future
+from importlib.metadata import version
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, create_autospec, patch
+
+from packaging.version import Version
 
 from triotune.weights import (
     WeightsArtifactError,
@@ -37,6 +41,7 @@ expected = {
 }
 assert expected.issubset(set(weights.__all__))
 assert expected.issubset(set(dir(weights)))
+assert all(callable(getattr(weights, name)) for name in expected)
 assert 'torch' not in sys.modules
 assert 'transformers' not in sys.modules
 """
@@ -76,7 +81,7 @@ class PyTrioClientConstructionTests(unittest.TestCase):
         client.close.assert_called_once_with()
 
     def test_old_sdk_uses_service_client_factory_and_keeps_owner_alive(self):
-        rest_client = Mock()
+        rest_client = SimpleNamespace()
         owner = SimpleNamespace(create_rest_client=Mock(return_value=rest_client))
         service_type = Mock(return_value=owner)
 
@@ -88,7 +93,10 @@ class PyTrioClientConstructionTests(unittest.TestCase):
             patch.object(compat.trio, "RestClient", OldRestClient),
             patch.object(compat.trio, "ServiceClient", service_type),
         ):
-            lease = compat.create_checkpoint_rest_client("old-key")
+            # Older clients expose neither checkpoint metadata nor a close
+            # hook, so the lease must work with just the factory result.
+            with compat.create_checkpoint_rest_client("old-key") as lease:
+                self.assertFalse(hasattr(lease.client, "get_checkpoint"))
 
         service_type.assert_called_once_with(api_key="old-key")
         owner.create_rest_client.assert_called_once_with()
@@ -112,28 +120,43 @@ class PyTrioClientConstructionTests(unittest.TestCase):
 class PyTrioDownloadCompatibilityTests(unittest.TestCase):
     """Verify stable transfer options and the public signed-URL fallback."""
 
+    def test_installed_sdk_checkpoint_surface(self):
+        # Each CI cell inspects its actual wheel. No SDK client is created.
+        rest_client = compat.trio.RestClient
+        standalone_client = Version(version("pytrio")) >= Version("0.2.11")
+        self.assertEqual("api_key" in inspect.signature(rest_client).parameters, standalone_client)
+        self.assertEqual(callable(getattr(rest_client, "close", None)), standalone_client)
+        self.assertEqual(callable(getattr(rest_client, "get_checkpoint", None)), standalone_client)
+        self.assertTrue(callable(compat.trio.ServiceClient.create_rest_client))
+        self.assertTrue(callable(rest_client.get_checkpoint_archive_url))
+
     def test_sdk_download_receives_explicit_resume_and_returns_sdk_path(self):
-        result = Future()
-        result.set_result(SimpleNamespace(path="actual/checkpoint.tar"))
-        rest_client = Mock()
-        rest_client.download_checkpoint.return_value = result
+        # Autospeccing the unbound SDK method checks the installed signature
+        # while the bound mock returns a normal Future without making a request.
+        class RestClient:
+            download_checkpoint = create_autospec(compat.trio.RestClient.download_checkpoint)
 
-        with patch.object(
-            compat, "_accepts_keyword", side_effect=lambda function, name: name in {
-                "resume", "on_progress"
-            }
-        ):
-            downloaded = compat.download_checkpoint_archive(
-                rest_client,
-                "checkpoint-id",
-                "requested/checkpoint.tar",
-                resume=False,
-            )
-
-        rest_client.download_checkpoint.assert_called_once_with(
-            "checkpoint-id", Path("requested/checkpoint.tar"), resume=False
-        )
-        self.assertEqual(downloaded, Path("actual/checkpoint.tar"))
+        rest_client = RestClient()
+        expected_path = Path("actual/checkpoint.tar")
+        progress = Mock()
+        supports_progress = Version(version("pytrio")) >= Version("0.2.11")
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "checkpoint.tar"
+            for resume in (False, True):
+                with self.subTest(resume=resume):
+                    mock_download = RestClient.download_checkpoint
+                    mock_download.reset_mock()
+                    future = Future()
+                    future.set_result(SimpleNamespace(path=expected_path))
+                    mock_download.return_value = future
+                    kwargs = {"on_progress": progress} if supports_progress else {}
+                    actual = compat.download_checkpoint_archive(
+                        rest_client, "checkpoint-id", destination, resume=resume, **kwargs
+                    )
+                    mock_download.assert_called_once_with(
+                        rest_client, "checkpoint-id", destination, resume=resume, **kwargs
+                    )
+                    self.assertEqual(actual, expected_path)
 
     def test_sdk_download_passes_progress_only_when_supported(self):
         result = Future()
@@ -156,9 +179,9 @@ class PyTrioDownloadCompatibilityTests(unittest.TestCase):
 
     def test_sdk_transfer_error_keeps_the_original_cause(self):
         rest_client = Mock()
-        rest_client.download_checkpoint.return_value.result.side_effect = OSError(
-            "transport failed"
-        )
+        secret_url = "https://example.invalid/checkpoint?signature=fake-private-signature"
+        failure = OSError(f"Transport failed at {secret_url}")
+        rest_client.download_checkpoint.return_value.result.side_effect = failure
 
         with self.assertRaises(WeightsDownloadError) as caught:
             compat.download_checkpoint_archive(
@@ -168,8 +191,26 @@ class PyTrioDownloadCompatibilityTests(unittest.TestCase):
                 resume=False,
             )
 
-        self.assertIsInstance(caught.exception.__cause__, OSError)
+        self.assertIs(caught.exception.__cause__, failure)
         self.assertIn("checkpoint-id", str(caught.exception))
+        self.assertNotIn(secret_url, str(caught.exception))
+
+    def test_missing_download_apis_raise_a_feature_local_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            destination = Path(directory) / "checkpoint.tar"
+            for installed, diagnostic in (
+                ("0.2.8", "requires PyTRIO >= 0.2.9"),
+                ("0.2.13", "public checkpoint archive download API"),
+            ):
+                with self.subTest(installed=installed):
+                    with (
+                        patch.object(compat, "version", return_value=installed),
+                        self.assertRaisesRegex(WeightsDownloadError, diagnostic),
+                    ):
+                        compat.download_checkpoint_archive(
+                            SimpleNamespace(), "checkpoint-id", destination, resume=False
+                        )
+            self.assertFalse(destination.exists())
 
     def test_archive_url_fallback_rejects_resume_without_sdk_support(self):
         rest_client = Mock()

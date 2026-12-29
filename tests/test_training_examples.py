@@ -46,7 +46,7 @@ EXTERNAL_MODEL_REFERENCES = {
         QWEN4_TOKENIZER_MODEL + "-fork",
     },
     # The weights registry test uses this ID to check exact matching.
-    "tests/test_weights_api.py": {"Qwen/Qwen3.5-4B" + "-custom"},
+    "tests/test_weights_artifacts.py": {"Qwen/Qwen3.5-4B" + "-custom"},
     "docs/source_cn/guides/datasets.md": {QWEN4_TOKENIZER_MODEL},
     "docs/source_en/guides/datasets.md": {QWEN4_TOKENIZER_MODEL},
     "docs/source_cn/algorithms/sft.md": {QWEN4_TOKENIZER_MODEL},

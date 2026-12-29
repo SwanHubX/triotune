@@ -204,6 +204,11 @@ def _download_from_archive_url(
     get_url = getattr(rest_client, "get_checkpoint_archive_url", None)
     if not callable(get_url):
         require_sdk_feature("checkpoint archive download", "0.2.9")
+        # An installed version can satisfy the minimum while the supplied
+        # client still lacks both public download methods.
+        raise WeightsDownloadError(
+            "The PyTRIO client does not expose a public checkpoint archive download API."
+        )
 
     try:
         response = get_url(checkpoint_id).result()

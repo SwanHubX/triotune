@@ -1,0 +1,174 @@
+"""Numerical and failure tests for LoRA model merging."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from unittest.mock import Mock, patch
+
+from tests.weights_fixtures import write_adapter
+from triotune.weights import WeightsBuildError, merge
+
+
+class MergeApiTests(unittest.TestCase):
+    """Verify numerical dense and expert LoRA merges on tiny safe fixtures."""
+
+    def _run_merge(
+        self, base: Path, adapter: Path, output: Path, *, strategy: str = "shard"
+    ) -> None:
+        merge.build_hf_model(
+            base_model=str(base), adapter_path=adapter, output_path=output,
+            dtype="float32", merge_strategy=strategy,
+        )
+
+    def test_dense_merge_applies_scaled_delta_and_preserves_sidecars(self):
+        import torch
+        from safetensors.torch import load_file, save_file
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base, adapter, output = root / "base", root / "adapter", root / "merged"
+            base.mkdir()
+            (base / "config.json").write_text('{"model_type":"qwen3"}', encoding="utf-8")
+            sidecars = {
+                "tokenizer.json": "{}",
+                "chat_template.jinja": "{{ messages }}",
+                "processor_config.json": "{}",
+                "generation_config.json": "{}",
+            }
+            for name, content in sidecars.items():
+                (base / name).write_text(content, encoding="utf-8")
+            module = "model.layers.0.q_proj"
+            weight = f"{module}.weight"
+            save_file({weight: torch.ones((2, 2))}, str(base / "model.safetensors"))
+            write_adapter(adapter, {
+                f"base_model.model.{module}.lora_A.weight": torch.tensor([[1., 2.], [3., 4.]]),
+                f"base_model.model.{module}.lora_B.weight": torch.tensor([[1., 0.], [0., 2.]]),
+            })
+
+            self._run_merge(base, adapter, output)
+
+            # Expected values are computed by hand from W + (B @ A) * (4 / 2).
+            result = load_file(str(output / "model.safetensors"))[weight]
+            torch.testing.assert_close(result, torch.tensor([[3., 5.], [13., 17.]]))
+            for name, content in sidecars.items():
+                self.assertEqual((output / name).read_text(encoding="utf-8"), content)
+
+    def test_moe_merge_updates_every_expert_projection_across_shards(self):
+        import torch
+        from safetensors.torch import load_file, save_file
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base, adapter, output = root / "base", root / "adapter", root / "merged"
+            base.mkdir()
+            (base / "config.json").write_text('{"model_type":"qwen4_moe"}', encoding="utf-8")
+            weight_map = {}
+            adapter_tensors = {}
+            expected = {}
+            # Synthetic, individually named experts exercise merge coverage.
+            # Each projection has a different delta so a swapped key cannot pass.
+            for expert in range(2):
+                shard = f"model-{expert + 1:05d}-of-00002.safetensors"
+                base_tensors = {}
+                for index, projection in enumerate(("gate_proj", "up_proj", "down_proj"), 1):
+                    module = f"model.layers.0.mlp.experts.{expert}.{projection}"
+                    weight = f"{module}.weight"
+                    value = expert * 3 + index
+                    base_tensors[weight] = torch.zeros((2, 2))
+                    weight_map[weight] = shard
+                    adapter_tensors[f"base_model.model.{module}.lora_A.weight"] = torch.eye(2)
+                    adapter_tensors[f"base_model.model.{module}.lora_B.weight"] = torch.full((2, 2), float(value))
+                    expected[weight] = torch.full((2, 2), float(2 * value))
+                save_file(base_tensors, str(base / shard))
+            index_file = "model.safetensors.index.json"
+            (base / index_file).write_text(json.dumps({"weight_map": weight_map}), encoding="utf-8")
+            write_adapter(adapter, adapter_tensors, model="Qwen/Qwen4-35B-A3B")
+
+            self._run_merge(base, adapter, output, strategy="auto")
+
+            self.assertEqual(json.loads((output / index_file).read_text())["weight_map"], weight_map)
+            result = {}
+            for shard in set(weight_map.values()):
+                result.update(load_file(str(output / shard)))
+            self.assertEqual(set(result), set(expected))
+            for weight, tensor in expected.items():
+                with self.subTest(weight=weight):
+                    torch.testing.assert_close(result[weight], tensor)
+
+    def test_full_strategy_writes_one_unindexed_safe_tensor_file(self):
+        import torch
+        from safetensors.torch import save_file
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base, adapter, output = root / "base", root / "adapter", root / "merged"
+            base.mkdir()
+            (base / "config.json").write_text('{"model_type":"qwen3"}', encoding="utf-8")
+            save_file({"model.layers.0.q_proj.weight": torch.zeros((2, 2))}, str(base / "model.safetensors"))
+            write_adapter(
+                adapter,
+                {
+                    "base_model.model.model.layers.0.q_proj.lora_A.weight": torch.ones((2, 2)),
+                    "base_model.model.model.layers.0.q_proj.lora_B.weight": torch.ones((2, 2)),
+                },
+            )
+            parameter = torch.nn.Parameter(torch.zeros((2, 2)))
+
+            class TinyModel:
+                def named_parameters(self):
+                    return [("model.layers.0.q_proj.weight", parameter)]
+
+                def save_pretrained(self, directory, *, safe_serialization):
+                    if not safe_serialization:
+                        raise AssertionError("Full merge must save safetensors.")
+                    save_file(
+                        {"model.layers.0.q_proj.weight": parameter.detach()},
+                        str(Path(directory) / "model.safetensors"),
+                    )
+
+            transformers = ModuleType("transformers")
+            transformers.AutoModel = SimpleNamespace(
+                from_pretrained=Mock(return_value=TinyModel())
+            )
+            with patch.dict("sys.modules", {"transformers": transformers}):
+                self._run_merge(base, adapter, output, strategy="full")
+            self.assertEqual([path.name for path in output.glob("model*.safetensors")], ["model.safetensors"])
+            self.assertEqual(parameter[0, 0].item(), 4)
+
+    def test_invalid_adapter_tensors_fail_without_publishing_an_output(self):
+        import torch
+        from safetensors.torch import save_file
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base, adapter = root / "base", root / "adapter"
+            base.mkdir()
+            (base / "config.json").write_text('{"model_type":"qwen3"}', encoding="utf-8")
+            module = "model.layers.0.mlp.experts.0.gate_proj"
+            missing_expert = "base_model.model.model.layers.0.mlp.experts.1.gate_proj"
+            prefix = f"base_model.model.{module}"
+            output = root / "merged"
+            save_file({f"{module}.weight": torch.zeros((2, 2))}, str(base / "model.safetensors"))
+            pair = {
+                f"{prefix}.lora_A.weight": torch.eye(2),
+                f"{prefix}.lora_B.weight": torch.eye(2),
+            }
+            for tensors, message in (
+                ({**pair, "unexpected": torch.ones(1)}, "Unrecognized adapter tensor key"),
+                ({f"{prefix}.lora_A.weight": torch.eye(2)}, "matching LoRA A/B tensor pairs"),
+                ({**pair, f"{prefix}.lora_B.weight": torch.zeros((3, 2))}, "does not match base tensor"),
+                ({
+                    **pair,
+                    f"{missing_expert}.lora_A.weight": torch.eye(2),
+                    f"{missing_expert}.lora_B.weight": torch.eye(2),
+                }, "No base-model tensor matches adapter module"),
+            ):
+                with self.subTest(message=message):
+                    write_adapter(adapter, tensors, model="Qwen/Qwen4-35B-A3B")
+                    with self.assertRaisesRegex(WeightsBuildError, message):
+                        self._run_merge(base, adapter, output)
+                    self.assertEqual(set(root.iterdir()), {base, adapter})

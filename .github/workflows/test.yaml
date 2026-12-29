@@ -45,12 +45,16 @@ jobs:
         run: uv run --no-sync python -m unittest discover -s tests -p 'test_*.py'
 
   pytrio-compatibility:
-    name: PyTRIO ${{ matrix.pytrio-version }} Compatibility
+    name: Python ${{ matrix.python-version }} / PyTRIO ${{ matrix.pytrio-version }} Compatibility
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        pytrio-version: ['0.2.9', '0.2.10', '0.2.11', '0.2.12', '0.2.13', 'latest']
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
+        pytrio-version: ['0.2.9', '0.2.10', '0.2.11', '0.2.12', '0.2.13']
+        include:
+          - python-version: '3.10'
+            pytrio-version: latest
     env:
       UV_DEFAULT_INDEX: https://pypi.org/simple
 
@@ -61,7 +65,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.10'
+          python-version: ${{ matrix.python-version }}
 
       - name: Set up uv
         uses: astral-sh/setup-uv@v8.1.0
@@ -76,10 +80,15 @@ jobs:
           PYTRIO_VERSION: ${{ matrix.pytrio-version }}
         run: |
           if [ "$PYTRIO_VERSION" = latest ]; then
-            uv pip install --upgrade 'pytrio>=0.2.9'
+            uv pip install --upgrade-package pytrio 'pytrio>=0.2.9'
           else
             uv pip install "pytrio==$PYTRIO_VERSION"
           fi
+
+      - name: Install tensor fixture dependencies
+        run: |
+          uv pip install 'safetensors>=0.4.0'
+          uv pip install 'torch>=2.3' --index-url https://download.pytorch.org/whl/cpu
 
       - name: Run compatibility tests
         run: |
@@ -96,11 +105,14 @@ jobs:
             tests.test_sft_trainer \
             tests.test_cli_sft
 
+      - name: Run offline weights tests
+        env:
+          HF_HUB_OFFLINE: '1'
+        run: uv run --no-sync python -m unittest discover -s tests -p 'test_weights_*.py'
+
       - name: Verify SDK training batch splitting
         if: matrix.pytrio-version == '0.2.13' || matrix.pytrio-version == 'latest'
-        run: |
-          uv pip install 'torch>=2.3' --index-url https://download.pytorch.org/whl/cpu
-          uv run --no-sync python -m unittest tests.test_pytrio_training_splitting
+        run: uv run --no-sync python -m unittest tests.test_pytrio_training_splitting
 
   swanlab-compatibility:
     name: SwanLab ${{ matrix.swanlab-version }} Compatibility

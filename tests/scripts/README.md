@@ -258,3 +258,25 @@ bash tests/scripts/train_opd_deepmath.sh \
 
 bash tests/scripts/train_opd_deepmath.sh --help
 ```
+
+## Weights 远端 smoke 测试
+
+从仓库根目录运行。常规单测与 PR CI 使用本地 fixture 和 mock。远端用例需要显式设置
+`TRIOTUNE_WEIGHTS_SMOKE=1`，并按各 SDK 的方式配置凭据。
+
+下载指定 checkpoint 并检查解压后的 adapter 文件：
+
+```bash
+TRIOTUNE_WEIGHTS_SMOKE=1 TRIOTUNE_WEIGHTS_CHECKPOINT_ID=ckpt_example \
+  uv run python -m unittest tests.weights_smoke.WeightsSmokeTests.test_download_checkpoint
+```
+
+发布现有的本地产物。以下命令会创建或更新指定的测试仓库。魔搭使用用例
+`tests.weights_smoke.WeightsSmokeTests.test_publish_modelscope`。
+
+```bash
+TRIOTUNE_WEIGHTS_SMOKE=1 \
+TRIOTUNE_WEIGHTS_MODEL_PATH=/path/to/local/artifact \
+TRIOTUNE_WEIGHTS_REPO_ID=namespace/weights-smoke \
+  uv run --extra weights python -m unittest tests.weights_smoke.WeightsSmokeTests.test_publish_huggingface
+```
