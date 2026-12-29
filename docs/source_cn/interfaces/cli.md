@@ -14,6 +14,7 @@
 - triotune agent probe：检查 tokenizer 和聊天模板，也可试运行 Agent workflow。
 - triotune eval：评测文本生成结果或由 workflow 评分的 Agent episode。
 - triotune infer：生成文本或运行无评分的 Agent episode。
+- triotune weights：下载、合并、转换和发布模型权重。
 
 ## 目录
 
@@ -25,6 +26,7 @@
 - [Tokenizer 与 workflow 检查](#agent-probe检查-tokenizer-与-workflow)
 - [推理](#文本推理与无评分-agent-运行)
 - [评测](#eval文本与-agent-评估)
+- [模型权重](#模型权重)
 - [数据与产物注意事项](#数据checkpoint-与输出注意事项)
 - [相关文档](#相关文档)
 
@@ -360,6 +362,25 @@ Eval 支持 infer 的共享策略、数据、采样和 Agent 参数，但不支�
 | --output-dir | 运行目录，默认 output/eval；写 predictions、metrics、配置和 completed/failed 状态。 |
 
 Agent eval 要求 workflow 提供 scorer/verifier，按 task/episode 统计 success、pass@k、system failures 和工具错误。Agent pass_k 配置不能大于 episodes_per_task。Eval 只创建 sampling client，不实例化 optimizer；失败运行不会标记为 completed。
+
+## 模型权重
+
+`triotune weights download` 将下载进度和本地归档复用提示写到 stderr，将实际解压出的 adapter 路径写到 stdout。可用 `$(...)` 接收路径并传给 `--adapter-path`。只保留归档时加 `--archive-only`。默认复用通过校验的本地归档。用 `--resume` 续传，或用 `--overwrite` 重新下载并替换已有产物。PyTRIO 0.2.11 起支持显示续传进度。
+
+```bash
+ADAPTER="$(uv run --extra weights triotune weights download \
+  --checkpoint-id ckpt_example --output-dir ./checkpoints)"
+uv run --extra weights triotune weights merge --base-model Qwen/Qwen3.5-4B --base-source modelscope \
+  --adapter-path "$ADAPTER" --output-path ./merged
+uv run --extra weights triotune weights adapter --base-model Qwen/Qwen3.5-4B \
+  --adapter-path "$ADAPTER" --output-path ./peft
+uv run --extra weights triotune weights publish --hub modelscope \
+  --model-path ./merged --repo-id namespace/my-model
+```
+
+合并默认使用 Hugging Face 基座，也可选择魔搭。adapter 转换沿用 Python API 的 Hugging Face 基座解析。安装 `triotune[weights]` 可获得模型准备所需的依赖。
+
+下载使用 `PYTRIO_API_KEY`。发布到 Hugging Face 使用 `HF_TOKEN`，发布到魔搭使用 `MODELSCOPE_API_TOKEN`。将 `namespace` 换成有写入权限的账号或组织。发布默认使用私有仓库，可用 `--public` 选择公开仓库。用 `--model-card PATH` 提供含 `base_model` 字段的 JSON 或 YAML 元数据。发布成功后会打印仓库 URL。
 
 ## 数据、checkpoint 与输出注意事项
 

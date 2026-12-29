@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from tqdm import tqdm
 
-from .compat import create_checkpoint_rest_client, download_checkpoint_archive
+from .compat import _accepts_keyword, create_checkpoint_rest_client, download_checkpoint_archive
 from .errors import WeightsArtifactError, WeightsDownloadError
 
 logger = logging.getLogger(__name__)
@@ -128,6 +128,11 @@ def _publish_directory(staging: Path, destination: Path, overwrite: bool) -> Non
 def _download_with_progress(rest_client, checkpoint_id: str, path: Path, *, resume: bool) -> Path:
     """Render SDK byte offsets, including resets when a transfer restarts."""
 
+    # Older clients can resume through the SDK but cannot report byte offsets.
+    # Keep their native resume path when the progress bar cannot be rendered.
+    if resume and not _accepts_keyword(getattr(rest_client, "download_checkpoint", None), "on_progress"):
+        return download_checkpoint_archive(rest_client, checkpoint_id, path, resume=resume)
+
     with ExitStack() as stack:
         bar = None
 
@@ -194,7 +199,8 @@ def download(
     Archive bytes are saved as ``<output_dir>/<checkpoint_id>.tar``. Extracted
     files are first written to a sibling temporary directory and only become
     visible at ``<output_dir>/<checkpoint_id>`` after validation succeeds.
-    Set ``show_progress`` to display archive transfer bytes on stderr.
+    Set ``show_progress`` to display archive transfer bytes on stderr when
+    available. Resumed transfers need a client with native progress callbacks.
     Set ``reuse_existing`` to use a local archive and validate any extracted
     adapter. Explicit overwrite and resume options take precedence.
     """

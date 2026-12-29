@@ -14,7 +14,7 @@ from collections.abc import Sequence
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
-from . import agent, eval, infer, rl
+from . import agent, eval, infer, rl, weights
 from .sft import add_sft_parser
 
 
@@ -30,7 +30,7 @@ def _version() -> str:
 def build_parser(algorithm: str = "grpo") -> argparse.ArgumentParser:
     """Create the root parser and register the CLI commands."""
 
-    parser = argparse.ArgumentParser(
+    parser = weights.WeightsArgumentParser(
         prog="triotune",
         description="PyTRIO-native training utilities.",
     )
@@ -49,6 +49,7 @@ def build_parser(algorithm: str = "grpo") -> argparse.ArgumentParser:
     agent.add_parser(subparsers, algorithm)
     eval.add_parser(subparsers)
     infer.add_parser(subparsers)
+    weights.add_parser(subparsers)
     return parser
 
 

@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import yaml
 
-from test_policy_cli import invoke
+from tests.test_policy_cli import invoke
 from triotune.api.cli_args import DPOConfig, OPDConfig, OPSDConfig
 
 

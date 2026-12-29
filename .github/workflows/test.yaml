@@ -103,7 +103,10 @@ jobs:
             tests.test_opsd_sampler_checkpoint \
             tests.test_opsd_trainer \
             tests.test_sft_trainer \
-            tests.test_cli_sft
+            tests.test_cli_sft \
+            tests.test_train_cli_dispatch \
+            tests.test_cli_config \
+            tests.test_cli_weights
 
       - name: Run offline weights tests
         env:
@@ -212,3 +215,7 @@ jobs:
           PY
           "$RUNNER_TEMP/triotune-wheel-test/bin/triotune" --help
           "$RUNNER_TEMP/triotune-wheel-test/bin/triotune" sft --help
+          "$RUNNER_TEMP/triotune-wheel-test/bin/triotune" weights --help
+          for command in download merge adapter publish; do
+            "$RUNNER_TEMP/triotune-wheel-test/bin/triotune" weights "$command" --help
+          done
