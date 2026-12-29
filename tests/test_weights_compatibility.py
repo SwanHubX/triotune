@@ -18,7 +18,7 @@ from triotune.weights import (
     WeightsError,
     WeightsPublishError,
 )
-from triotune.weights import _compat
+from triotune.weights import compat
 
 
 class WeightsPackageTests(unittest.TestCase):
@@ -67,8 +67,8 @@ class PyTrioClientConstructionTests(unittest.TestCase):
             def close(self):
                 client.close()
 
-        with patch.object(_compat.trio, "RestClient", NewRestClient):
-            lease = _compat.create_checkpoint_rest_client("test-key")
+        with patch.object(compat.trio, "RestClient", NewRestClient):
+            lease = compat.create_checkpoint_rest_client("test-key")
 
         self.assertIsNone(lease.owner)
         self.assertEqual(lease.client.api_key, "test-key")
@@ -85,10 +85,10 @@ class PyTrioClientConstructionTests(unittest.TestCase):
                 pass
 
         with (
-            patch.object(_compat.trio, "RestClient", OldRestClient),
-            patch.object(_compat.trio, "ServiceClient", service_type),
+            patch.object(compat.trio, "RestClient", OldRestClient),
+            patch.object(compat.trio, "ServiceClient", service_type),
         ):
-            lease = _compat.create_checkpoint_rest_client("old-key")
+            lease = compat.create_checkpoint_rest_client("old-key")
 
         service_type.assert_called_once_with(api_key="old-key")
         owner.create_rest_client.assert_called_once_with()
@@ -101,12 +101,12 @@ class PyTrioClientConstructionTests(unittest.TestCase):
                 pass
 
         with (
-            patch.object(_compat.trio, "RestClient", OldRestClient),
-            patch.object(_compat.trio, "ServiceClient", None),
-            patch.object(_compat, "version", return_value="0.2.10"),
+            patch.object(compat.trio, "RestClient", OldRestClient),
+            patch.object(compat.trio, "ServiceClient", None),
+            patch.object(compat, "version", return_value="0.2.10"),
             self.assertRaisesRegex(WeightsDownloadError, "requires PyTRIO >= 0.2.11"),
         ):
-            _compat.create_checkpoint_rest_client()
+            compat.create_checkpoint_rest_client()
 
 
 class PyTrioDownloadCompatibilityTests(unittest.TestCase):
@@ -119,11 +119,11 @@ class PyTrioDownloadCompatibilityTests(unittest.TestCase):
         rest_client.download_checkpoint.return_value = result
 
         with patch.object(
-            _compat, "_accepts_keyword", side_effect=lambda function, name: name in {
+            compat, "_accepts_keyword", side_effect=lambda function, name: name in {
                 "resume", "on_progress"
             }
         ):
-            downloaded = _compat.download_checkpoint_archive(
+            downloaded = compat.download_checkpoint_archive(
                 rest_client,
                 "checkpoint-id",
                 "requested/checkpoint.tar",
@@ -143,10 +143,10 @@ class PyTrioDownloadCompatibilityTests(unittest.TestCase):
         progress = Mock()
 
         with patch.object(
-            _compat, "_accepts_keyword", side_effect=lambda function, name: name == "resume"
+            compat, "_accepts_keyword", side_effect=lambda function, name: name == "resume"
         ):
             with self.assertRaisesRegex(WeightsDownloadError, ">= 0.2.11"):
-                _compat.download_checkpoint_archive(
+                compat.download_checkpoint_archive(
                     rest_client,
                     "checkpoint-id",
                     "checkpoint.tar",
@@ -161,7 +161,7 @@ class PyTrioDownloadCompatibilityTests(unittest.TestCase):
         )
 
         with self.assertRaises(WeightsDownloadError) as caught:
-            _compat.download_checkpoint_archive(
+            compat.download_checkpoint_archive(
                 rest_client,
                 "checkpoint-id",
                 "checkpoint.tar",
@@ -176,7 +176,7 @@ class PyTrioDownloadCompatibilityTests(unittest.TestCase):
         rest_client.download_checkpoint = None
 
         with self.assertRaisesRegex(WeightsDownloadError, "requires PyTRIO's download_checkpoint"):
-            _compat.download_checkpoint_archive(
+            compat.download_checkpoint_archive(
                 rest_client,
                 "checkpoint-id",
                 "checkpoint.tar",
@@ -193,13 +193,13 @@ class PyTrioDownloadCompatibilityTests(unittest.TestCase):
             SimpleNamespace(url="https://example.invalid/signed")
         )
 
-        with patch.object(_compat.urllib.request, "urlopen") as open_url:
+        with patch.object(compat.urllib.request, "urlopen") as open_url:
             response = Mock()
             response.read.side_effect = [b"archive bytes", b""]
             open_url.return_value.__enter__.return_value = response
             with tempfile.TemporaryDirectory() as directory:
                 destination = Path(directory) / "checkpoint.tar"
-                actual = _compat.download_checkpoint_archive(
+                actual = compat.download_checkpoint_archive(
                     rest_client,
                     "checkpoint-id",
                     destination,

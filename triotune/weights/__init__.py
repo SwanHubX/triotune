@@ -22,14 +22,14 @@ from .errors import (
 # Keep this map as the single public-symbol registry. Later implementation
 # steps can fill in each module without changing the public import paths.
 _LAZY_EXPORTS = {
-    "download": ("._download", "download"),
-    "build_hf_model": ("._merge", "build_hf_model"),
-    "build_ms_model": ("._merge", "build_ms_model"),
-    "build_lora_adapter": ("._adapter", "build_lora_adapter"),
-    "publish_to_hf_hub": ("._publish", "publish_to_hf_hub"),
-    "publish_to_ms_hub": ("._publish", "publish_to_ms_hub"),
-    "ModelCardConfig": ("._model_card", "ModelCardConfig"),
-    "generate_model_card": ("._model_card", "generate_model_card"),
+    "download": (".download", "download"),
+    "build_hf_model": (".merge", "build_hf_model"),
+    "build_ms_model": (".merge", "build_ms_model"),
+    "build_lora_adapter": (".adapter", "build_lora_adapter"),
+    "publish_to_hf_hub": (".publish", "publish_to_hf_hub"),
+    "publish_to_ms_hub": (".publish", "publish_to_ms_hub"),
+    "ModelCardConfig": (".model_card", "ModelCardConfig"),
+    "generate_model_card": (".model_card", "generate_model_card"),
 }
 
 __all__ = [
