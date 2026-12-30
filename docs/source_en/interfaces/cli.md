@@ -390,6 +390,8 @@ uv run --extra weights triotune weights publish --hub modelscope \
 
 Merge uses Hugging Face as the default base source. Adapter conversion uses the Python API's Hugging Face base resolver. Install `triotune[weights]` to use the model preparation dependencies.
 
+For a PyTRIO Qwen4-35B-A3B checkpoint, use `--merge-strategy auto` (the default) or `shard`. These strategies apply the expert deltas directly to the base safetensors shards in both `weights merge` and `weights release --artifact merged`.
+
 Configure `PYTRIO_API_KEY` for downloads. For publishing, use `HF_TOKEN` for Hugging Face or `MODELSCOPE_API_TOKEN` for ModelScope. Replace `namespace` with an account or organization where you have write access. Publish defaults to a private repository. Use `--public` to select public visibility and `--model-card PATH` to supply JSON or YAML metadata with a `base_model` field. The command prints the repository URL.
 
 ### Release a checkpoint

@@ -147,6 +147,106 @@ class MergeApiTests(unittest.TestCase):
                 with self.subTest(weight=weight):
                     torch.testing.assert_close(result[weight], tensor)
 
+    def test_qwen4_merges_packed_pytrio_experts_and_dense_overrides_across_shards(self):
+        import torch
+        from safetensors.torch import load_file, save_file
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base, adapter, output = root / "base", root / "adapter", root / "merged"
+            base.mkdir()
+            (base / "config.json").write_text('{"model_type":"qwen4_moe"}', encoding="utf-8")
+            # Native Qwen4 export needs both its tokenizer code and vocabulary.
+            for name in ("encoding_qwen4.py", "tokenization_qwen4.py", "tiktoken.model",
+                         "video_preprocessor_config.json", "tokenizer-compat/tokenizer.json"):
+                path = base / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_text(name, encoding="utf-8")
+
+            module = "model.language_model.layers.0"
+            experts = f"{module}.mlp.experts"
+            dense = f"{module}.linear_attn.in_proj_qkv"
+            gate_up_key, down_key = f"{experts}.gate_up_proj", f"{experts}.down_proj"
+            dense_key = f"{dense}.weight"
+            first, second = "model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"
+            weight_map = {gate_up_key: first, down_key: second, dense_key: second}
+            index = "model.safetensors.index.json"
+            (base / index).write_text(json.dumps({"weight_map": weight_map}), encoding="utf-8")
+
+            # Nine experts cross the application batch boundary. Use a base
+            # value between BF16 representable values to check cast timing.
+            gate_up = torch.full((9, 4, 3), 1.002)
+            down = torch.full((9, 3, 2), 0.75)
+            dense_weight = torch.eye(3)
+            save_file({gate_up_key: gate_up}, str(base / first))
+            save_file({down_key: down, dense_key: dense_weight}, str(base / second))
+            adapter_tensors = {}
+            factors = {
+                "w1": (torch.ones((1, 2, 3)), torch.arange(1, 37).reshape(9, 2, 2).float() * 0.00025),
+                "w3": (torch.full((1, 2, 3), -0.5), torch.arange(37, 73).reshape(9, 2, 2).float() * 0.00025),
+                "w2": (torch.arange(1, 37).reshape(9, 2, 2).float() * 0.01, torch.full((1, 3, 2), 0.5)),
+            }
+            for projection, (a, b) in factors.items():
+                adapter_tensors[f"base_model.model.{experts}.{projection}.lora_A.weight"] = a
+                adapter_tensors[f"base_model.model.{experts}.{projection}.lora_B.weight"] = b
+            dense_a = torch.tensor([[1., 2., 3.]])
+            dense_b = torch.tensor([[1.], [2.], [3.]])
+            adapter_tensors[f"base_model.model.{dense}.lora_A.weight"] = dense_a
+            adapter_tensors[f"base_model.model.{dense}.lora_B.weight"] = dense_b
+            write_adapter(adapter, adapter_tensors, model="Qwen/Qwen4-35B-A3B")
+            config_path = adapter / "adapter_config.json"
+            config = json.loads(config_path.read_text())
+            config.update(trio_moe_format="vllm_shared_outer_v1",
+                          rank_pattern={dense: 1}, alpha_pattern={dense: 3})
+            config_path.write_text(json.dumps(config), encoding="utf-8")
+
+            merge.build_ms_model(base_model=str(base), adapter_path=adapter, output_path=output)
+
+            def delta(projection, expert):
+                a, b = factors[projection]
+                return (b[0 if b.shape[0] == 1 else expert] @ a[0 if a.shape[0] == 1 else expert]) * 2
+
+            merged_gate_up = load_file(str(output / first))[gate_up_key]
+            merged_second = load_file(str(output / second))
+            for expert in range(9):
+                expected = gate_up[expert] + torch.cat((delta("w1", expert), delta("w3", expert)))
+                torch.testing.assert_close(merged_gate_up[expert], expected.bfloat16(), atol=0, rtol=0)
+                expected = down[expert] + delta("w2", expert)
+                torch.testing.assert_close(merged_second[down_key][expert], expected.bfloat16(), atol=0, rtol=0)
+            torch.testing.assert_close(merged_second[dense_key], (dense_weight + 3 * dense_b @ dense_a).bfloat16())
+            torch.testing.assert_close(load_file(str(base / first))[gate_up_key], gate_up)
+            self.assertEqual(json.loads((output / index).read_text())["weight_map"], weight_map)
+            for name in ("encoding_qwen4.py", "tokenization_qwen4.py", "tiktoken.model",
+                         "video_preprocessor_config.json", "tokenizer-compat/tokenizer.json"):
+                self.assertEqual((output / name).read_text(), name)
+
+    def test_qwen4_rejects_invalid_expert_layouts_without_leaving_output(self):
+        import torch
+        from safetensors.torch import save_file
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base, adapter, output = root / "base", root / "adapter", root / "merged"
+            base.mkdir()
+            (base / "config.json").write_text('{"model_type":"qwen4_moe"}', encoding="utf-8")
+            prefix = "model.language_model.layers.0.mlp.experts"
+            save_file({f"{prefix}.gate_up_proj": torch.zeros((3, 4, 3))}, str(base / "model.safetensors"))
+            a = torch.ones((1, 2, 3))
+            for projection, b, strategy, message in (
+                ("w1", torch.ones((2, 2, 2)), "shard", "expert LoRA shapes"),
+                ("w1", torch.ones((1, 2, 2)), "auto", "expert LoRA shapes"),
+                ("w2", torch.ones((3, 3, 2)), "shard", "No Qwen4 expert tensor"),
+                ("w1", torch.ones((3, 2, 2)), "full", "requires merge_strategy"),
+            ):
+                with self.subTest(projection=projection, shape=tuple(b.shape), strategy=strategy):
+                    write_adapter(adapter, {
+                        f"base_model.model.{prefix}.{projection}.lora_A.weight": a,
+                        f"base_model.model.{prefix}.{projection}.lora_B.weight": b,
+                    }, model="Qwen/Qwen4-35B-A3B")
+                    with self.assertRaisesRegex(WeightsBuildError, message):
+                        self._run_merge(base, adapter, output, strategy=strategy)
+                    self.assertEqual(set(root.iterdir()), {base, adapter})
+
     def test_full_strategy_writes_one_unindexed_safe_tensor_file(self):
         import torch
         from safetensors.torch import save_file

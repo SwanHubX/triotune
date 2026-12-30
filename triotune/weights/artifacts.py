@@ -62,7 +62,7 @@ def validate_model_directory(model_path: str | os.PathLike[str]) -> Path:
     return root
 
 
-def copy_model_sidecars(source: Path, destination: Path) -> None:
+def copy_model_sidecars(source: Path, destination: Path, *, model_type: str | None = None) -> None:
     """Copy tokenizer, processor, generation, and chat-template metadata."""
 
     for item in source.iterdir():
@@ -72,6 +72,22 @@ def copy_model_sidecars(source: Path, destination: Path) -> None:
             or item.name in {"chat_template.jinja", "vocab.json", "merges.txt"}
         ):
             shutil.copy2(item, destination / item.name)
+
+    if model_type == "qwen4_moe":
+        # The model's tokenizer and processor configs reference these local
+        # modules. Copy them and the vocabulary without importing any code.
+        for name in (
+            "encoding_qwen4.py", "processing_qwen4.py", "qwen4_detector.py",
+            "tokenization_qwen4.py", "tiktoken.model", "video_preprocessor_config.json",
+            "tokenizer-compat/chat_template.jinja", "tokenizer-compat/merges.txt",
+            "tokenizer-compat/tokenizer.json", "tokenizer-compat/tokenizer_config.json",
+            "tokenizer-compat/vocab.json",
+        ):
+            item = source / name
+            if item.is_file():
+                target = destination / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(item, target)
 
 
 def temporary_output(output_path: str | os.PathLike[str]) -> tuple[Path, Path]:

@@ -25,6 +25,8 @@ print(result.local_path, result.url)
 
 `weights.release()` 的基座来源默认是 Hugging Face。构建完整模型时，可用 `dtype` 和 `merge_strategy` 覆盖合并默认值，需要执行自定义模型代码时可设置 `trust_remote_code=True`。有效的构建选项会用于校验重试时的 manifest。用 `show_progress=True` 可在支持进度回调的 SDK 上显示下载字节进度。
 
+PyTRIO 的 Qwen4-35B-A3B checkpoint 可通过 `weights.build_hf_model()`、`weights.build_ms_model()` 或 `weights.release(artifact="merged", ...)` 合并。使用默认的 `merge_strategy="auto"` 或显式设置 `"shard"`，合并时会保留 Qwen4 的 tokenizer 和 processor 文件。
+
 分步下载和合并时，在 `weights.download` 和 `weights.build_hf_model` 或 `weights.build_ms_model` 中设置 `show_progress=True`，可查看下载字节数和合并进度。下载时设置 `reuse_existing=True`，可复用本地归档，并校验已解压的 adapter。显式启用 `overwrite` 或 `resume` 时，该次调用会走下载流程。PyTRIO 0.2.9 和 0.2.10 支持显示从头下载的进度，断点续传的进度需要 PyTRIO 0.2.11 或更高版本。
 
 ```python

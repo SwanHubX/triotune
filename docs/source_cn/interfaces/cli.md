@@ -380,6 +380,8 @@ uv run --extra weights triotune weights publish --hub modelscope \
 
 合并默认使用 Hugging Face 基座，也可选择魔搭。adapter 转换沿用 Python API 的 Hugging Face 基座解析。安装 `triotune[weights]` 可获得模型准备所需的依赖。
 
+PyTRIO 的 Qwen4-35B-A3B checkpoint 使用 `--merge-strategy auto`（默认）或 `shard`。这两个策略直接将专家增量写入基座的 safetensors 分片，适用于 `weights merge` 和 `weights release --artifact merged`。
+
 下载使用 `PYTRIO_API_KEY`。发布到 Hugging Face 使用 `HF_TOKEN`，发布到魔搭使用 `MODELSCOPE_API_TOKEN`。将 `namespace` 换成有写入权限的账号或组织。发布默认使用私有仓库，可用 `--public` 选择公开仓库。用 `--model-card PATH` 提供含 `base_model` 字段的 JSON 或 YAML 元数据。发布成功后会打印仓库 URL。
 
 ### 一体化发布
