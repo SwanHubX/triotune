@@ -216,6 +216,6 @@ jobs:
           "$RUNNER_TEMP/triotune-wheel-test/bin/triotune" --help
           "$RUNNER_TEMP/triotune-wheel-test/bin/triotune" sft --help
           "$RUNNER_TEMP/triotune-wheel-test/bin/triotune" weights --help
-          for command in download merge adapter publish; do
+          for command in download merge adapter publish release; do
             "$RUNNER_TEMP/triotune-wheel-test/bin/triotune" weights "$command" --help
           done

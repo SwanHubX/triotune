@@ -1,4 +1,4 @@
-"""Route standalone checkpoint and model artifact commands to the weights API.
+"""Route standalone operations and full releases to the public weights API.
 
 Parser construction uses only the standard library. Each handler imports the
 public API at execution time so help also works in a base wheel installation.
@@ -13,13 +13,14 @@ import os
 import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from ..weights import ModelCardConfig
+    from ..weights import ModelCardConfig, ReleaseResult
 
 
 _HUBS = ("huggingface", "modelscope")
@@ -91,6 +92,7 @@ def add_parser(root_subparsers: Any) -> None:
     add_merge_parser(actions)
     add_adapter_parser(actions)
     add_publish_parser(actions)
+    add_release_parser(actions)
 
 
 def add_download_parser(action_subparsers: Any) -> None:
@@ -143,6 +145,13 @@ def add_publish_parser(action_subparsers: Any) -> None:
 
     parser = action_subparsers.add_parser("publish", help="Upload a model or adapter to a Hub.")
     parser.add_argument("--model-path", required=True, type=_path, metavar="PATH")
+    _add_hub_options(parser)
+    parser.set_defaults(command_handler=run_publish)
+
+
+def _add_hub_options(parser: argparse.ArgumentParser) -> None:
+    """Use the same destination, visibility, and credential flags for both uploads."""
+
     parser.add_argument("--hub", required=True, choices=_HUBS)
     parser.add_argument("--repo-id", required=True, type=_nonempty, metavar="OWNER/NAME")
     visibility = parser.add_mutually_exclusive_group()
@@ -153,7 +162,30 @@ def add_publish_parser(action_subparsers: Any) -> None:
         help="Hub token. Prefer HF_TOKEN for Hugging Face or MODELSCOPE_API_TOKEN for ModelScope.",
     )
     parser.add_argument("--model-card", type=_path, metavar="PATH", help="JSON or YAML model-card metadata.")
-    parser.set_defaults(private=True, command_handler=run_publish)
+    parser.set_defaults(private=True)
+
+
+def add_release_parser(action_subparsers: Any) -> None:
+    """Register a resumable checkpoint-to-Hub release."""
+
+    parser = action_subparsers.add_parser("release", help="Download, build, and publish a checkpoint.")
+    parser.add_argument("--checkpoint-id", required=True, type=_nonempty, metavar="ID")
+    parser.add_argument("--base-model", required=True, type=_nonempty, metavar="MODEL")
+    parser.add_argument("--artifact", required=True, choices=("merged", "adapter"))
+    parser.add_argument("--output-dir", required=True, type=_path, metavar="PATH",
+                        help="Directory for the checkpoint, artifact, and release manifest.")
+    _add_hub_options(parser)
+    parser.add_argument("--api-key", help="PyTRIO API key. Prefer the PYTRIO_API_KEY environment variable.")
+    # An adapter uses the API's Hugging Face resolver. Omit unset fields so
+    # explicit merge flags can be rejected even when they match API defaults.
+    parser.add_argument("--base-source", choices=_HUBS, default=argparse.SUPPRESS,
+                        help="Base model source for a merged artifact (default: huggingface).")
+    parser.add_argument("--dtype", choices=("bfloat16", "float16", "float32"), default=argparse.SUPPRESS,
+                        help="Weight dtype for a merged artifact.")
+    parser.add_argument("--merge-strategy", choices=("auto", "shard", "full"), default=argparse.SUPPRESS,
+                        help="Merge strategy for a merged artifact.")
+    parser.add_argument("--trust-remote-code", action="store_true", help="Allow custom model code.")
+    parser.set_defaults(command_handler=run_release)
 
 
 # ---------------------------------------------------------------------------
@@ -197,7 +229,9 @@ def _redact(text: str, credentials: tuple[str, ...]) -> str:
     return text
 
 
-def _run_operation(operation: Callable[..., Path | str], **options: Any) -> int:
+def _run_operation(
+    operation: Callable[..., Any], *, render_result: Callable[[Any], str] = str, **options: Any,
+) -> int:
     """Print the API result or propagate a safe failure to the root CLI."""
 
     credentials = (
@@ -209,6 +243,11 @@ def _run_operation(operation: Callable[..., Path | str], **options: Any) -> int:
     except Exception as error:
         original_message = str(error)
         message = _redact(original_message, credentials)
+        local_path = getattr(error, "local_path", None)
+        if local_path is not None and str(local_path) not in original_message:
+            # Publication errors can expose a retained artifact separately
+            # from their message. Keep the recovery path in the safe output.
+            message += f"\nArtifact retained at {_redact(str(local_path), credentials)}."
         notes = tuple(getattr(error, "__notes__", ()))
         safe_notes = tuple(_redact(note, credentials) for note in notes)
         if (
@@ -225,8 +264,34 @@ def _run_operation(operation: Callable[..., Path | str], **options: Any) -> int:
         if safe_notes:
             safe_error.__notes__ = list(safe_notes)
         raise safe_error from None
-    print(_redact(str(result), credentials))
+    print(_redact(render_result(result), credentials))
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Command-local status logging
+# ---------------------------------------------------------------------------
+
+
+@contextmanager
+def _show_status(logger_name: str):
+    """Route one API module's status to stderr for the duration of a command."""
+
+    logger = logging.getLogger(logger_name)
+    handler = logging.StreamHandler(sys.stderr)
+    handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
+    previous_level, previous_propagate = logger.level, logger.propagate
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+    try:
+        yield
+    finally:
+        # Keep the logging setup local when callers invoke main repeatedly.
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
+        logger.propagate = previous_propagate
+        handler.close()
 
 
 # ---------------------------------------------------------------------------
@@ -241,14 +306,7 @@ def run_download(namespace: argparse.Namespace) -> int:
 
     # Use the API's own download and reuse messages. Send them to the same
     # stream as progress so stdout contains only the result path.
-    logger = logging.getLogger("triotune.weights.download")
-    handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(logging.Formatter("%(levelname)s: %(message)s"))
-    previous_level, previous_propagate = logger.level, logger.propagate
-    logger.addHandler(handler)
-    logger.setLevel(logging.INFO)
-    logger.propagate = False
-    try:
+    with _show_status("triotune.weights.download"):
         return _run_operation(
             download,
             checkpoint_id=namespace.checkpoint_id,
@@ -260,12 +318,6 @@ def run_download(namespace: argparse.Namespace) -> int:
             show_progress=True,
             reuse_existing=True,
         )
-    finally:
-        # Keep the logging setup local when callers invoke main repeatedly.
-        logger.removeHandler(handler)
-        logger.setLevel(previous_level)
-        logger.propagate = previous_propagate
-        handler.close()
 
 
 def run_merge(namespace: argparse.Namespace) -> int:
@@ -319,3 +371,54 @@ def run_publish(namespace: argparse.Namespace) -> int:
         model_card=card,
         **visibility,
     )
+
+
+def _render_release(result: ReleaseResult) -> str:
+    """Render the final receipt after the release API completes."""
+
+    return (
+        f"Checkpoint: {result.checkpoint_id}\n"
+        f"Artifact: {result.local_path}\n"
+        f"Hub: {result.hub}\n"
+        f"Repository: {result.repo_id}\n"
+        f"URL: {result.url}"
+    )
+
+
+def run_release(namespace: argparse.Namespace) -> int:
+    """Submit one release request and leave stage transitions to the API."""
+
+    from ..weights import release
+
+    parsed = vars(namespace)
+    merge_options = {
+        key: parsed[key] for key in ("base_source", "dtype", "merge_strategy") if key in parsed
+    }
+    if namespace.artifact == "adapter" and merge_options:
+        flags = ", ".join(f"--{key.replace('_', '-')}" for key in merge_options)
+        raise ValueError(f"{flags} require --artifact merged.")
+
+    def release_with_card(**options: Any) -> ReleaseResult:
+        # Read metadata inside the same redaction boundary as the API call.
+        card = _load_model_card(namespace.model_card) if namespace.model_card is not None else None
+        return release(model_card=card, **options)
+
+    # Status is reported by the API as each stage starts or is reused.
+    # The CLI does not infer progress from the manifest or start stages itself.
+    with _show_status("triotune.weights.release"):
+        return _run_operation(
+            release_with_card,
+            render_result=_render_release,
+            checkpoint_id=namespace.checkpoint_id,
+            base_model=namespace.base_model,
+            artifact=namespace.artifact,
+            hub=namespace.hub,
+            repo_id=namespace.repo_id,
+            output_dir=namespace.output_dir,
+            private=namespace.private,
+            token=namespace.token,
+            api_key=namespace.api_key,
+            trust_remote_code=namespace.trust_remote_code,
+            show_progress=True,
+            **merge_options,
+        )

@@ -62,7 +62,7 @@ class ReleaseTests(unittest.TestCase):
         (output_path / "adapter_model.safetensors").touch()
         return output_path
 
-    def _download_fixture(self, *, checkpoint_id, output_dir, api_key):
+    def _download_fixture(self, *, checkpoint_id, output_dir, api_key, show_progress):
         self.assertFalse(self.manifest.exists())
         adapter = self._build_adapter_fixture(output_path=output_dir / checkpoint_id / "nested")
         with tarfile.open(output_dir / f"{checkpoint_id}.tar", "w") as archive:
@@ -154,6 +154,55 @@ class ReleaseTests(unittest.TestCase):
         self._assert_merged_route(
             "modelscope", "huggingface", "build_ms_model", "publish_to_hf_hub", HF_URL
         )
+
+    def test_build_options_are_forwarded_and_checked_when_retrying(self):
+        options = {"dtype": "float32", "merge_strategy": "full", "trust_remote_code": True}
+        self.calls.publish_to_hf_hub.side_effect = RuntimeError("upload failed")
+        with self.assertLogs("triotune.weights.release", level="INFO") as messages:
+            with self.assertRaises(WeightsPublishError):
+                self._release(**options)
+        self.assertEqual(messages.output, [
+            "INFO:triotune.weights.release:Downloading checkpoint.",
+            "INFO:triotune.weights.release:Building release artifact.",
+            "INFO:triotune.weights.release:Publishing release artifact.",
+        ])
+        self.calls.build_hf_model.assert_called_once_with(
+            base_model=BASE_MODEL, adapter_path=self.adapter, output_path=self.artifact, **options,
+        )
+        for key, value in options.items():
+            self.assertEqual(self._state()["identity"][key], value)
+
+        self.calls.reset_mock()
+        with self.assertRaisesRegex(WeightsArtifactError, "do not match"):
+            self._release()
+        self.assertEqual(self.calls.mock_calls, [])
+        self.calls.publish_to_hf_hub.side_effect = self._publish_hf
+        with self.assertLogs("triotune.weights.release", level="INFO") as messages:
+            self.assertEqual(self._release(**options).url, HF_URL)
+        self.assertEqual(messages.output, [
+            "INFO:triotune.weights.release:Reusing downloaded checkpoint.",
+            "INFO:triotune.weights.release:Reusing built release artifact.",
+            "INFO:triotune.weights.release:Publishing release artifact.",
+        ])
+        self.assertEqual(self._called_stages(), ["publish_to_hf_hub"])
+
+    def test_explicit_defaults_can_resume_a_manifest_without_build_options(self):
+        self._fail_publication()
+        self.calls.publish_to_hf_hub.side_effect = self._publish_hf
+        self.assertEqual(self._release(dtype="bfloat16", merge_strategy="auto").url, HF_URL)
+        self.assertEqual(self._called_stages(), ["publish_to_hf_hub"])
+
+    def test_download_progress_is_enabled_only_for_native_callbacks(self):
+        module = import_module("triotune.weights.release")
+        output_root = self.root
+        for supports_progress in (True, False):
+            with self.subTest(supports_progress=supports_progress), patch.object(
+                module, "supports_download_progress", return_value=supports_progress,
+            ):
+                self.root = output_root.parent / str(supports_progress)
+                self.manifest = self.root / "release-manifest.json"
+                self._release(show_progress=True)
+                self.assertIs(self.calls.download.call_args.kwargs["show_progress"], supports_progress)
 
     def test_adapter_uses_hf_base_even_when_modelscope_is_selected(self):
         result = self._release(artifact="adapter", base_source="modelscope", hub="modelscope")
@@ -284,6 +333,9 @@ class ReleaseTests(unittest.TestCase):
             {"base_model": "invalid"}, {"checkpoint_id": "../other"},
             {"repo_id": "https://example.invalid?token=private-token"},
             {"repo_id": "org/bad--name"}, {"private": "false"}, {"output_dir": ""},
+            {"dtype": "invalid"}, {"merge_strategy": "invalid"}, {"trust_remote_code": "true"},
+            {"artifact": "adapter", "dtype": "bfloat16"},
+            {"artifact": "adapter", "merge_strategy": "auto"},
         ):
             with self.subTest(values=values):
                 with self.assertRaises(ValueError) as caught:

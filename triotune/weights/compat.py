@@ -104,6 +104,14 @@ def _accepts_keyword(function: Callable[..., Any], name: str) -> bool:
     )
 
 
+def supports_download_progress(rest_client: Any = None) -> bool:
+    """Check for native byte callbacks on a client or the installed public API."""
+
+    client = getattr(trio, "RestClient", None) if rest_client is None else rest_client
+    download = getattr(client, "download_checkpoint", None)
+    return callable(download) and _accepts_keyword(download, "on_progress")
+
+
 def create_checkpoint_rest_client(api_key: str | None = None) -> CheckpointRestClient:
     """Create a checkpoint client using the installed SDK's public API.
 

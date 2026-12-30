@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import subprocess
 import sys
@@ -18,17 +19,31 @@ from unittest.mock import patch
 
 from tests.test_policy_cli import invoke
 from triotune.cli.main import main
-from triotune.weights import ModelCardConfig
+from triotune.weights import ModelCardConfig, ReleaseResult, WeightsPublishError
 from triotune.weights.compat import CheckpointRestClient
 
 
 _DOWNLOAD = ("download", "--checkpoint-id", "ckpt_example", "--output-dir", "checkpoints")
 _BUILD = ("--base-model", "./base", "--adapter-path", "./adapter", "--output-path", "./output")
 _PUBLISH = ("publish", "--model-path", "./output", "--repo-id", "namespace/model", "--hub")
+_RELEASE_OPTIONS = {
+    "--checkpoint-id": "ckpt_example", "--base-model": "./base",
+    "--artifact": "merged", "--hub": "huggingface",
+    "--repo-id": "namespace/model", "--output-dir": "./release",
+}
+
+
+def _release_args(**overrides):
+    """Build release arguments with an option removed when its value is None."""
+
+    return ("weights", "release", *(
+        part for option, value in {**_RELEASE_OPTIONS, **overrides}.items()
+        if value is not None for part in (option, value)
+    ))
 
 
 class WeightsCliTests(unittest.TestCase):
-    def test_help_only_registers_the_four_actions_and_loads_no_weights_dependencies(self):
+    def test_help_registers_five_actions_without_loading_weights_dependencies(self):
         # Start in a separate interpreter so prior tests cannot mask an eager
         # weights import. The existing root import can already load PyTRIO.
         result = subprocess.run(
@@ -45,13 +60,13 @@ def operation_modules():
 
 before = operation_modules()
 assert 'triotune.weights' not in before
-for action in [[], ['download'], ['merge'], ['adapter'], ['publish']]:
+for action in [[], ['download'], ['merge'], ['adapter'], ['publish'], ['release']]:
     assert main(['weights', *action, '--help']) == 0
 assert not operation_modules() - before
 """],
             capture_output=True, text=True, check=True,
         )
-        self.assertIn("{download,merge,adapter,publish}", result.stdout)
+        self.assertIn("{download,merge,adapter,publish,release}", result.stdout)
         for option in ("--archive-only", "--merge-strategy", "--adapter-path", "--model-card"):
             self.assertIn(option, result.stdout)
         self.assertIn("HF_TOKEN", result.stdout)
@@ -89,7 +104,7 @@ assert not operation_modules() - before
             ((*_PUBLISH, "invalid"), "invalid choice"),
             (("publish", "--model-path", "out", "--repo-id", " ", "--hub", "huggingface"), "must not be empty"),
             ((*_PUBLISH, "huggingface", "--private", "--public"), "not allowed with argument"),
-            (("release",), "invalid choice"),
+            (("release",), "--artifact"),
         ):
             with self.subTest(args=args):
                 status, output, error = invoke("weights", *args)
@@ -310,3 +325,119 @@ assert not operation_modules() - before
         for secret in (token, key, signed_url):
             self.assertNotIn(secret, error)
             self.assertNotIn(secret, debug)
+
+
+class ReleaseCliTests(unittest.TestCase):
+    def test_release_help_required_options_and_choices(self):
+        status, output, error = invoke("weights", "release", "--help")
+        self.assertEqual(status, 0, error)
+        for option in (*_RELEASE_OPTIONS, "--base-source", "--dtype", "--merge-strategy",
+                       "--public", "--private", "--token", "--api-key", "--trust-remote-code", "--model-card"):
+            self.assertIn(option, output)
+
+        for option in _RELEASE_OPTIONS:
+            with self.subTest(missing=option):
+                status, output, error = invoke(*_release_args(**{option: None}))
+                self.assertEqual((status, output), (2, ""))
+                self.assertIn(option, error)
+        for option in ("--artifact", "--base-source", "--hub", "--dtype", "--merge-strategy"):
+            with self.subTest(invalid=option):
+                status, output, error = invoke(*_release_args(**{option: "invalid"}))
+                self.assertEqual((status, output), (2, ""))
+                self.assertIn("invalid choice", error)
+        status, output, error = invoke(*_release_args(), "--private", "--public")
+        self.assertEqual((status, output), (2, ""))
+        self.assertIn("not allowed with argument", error)
+
+    def test_adapter_rejects_explicit_merge_flags_even_if_they_equal_defaults(self):
+        with patch("triotune.weights.release") as release:
+            for flag, value in (
+                ("--base-source", "huggingface"), ("--dtype", "bfloat16"), ("--merge-strategy", "auto"),
+            ):
+                with self.subTest(flag=flag):
+                    status, output, error = invoke(*_release_args(**{"--artifact": "adapter", flag: value}))
+                    self.assertEqual((status, output), (1, ""))
+                    self.assertIn(f"{flag} require --artifact merged", error)
+            release.assert_not_called()
+
+    def test_release_calls_api_once_with_card_credentials_and_explicit_merge_flags(self):
+        card = ModelCardConfig(base_model="namespace/base")
+        result = ReleaseResult(
+            "ckpt_example", "merged", Path("release/artifact"), "modelscope", "namespace/model",
+            "https://www.modelscope.cn/models/namespace/model",
+        )
+
+        def finish(**options):
+            logging.getLogger("triotune.weights.release").info("Publishing release artifact.")
+            return result
+
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "triotune.weights.release", side_effect=finish,
+        ) as release:
+            path = Path(directory) / "card.yaml"
+            path.write_text("base_model: namespace/base\n", encoding="utf-8")
+            status, output, error = invoke(
+                *_release_args(**{"--hub": "modelscope"}), "--base-source", "modelscope",
+                "--dtype", "float16", "--merge-strategy", "full", "--trust-remote-code", "--public",
+                "--model-card", str(path), "--token", "fake-hub-token", "--api-key", "fake-pytrio-key",
+            )
+        release.assert_called_once_with(
+            checkpoint_id="ckpt_example", base_model="./base", artifact="merged", hub="modelscope",
+            repo_id="namespace/model", output_dir=Path("release"), private=False, model_card=card,
+            token="fake-hub-token", api_key="fake-pytrio-key", base_source="modelscope",
+            dtype="float16", merge_strategy="full", trust_remote_code=True, show_progress=True,
+        )
+        self.assertEqual(status, 0)
+        self.assertEqual(error, "INFO: Publishing release artifact.\n")
+        self.assertEqual(output.splitlines(), [
+            "Checkpoint: ckpt_example", "Artifact: release/artifact", "Hub: modelscope",
+            "Repository: namespace/model", "URL: https://www.modelscope.cn/models/namespace/model",
+        ])
+
+    def test_release_preserves_api_defaults_when_merge_flags_and_card_are_omitted(self):
+        for artifact in ("adapter", "merged"):
+            with self.subTest(artifact=artifact), patch("triotune.weights.release") as release:
+                release.return_value = ReleaseResult(
+                    "ckpt_example", artifact, Path("release/artifact"), "huggingface", "namespace/model",
+                    "https://huggingface.co/namespace/model",
+                )
+                status, _, error = invoke(*_release_args(**{"--artifact": artifact}))
+                self.assertEqual((status, error), (0, ""))
+                release.assert_called_once_with(
+                    checkpoint_id="ckpt_example", base_model="./base", artifact=artifact, hub="huggingface",
+                    repo_id="namespace/model", output_dir=Path("release"), private=True,
+                    model_card=None, token=None, api_key=None, trust_remote_code=False, show_progress=True,
+                )
+
+    def test_invalid_card_stops_before_release(self):
+        token = "fake-card-token"
+        with tempfile.TemporaryDirectory() as directory, patch("triotune.weights.release") as release:
+            path = Path(directory) / "card.yaml"
+            path.write_text(f"base_model: base\n{token}: invalid\n", encoding="utf-8")
+            status, output, error = invoke(*_release_args(), "--model-card", str(path), "--token", token)
+        self.assertEqual((status, output), (1, ""))
+        self.assertIn(f"Unknown model-card fields in {path}", error)
+        self.assertNotIn(token, error)
+        release.assert_not_called()
+
+    def test_failed_release_lists_retained_artifact_and_redacts_credentials(self):
+        token, key = "fake-hub-token", "fake-pytrio-key"
+        signed_url = "https://example.invalid/weights?signature=secret"
+        failure = WeightsPublishError(f"Upload failed with {token} and {key} at {signed_url}",
+                                      local_path=Path("/tmp/release/artifact"))
+        args = (*_release_args(), "--token", token, "--api-key", key)
+        with patch("triotune.weights.release", side_effect=failure) as release:
+            status, output, error = invoke(*args)
+            self.assertEqual(release.call_count, 1)
+            try:
+                main(["--debug", *args])
+            except RuntimeError:
+                debug = traceback.format_exc()
+            else:
+                self.fail("--debug must propagate the release failure")
+        self.assertEqual((status, output), (1, ""))
+        self.assertIn("Traceback", debug)
+        for diagnostic in (error, debug):
+            self.assertIn("Artifact retained at /tmp/release/artifact.", diagnostic)
+            for secret in (token, key, signed_url):
+                self.assertNotIn(secret, diagnostic)

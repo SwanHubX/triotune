@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import tarfile
@@ -17,9 +18,10 @@ from typing import Any, Iterator, Literal
 from ..utils.artifacts import write_json_atomic
 from .adapter import build_lora_adapter
 from .artifacts import commit_output, validate_adapter_directory, validate_model_directory
+from .compat import supports_download_progress
 from .download import _validate_checkpoint_id, download
 from .errors import WeightsArtifactError, WeightsBuildError, WeightsDownloadError, WeightsPublishError
-from .merge import build_hf_model, build_ms_model
+from .merge import MergeStrategy, _DTYPES, build_hf_model, build_ms_model
 from .model_card import ModelCardConfig
 from .models import _base_model_reference
 from .publish import _repo_url, publish_to_hf_hub, publish_to_ms_hub
@@ -28,6 +30,7 @@ _Artifact = Literal["merged", "adapter"]
 _Hub = Literal["huggingface", "modelscope"]
 _HUBS = ("huggingface", "modelscope")
 _MANIFEST_VERSION = 1
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -168,14 +171,18 @@ def _validate_artifact(path: Path, artifact: _Artifact) -> None:
 # Checkpoint, build, and publication stages
 # ------------------------------------------------------------------
 
-def _download_checkpoint(checkpoint_root: Path, checkpoint_id: str, api_key: str | None) -> str:
+def _download_checkpoint(
+    checkpoint_root: Path, checkpoint_id: str, api_key: str | None, *, show_progress: bool,
+) -> str:
     """Stage both checkpoint outputs and expose the adapter's relative path."""
     # An extraction error can leave a complete tar behind. A private staging
     # directory keeps that tar out of the next release attempt's way.
     with TemporaryDirectory(prefix=".checkpoint-", dir=checkpoint_root.parent) as directory:
         staging = Path(directory)
         try:
-            downloaded = download(checkpoint_id=checkpoint_id, output_dir=staging, api_key=api_key)
+            downloaded = download(
+                checkpoint_id=checkpoint_id, output_dir=staging, api_key=api_key, show_progress=show_progress,
+            )
         except Exception:
             raise WeightsDownloadError(f"Could not download checkpoint {checkpoint_id!r}.") from None
         try:
@@ -221,20 +228,28 @@ def release(
     checkpoint_id: str,
     base_model: str,
     artifact: _Artifact,
-    base_source: _Hub,
     hub: _Hub,
     repo_id: str,
     output_dir: str | os.PathLike[str],
+    base_source: _Hub = "huggingface",
     private: bool = True,
     token: str | None = None,
     model_card: ModelCardConfig | None = None,
     api_key: str | None = None,
+    dtype: str | None = None,
+    merge_strategy: MergeStrategy | None = None,
+    trust_remote_code: bool = False,
+    show_progress: bool = False,
 ) -> ReleaseResult:
     """Publish an adapter or merged model, resuming a matching local release.
 
     The output directory holds ``checkpoint/``, ``artifact/``, and
     ``release-manifest.json``. Each completed stage is recorded atomically.
     A publication error exposes the built directory through ``local_path``.
+    Build overrides are part of the manifest identity so a retry can only
+    reuse artifacts produced with the same effective settings.
+    ``show_progress`` enables the download byte counter when the SDK provides
+    callbacks. Stage status is available through this module's INFO logger.
     """
     _validate_checkpoint_id(checkpoint_id)
     if artifact not in ("merged", "adapter"):
@@ -244,6 +259,14 @@ def release(
     _validate_repo_id(repo_id, hub)
     if not isinstance(private, bool):
         raise ValueError("private must be a boolean.")
+    if not isinstance(trust_remote_code, bool):
+        raise ValueError("trust_remote_code must be a boolean.")
+    if artifact == "adapter" and (dtype is not None or merge_strategy is not None):
+        raise ValueError("dtype and merge_strategy are only supported for merged artifacts.")
+    if dtype is not None and dtype not in _DTYPES:
+        raise ValueError("dtype must be bfloat16, float16, or float32.")
+    if merge_strategy is not None and merge_strategy not in ("auto", "shard", "full"):
+        raise ValueError("merge_strategy must be 'auto', 'shard', or 'full'.")
     if model_card is not None and not isinstance(model_card, ModelCardConfig):
         raise ValueError("model_card must be a ModelCardConfig.")
     if not isinstance(base_model, str) or not base_model.strip():
@@ -262,6 +285,15 @@ def release(
     # publication options to the release without persisting free-form card text.
     if artifact == "adapter":
         base_source = "huggingface"
+    # Omit builder defaults from the identity to resume manifests written
+    # before these flags were introduced. Explicit defaults are equivalent.
+    build_options: dict[str, Any] = {}
+    if dtype is not None and dtype != "bfloat16":
+        build_options["dtype"] = dtype
+    if merge_strategy is not None and merge_strategy != "auto":
+        build_options["merge_strategy"] = merge_strategy
+    if trust_remote_code:
+        build_options["trust_remote_code"] = True
     identity = {
         "checkpoint_id": checkpoint_id,
         "base_model": model_ref if is_local else base_model,
@@ -273,6 +305,7 @@ def release(
         "model_card_sha256": None if model_card is None else hashlib.sha256(
             json.dumps(asdict(model_card), sort_keys=True).encode("utf-8")
         ).hexdigest(),
+        **build_options,
     }
     checkpoint_root = root / "checkpoint"
     local_path = root / "artifact"
@@ -283,7 +316,13 @@ def release(
         if state is None:
             if any(path.exists() or path.is_symlink() for path in (checkpoint_root, local_path)):
                 raise WeightsArtifactError(f"Release output already exists without a manifest: {root}")
-            adapter_relative = _download_checkpoint(checkpoint_root, checkpoint_id, api_key)
+            logger.info("Downloading checkpoint.")
+            # Older SDKs still emit the stage message and keep their native
+            # downloader. Only a native callback can drive the byte counter.
+            adapter_relative = _download_checkpoint(
+                checkpoint_root, checkpoint_id, api_key,
+                show_progress=show_progress and supports_download_progress(),
+            )
             state = {
                 "schema_version": _MANIFEST_VERSION,
                 "identity": identity,
@@ -296,14 +335,16 @@ def release(
             adapter_path = checkpoint_root / adapter_relative
         else:
             adapter_path = _validate_checkpoint(checkpoint_root, checkpoint_id, state["checkpoint_adapter"])
+            logger.info("Reusing downloaded checkpoint.")
         if state["completed_stage"] == "downloaded":
             if local_path.exists() or local_path.is_symlink():
                 raise WeightsArtifactError(f"Unrecorded release artifact already exists: {local_path}")
             build = build_hf_model if base_source == "huggingface" else build_ms_model
             if artifact == "adapter":
                 build = build_lora_adapter
+            logger.info("Building release artifact.")
             try:
-                build(base_model=base_model, adapter_path=adapter_path, output_path=local_path)
+                build(base_model=base_model, adapter_path=adapter_path, output_path=local_path, **build_options)
             except Exception:
                 raise WeightsBuildError(f"Could not build the release artifact at {local_path}.") from None
             _validate_artifact(local_path, artifact)
@@ -311,12 +352,15 @@ def release(
             write_json_atomic(manifest_path, state)
         else:
             _validate_artifact(local_path, artifact)
+            logger.info("Reusing built release artifact.")
 
         # A completed manifest is a local receipt. The canonical URL can be
         # reconstructed without persisting URLs from any service response.
         if state["completed_stage"] == "published":
             url = _repo_url(hub, repo_id)
+            logger.info("Release already published.")
         else:
+            logger.info("Publishing release artifact.")
             url = _publish_artifact(
                 hub=hub, repo_id=repo_id, local_path=local_path, private=private,
                 token=token, model_card=model_card,

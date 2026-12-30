@@ -382,6 +382,17 @@ uv run --extra weights triotune weights publish --hub modelscope \
 
 下载使用 `PYTRIO_API_KEY`。发布到 Hugging Face 使用 `HF_TOKEN`，发布到魔搭使用 `MODELSCOPE_API_TOKEN`。将 `namespace` 换成有写入权限的账号或组织。发布默认使用私有仓库，可用 `--public` 选择公开仓库。用 `--model-card PATH` 提供含 `base_model` 字段的 JSON 或 YAML 元数据。发布成功后会打印仓库 URL。
 
+### 一体化发布
+
+```bash
+uv run --extra weights triotune weights release \
+  --checkpoint-id ckpt_example --base-model Qwen/Qwen3.5-4B \
+  --artifact merged --base-source modelscope --dtype bfloat16 --merge-strategy auto \
+  --hub huggingface --repo-id namespace/my-model --output-dir ./release
+```
+
+用 `--artifact adapter` 发布 PEFT adapter，并省略 `--base-source`、`--dtype` 和 `--merge-strategy`。完整模型的基座来源默认是 Hugging Face。命令在 stderr 显示下载、构建和上传的阶段状态。PyTRIO 0.2.11 起还会显示下载字节进度。命令在 stdout 打印 checkpoint ID、本地路径、Hub、仓库名和 URL。上传失败时会提示保留的产物路径。使用相同参数和输出目录重试，release 会复用已完成并通过校验的阶段。
+
 ## 数据、checkpoint 与输出注意事项
 
 ### PyTRIO 资源参数

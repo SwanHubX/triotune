@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 
 from tqdm import tqdm
 
-from .compat import _accepts_keyword, create_checkpoint_rest_client, download_checkpoint_archive
+from .compat import create_checkpoint_rest_client, download_checkpoint_archive, supports_download_progress
 from .errors import WeightsArtifactError, WeightsDownloadError
 
 logger = logging.getLogger(__name__)
@@ -130,7 +130,7 @@ def _download_with_progress(rest_client, checkpoint_id: str, path: Path, *, resu
 
     # Older clients can resume through the SDK but cannot report byte offsets.
     # Keep their native resume path when the progress bar cannot be rendered.
-    if resume and not _accepts_keyword(getattr(rest_client, "download_checkpoint", None), "on_progress"):
+    if resume and not supports_download_progress(rest_client):
         return download_checkpoint_archive(rest_client, checkpoint_id, path, resume=resume)
 
     with ExitStack() as stack:

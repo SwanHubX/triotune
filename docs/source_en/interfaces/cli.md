@@ -392,6 +392,17 @@ Merge uses Hugging Face as the default base source. Adapter conversion uses the 
 
 Configure `PYTRIO_API_KEY` for downloads. For publishing, use `HF_TOKEN` for Hugging Face or `MODELSCOPE_API_TOKEN` for ModelScope. Replace `namespace` with an account or organization where you have write access. Publish defaults to a private repository. Use `--public` to select public visibility and `--model-card PATH` to supply JSON or YAML metadata with a `base_model` field. The command prints the repository URL.
 
+### Release a checkpoint
+
+```bash
+uv run --extra weights triotune weights release \
+  --checkpoint-id ckpt_example --base-model Qwen/Qwen3.5-4B \
+  --artifact merged --base-source modelscope --dtype bfloat16 --merge-strategy auto \
+  --hub huggingface --repo-id namespace/my-model --output-dir ./release
+```
+
+To publish a PEFT adapter, use `--artifact adapter` and omit `--base-source`, `--dtype`, and `--merge-strategy`. The default base source for merged models is Hugging Face. The command reports download, build, and upload stages on stderr. PyTRIO 0.2.11 and newer also report bytes downloaded. The command prints the checkpoint ID, local artifact path, Hub, repository ID, and URL on stdout. If the upload fails, the command reports the retained artifact path. Retry with the same arguments and output directory to reuse completed stages after validation.
+
 ## Data, checkpoints, and output notes
 
 ### PyTRIO resource options
