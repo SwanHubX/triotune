@@ -339,6 +339,19 @@ service = pytrio.ServiceClient(
 sampling_client = service.create_sampling_client("Qwen/Qwen3.5-4B")
 ```
 
+## 🎁 Checkpoint
+
+Use the release command to download a PyTRIO checkpoint, merge its LoRA weights into the base model, and upload the merged model to the Hugging Face Hub. Set PYTRIO_API_KEY for the download and HF_TOKEN with write access to the target repository. Replace the example checkpoint ID and repository name with your own, and use the same base model as in training.
+
+```bash
+uv run --extra weights triotune weights release \
+  --checkpoint-id ckpt_example --base-model Qwen/Qwen3.5-4B \
+  --artifact merged --hub huggingface \
+  --repo-id namespace/my-model --output-dir ./release
+```
+
+The command keeps the merged model locally and uses a private repository by default.
+
 ## 📊 Evaluation
 
 | What to evaluate | How to score |

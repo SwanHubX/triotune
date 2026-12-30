@@ -342,6 +342,19 @@ service = pytrio.ServiceClient(
 sampling_client = service.create_sampling_client("Qwen/Qwen3.5-4B")
 ```
 
+## 🎁 Checkpoint
+
+使用 release 命令下载 PyTRIO checkpoint，将 LoRA 权重合并到基座模型，再把合并后的模型上传到 Hugging Face Hub。下载需要设置 PYTRIO_API_KEY，上传需要设置对目标仓库有写入权限的 HF_TOKEN。将示例中的 checkpoint ID 和仓库名替换为自己的值，并使用训练时的基座模型。
+
+```bash
+uv run --extra weights triotune weights release \
+  --checkpoint-id ckpt_example --base-model Qwen/Qwen3.5-4B \
+  --artifact merged --hub huggingface \
+  --repo-id namespace/my-model --output-dir ./release
+```
+
+命令会在本地保留合并后的模型，默认上传到私有仓库。
+
 ## 📊 评测
 
 | 评测对象 | 评分方式 |
