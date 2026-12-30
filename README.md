@@ -34,6 +34,7 @@ Triotune also supports an Agent Skill for Codex, Claude Code, and other compatib
 
 ## 📰 News
 
+- **0.1.9, 2026-12-30** adds the triotune weights CLI to download PyTRIO checkpoints, merge LoRA adapters, and publish models to Hugging Face or ModelScope. It also adds sampled-token on-policy distillation (OPSD), Weights & Biases reporting, a Triotune Agent Skill, and compatibility with SwanLab 0.10.1 and newer. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.9)
 - **0.1.8, 2026-12-22** adds native image SFT with automatic image detection, shared processor resolution, and prepared inputs or mixed text/image batches, plus Qwen4 native multi-turn SFT templates. It also supports PyTRIO 0.2.13, aligns multimodal loss, scoring, and token accounting, and enforces service limits, sampling budgets, and deadlines. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.8)
 - **0.1.7, 2026-12-17** adds per-step training-token reporting, enables final sampler-weight export by default, and lets Python and CLI users control remote tokenizer code. It also improves PPO tail-batch updates, versioned run artifacts and checkpoint resume, and native tool discovery. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.7)
 - **0.1.6, 2026-12-16** added GSM8K and MMLU benchmark suites, independently configurable PyTRIO resource names, and dataset epoch targets for training. [Release notes](https://github.com/SwanHubX/triotune/releases/tag/v0.1.6)
