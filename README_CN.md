@@ -35,6 +35,7 @@ Triotune 还支持供 Codex、Claude Code 和其他兼容助手使用的 Agent S
 
 ## 📰 项目动态
 
+- **0.1.9，2026-12-30** 新增 triotune weights 命令，支持下载 PyTRIO checkpoint、合并 LoRA adapter，并将模型发布到 Hugging Face 或 ModelScope；新增基于采样 token 的在线策略蒸馏（OPSD）、Weights & Biases 指标上报和 Triotune Agent Skill，并支持 SwanLab 0.10.1 及以上版本。[发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.9)
 - **0.1.8，2026-12-22** 新增原生图像 SFT，支持自动识别图像、共享 processor 解析、预处理输入与图文混合批次，并提供 Qwen4 原生多轮 SFT 模板；兼容 PyTRIO 0.2.13，统一多模态 loss、评分与 token 计量，完善服务限额、采样预算和超时校验。[发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.8)
 - **0.1.7，2026-12-17** 新增单步训练 token 数展示、默认导出最终 sampler 权重，以及通过 Python API 和 CLI 控制 tokenizer 远程自定义代码；改进 PPO 尾批训练、版本化运行产物与检查点续训，并支持从渲染后的协议发现原生工具。[发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.7)
 - **0.1.6，2026-12-16** 新增 GSM8K 和 MMLU 基准评测套件、独立配置 PyTRIO 资源名称的能力，以及按数据集轮数控制训练的功能。 [发布说明](https://github.com/SwanHubX/triotune/releases/tag/v0.1.6)
