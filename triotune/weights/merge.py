@@ -66,6 +66,8 @@ def _adapter_pairs(adapter_tensors):
         module, suffix = key.split(marker, 1)
         if suffix not in {"weight", "default.weight"}:
             raise WeightsBuildError(f"Unsupported LoRA tensor key {key!r}.")
+        if side in grouped[module]:
+            raise WeightsBuildError(f"Multiple LoRA {side} tensors found for adapter module {module!r}.")
         grouped[module][side] = tensor
     if not grouped or any(set(pair) != {"A", "B"} for pair in grouped.values()):
         raise WeightsBuildError("Adapter weights must contain matching LoRA A/B tensor pairs.")
@@ -97,7 +99,7 @@ def _base_module_name(module: str) -> str:
 # ------------------------------------------------------------------
 
 def _qwen4_expert_targets(
-    pairs: dict[str, dict[str, Tensor]], weight_names: set[str],
+    pairs: dict[str, dict[str, Tensor]], weight_names: set[str] | None = None,
 ) -> dict[str, tuple[str, int | None]]:
     """Map PyTRIO's expert projections to a complete tensor or a fused half."""
 
@@ -109,7 +111,7 @@ def _qwen4_expert_targets(
             continue
         leaf, half = _QWEN4_EXPERT_PROJECTIONS[projection]
         weight = f"{prefix}.mlp.experts.{leaf}"
-        if weight not in weight_names:
+        if weight_names is not None and weight not in weight_names:
             raise WeightsBuildError(f"No Qwen4 expert tensor {weight!r} matches adapter module {module!r}.")
         target = weight, half
         if target in claimed:
@@ -130,6 +132,34 @@ def _qwen4_lora_options(
     if type(rank) is not int or rank <= 0 or not isinstance(alpha, (int, float)) or not math.isfinite(alpha):
         raise WeightsBuildError(f"Invalid Qwen4 LoRA rank or alpha for {module!r}.")
     return rank, alpha / rank
+
+
+def _validate_qwen4_lora(adapter_config: dict[str, Any], *, has_experts: bool) -> None:
+    """Require the PyTRIO expert layout and standard LoRA scaling rules."""
+
+    if has_experts and adapter_config.get("trio_moe_format") not in (None, "vllm_shared_outer_v1"):
+        raise WeightsBuildError("Unsupported PyTRIO Qwen4 expert adapter layout.")
+    if any(adapter_config.get(option) for option in ("use_rslora", "use_dora", "fan_in_fan_out")):
+        raise WeightsBuildError("Qwen4 merging requires standard LoRA scaling and weight orientation.")
+
+
+def _qwen4_expert_factors(
+    pair: dict[str, Tensor], shape: tuple[int, int, int], rank: int, module: str,
+) -> tuple[Tensor, Tensor]:
+    """Validate the expert, input, output, and rank axes of PyTRIO LoRA."""
+
+    experts, out_dim, in_dim = shape
+    lora_a, lora_b = pair["A"], pair["B"]
+    # PyTRIO shares A for gate/up and B for down. At least one factor must
+    # describe every expert so an accidentally truncated pair fails.
+    if (
+        lora_a.ndim != 3 or lora_b.ndim != 3
+        or lora_a.shape[1:] != (rank, in_dim) or lora_b.shape[1:] != (out_dim, rank)
+        or lora_a.shape[0] not in (1, experts) or lora_b.shape[0] not in (1, experts)
+        or max(lora_a.shape[0], lora_b.shape[0]) != experts
+    ):
+        raise WeightsBuildError(f"Qwen4 expert LoRA shapes for {module!r} do not match the base tensor.")
+    return lora_a, lora_b
 
 
 def _apply_qwen4_expert_delta(
@@ -156,17 +186,7 @@ def _apply_qwen4_expert_delta(
         source, destination = source[:, rows, :], destination[:, rows, :]
 
     experts, out_dim, in_dim = source.shape
-    lora_a, lora_b = pair["A"], pair["B"]
-    # PyTRIO shares A across gate/up experts and B across down experts in
-    # vllm_shared_outer_v1. Accept explicit expert batches as well. Require
-    # at least one factor to cover all experts so a truncated pair fails.
-    if (
-        lora_a.ndim != 3 or lora_b.ndim != 3
-        or lora_a.shape[1:] != (rank, in_dim) or lora_b.shape[1:] != (out_dim, rank)
-        or lora_a.shape[0] not in (1, experts) or lora_b.shape[0] not in (1, experts)
-        or max(lora_a.shape[0], lora_b.shape[0]) != experts
-    ):
-        raise WeightsBuildError(f"Qwen4 expert LoRA shapes for {module!r} do not match the base tensor.")
+    lora_a, lora_b = _qwen4_expert_factors(pair, (experts, out_dim, in_dim), rank, module)
 
     # Process a small batch at a time. A full FP32 delta for one projection
     # would otherwise occupy about 1 GiB for the 256-expert Qwen4 deployment.
@@ -177,6 +197,38 @@ def _apply_qwen4_expert_delta(
         b = lora_b if lora_b.shape[0] == 1 else lora_b[batch]
         delta = torch.matmul(b.float(), a.float()).mul_(scaling)
         destination[batch].copy_(delta.add_(source[batch]))
+
+
+def _merge_targets(pairs, weight_names, adapter_config, rank, alpha, model_type):
+    """Resolve the same adapter targets for sharded and loaded-model merges."""
+
+    experts = {}
+    qwen4_options = {}
+    if model_type == "qwen4_moe":
+        experts = _qwen4_expert_targets(pairs, weight_names)
+        _validate_qwen4_lora(adapter_config, has_experts=bool(experts))
+        qwen4_options = {
+            module: _qwen4_lora_options(adapter_config, module, rank, alpha) for module in pairs
+        }
+    weights = {
+        module: experts[module][0] if module in experts else _base_weight_key(module, weight_names)
+        for module in pairs
+    }
+    return weights, experts, qwen4_options
+
+
+def _merge_linear_weight(source, pair, module, target, qwen4_options, scaling, output_dtype):
+    """Apply a standard two-dimensional update and cast the sum once."""
+
+    a, b = pair["A"], pair["B"]
+    if a.ndim != 2 or b.ndim != 2 or b.shape[1] != a.shape[0]:
+        raise WeightsBuildError(f"LoRA tensor shapes are invalid for {module!r}.")
+    if (b.shape[0], a.shape[1]) != tuple(source.shape):
+        raise WeightsBuildError(f"LoRA delta shape for {module!r} does not match base tensor {target!r}.")
+    rank, scale = qwen4_options.get(module, (a.shape[0], scaling))
+    if a.shape[0] != rank:
+        raise WeightsBuildError(f"LoRA tensor rank for {module!r} does not match its adapter config.")
+    return (source.float() + (b.float() @ a.float()) * scale).to(output_dtype)
 
 
 # ------------------------------------------------------------------
@@ -223,7 +275,6 @@ def _merge_shards(
     if not shard_names:
         raise WeightsBuildError(f"No safetensors shards were found in {base_dir}.")
 
-    module_to_weight = {}
     with safe_open(str(base_dir / shard_names[0]), framework="pt", device="cpu") as first_shard:
         all_weight_names = set(first_shard.keys())
     for shard_name in shard_names[1:]:
@@ -251,23 +302,9 @@ def _merge_shards(
             config["text_config"]["tie_word_embeddings"] = False
         output_config.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
 
-    expert_targets = {}
-    qwen4_options = {}
-    if config.get("model_type") == "qwen4_moe":
-        expert_targets = _qwen4_expert_targets(pairs, all_weight_names)
-        if expert_targets and adapter_config.get("trio_moe_format") not in (None, "vllm_shared_outer_v1"):
-            raise WeightsBuildError("Unsupported PyTRIO Qwen4 expert adapter layout.")
-        if any(adapter_config.get(option) for option in ("use_rslora", "use_dora", "fan_in_fan_out")):
-            raise WeightsBuildError("Qwen4 merging requires standard LoRA scaling and weight orientation.")
-        qwen4_options = {
-            module: _qwen4_lora_options(adapter_config, module, rank, alpha) for module in pairs
-        }
-
-    for module in pairs:
-        if module in expert_targets:
-            module_to_weight[module] = expert_targets[module][0]
-        else:
-            module_to_weight[module] = _base_weight_key(module, all_weight_names)
+    module_to_weight, expert_targets, qwen4_options = _merge_targets(
+        pairs, all_weight_names, adapter_config, rank, alpha, config.get("model_type"),
+    )
 
     output_dtype = {
         "bfloat16": torch.bfloat16,
@@ -303,18 +340,9 @@ def _merge_shards(
                     )
                     merged_modules.add(module)
                     continue
-                lora_a, lora_b = pair["A"], pair["B"]
-                if lora_a.ndim != 2 or lora_b.ndim != 2 or lora_b.shape[1] != lora_a.shape[0]:
-                    raise WeightsBuildError(f"LoRA tensor shapes are invalid for {module!r}.")
-                if (lora_b.shape[0], lora_a.shape[1]) != tuple(base_weight.shape):
-                    raise WeightsBuildError(
-                        f"LoRA delta shape for {module!r} does not match base tensor {weight_name!r}."
-                    )
-                module_rank, module_scaling = qwen4_options.get(module, (lora_a.shape[0], scaling))
-                if lora_a.shape[0] != module_rank:
-                    raise WeightsBuildError(f"LoRA tensor rank for {module!r} does not match its adapter config.")
-                delta = torch.matmul(lora_b.float(), lora_a.float()) * module_scaling
-                tensors[weight_name] = (base_weight.float() + delta).to(output_dtype)
+                tensors[weight_name] = _merge_linear_weight(
+                    base_weight, pair, module, weight_name, qwen4_options, scaling, output_dtype,
+                )
                 if index is not None and source_name != weight_name:
                     index["weight_map"][weight_name] = shard_name
                 merged_modules.add(module)
@@ -349,13 +377,14 @@ def _merge_full_model(
     dtype: str,
     trust_remote_code: bool,
     *,
+    model_config: dict[str, Any],
     show_progress: bool,
 ) -> None:
     """Load through Transformers, apply every LoRA delta, then save safely."""
 
     try:
         import torch
-        from transformers import AutoModel
+        import transformers
     except WeightsBuildError:
         raise
     except ImportError as error:
@@ -378,14 +407,39 @@ def _merge_full_model(
         "float32": torch.float32,
     }[dtype]
 
-    try:
-        model = AutoModel.from_pretrained(
-            str(base_dir), torch_dtype=torch_dtype, trust_remote_code=trust_remote_code
+    model_type = model_config.get("model_type")
+    qwen_conditional = model_type in {"qwen3_5", "qwen4_moe"}
+    if model_type == "qwen4_moe" and model_type not in transformers.CONFIG_MAPPING:
+        raise WeightsBuildError(
+            "Qwen4 full merge requires a Transformers runtime with qwen4_moe support. "
+            "Use merge_strategy='auto' or 'shard' with this runtime."
         )
+    try:
+        # Load the conditional-generation class so the output head and vision
+        # parameters survive saving. Keep source precision until applying LoRA.
+        loader = transformers.AutoModelForImageTextToText if qwen_conditional else transformers.AutoModel
+        model = loader.from_pretrained(
+            str(base_dir), torch_dtype="auto" if qwen_conditional else torch_dtype,
+            trust_remote_code=trust_remote_code,
+        )
+        if (
+            model_type == "qwen3_5"
+            and model_config.get("tie_word_embeddings")
+            and any(_base_module_name(module) == "lm_head" for module in pairs)
+        ):
+            # A LoRA on lm_head updates only the output projection. Untie
+            # before enumerating named parameters, which otherwise deduplicate it.
+            head = model.get_output_embeddings()
+            head.weight = torch.nn.Parameter(head.weight.detach().clone(), requires_grad=head.weight.requires_grad)
+            model.config.tie_word_embeddings = False
+            model.config.get_text_config().tie_word_embeddings = False
         parameters = dict(model.named_parameters())
-        module_to_weight = {
-            module: _base_weight_key(module, set(parameters)) for module in pairs
-        }
+        module_to_weight, expert_targets, qwen4_options = _merge_targets(
+            pairs, set(parameters), adapter_config, rank, alpha, model_type,
+        )
+        # Two disjoint expert slices can target the same parameter. Keep both
+        # reads at the original precision and replace it after both writes.
+        expert_outputs = {}
         with (
             torch.no_grad(),
             tqdm(
@@ -393,16 +447,29 @@ def _merge_full_model(
             ) as updates,
         ):
             for module, pair in updates:
-                parameter = parameters[module_to_weight[module]]
-                lora_a, lora_b = pair["A"], pair["B"]
-                if lora_a.ndim != 2 or lora_b.ndim != 2 or lora_b.shape[1] != lora_a.shape[0]:
-                    raise WeightsBuildError(f"LoRA tensor shapes are invalid for {module!r}.")
-                if (lora_b.shape[0], lora_a.shape[1]) != tuple(parameter.shape):
-                    raise WeightsBuildError(
-                        f"LoRA delta shape for {module!r} does not match its base parameter."
+                name = module_to_weight[module]
+                parameter = parameters[name]
+                if module in expert_targets:
+                    if name not in expert_outputs:
+                        expert_outputs[name] = parameter.to(torch_dtype, copy=True)
+                    module_rank, module_scaling = qwen4_options[module]
+                    _apply_qwen4_expert_delta(
+                        parameter, expert_outputs[name], pair,
+                        module=module, half=expert_targets[module][1], rank=module_rank, scaling=module_scaling,
                     )
-                delta = torch.matmul(lora_b.float(), lora_a.float()) * scaling
-                parameter.copy_((parameter.float() + delta).to(parameter.dtype))
+                else:
+                    updated = _merge_linear_weight(
+                        parameter, pair, module, name, qwen4_options, scaling,
+                        torch_dtype if qwen_conditional else parameter.dtype,
+                    )
+                    if qwen_conditional:
+                        parameter.data = updated
+                    else:
+                        parameter.copy_(updated)
+            for name, updated in expert_outputs.items():
+                parameters[name].data = updated
+        if qwen_conditional:
+            model.to(dtype=torch_dtype)
         model.save_pretrained(str(output_dir), safe_serialization=True)
     except WeightsBuildError:
         raise
@@ -433,15 +500,14 @@ def build_merged_model(
         validate_adapter_directory(adapter_path)
         base_dir = validate_model_directory(resolver(base_model))
         model_config = json.loads((base_dir / "config.json").read_text(encoding="utf-8"))
-        if model_config.get("model_type") == "qwen4_moe" and merge_strategy == "full":
-            raise WeightsBuildError("Qwen4 expert merging requires merge_strategy='auto' or 'shard'.")
         staging, destination = temporary_output(output_path)
         try:
             shutil.copy2(base_dir / "config.json", staging / "config.json")
             copy_model_sidecars(base_dir, staging, model_type=model_config.get("model_type"))
             if merge_strategy == "full":
                 _merge_full_model(
-                    base_dir, Path(adapter_path), staging, dtype, trust_remote_code, show_progress=show_progress
+                    base_dir, Path(adapter_path), staging, dtype, trust_remote_code,
+                    model_config=model_config, show_progress=show_progress,
                 )
             else:
                 _merge_shards(

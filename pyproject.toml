@@ -86,6 +86,7 @@ packages = [
     "triotune.utils",
     "triotune.utils.cli",
     "triotune.weights",
+    "triotune.weights.adapter",
 ]
 
 [tool.setuptools.package-data]

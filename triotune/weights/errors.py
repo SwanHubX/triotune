@@ -24,6 +24,10 @@ class WeightsBuildError(WeightsError):
     """A local adapter could not be converted into its requested model artifact."""
 
 
+class _UnsupportedAdapterLayout(WeightsBuildError):
+    """An adapter layout that the exporter cannot represent without losing weights."""
+
+
 class WeightsPublishError(WeightsError):
     """A validated local artifact could not be published to a model Hub."""
 

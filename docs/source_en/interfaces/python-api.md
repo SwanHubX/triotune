@@ -25,7 +25,7 @@ print(result.local_path, result.url)
 
 `weights.release()` uses Hugging Face as the default base source. For a merged model, pass `dtype` or `merge_strategy` to override the merge defaults, and set `trust_remote_code=True` if you need to execute custom model code. The effective build settings are checked against the manifest when retrying. Pass `show_progress=True` to show download bytes with a PyTRIO SDK that provides progress callbacks.
 
-Use `weights.build_hf_model()`, `weights.build_ms_model()`, or `weights.release(artifact="merged", ...)` to merge a PyTRIO Qwen4-35B-A3B checkpoint. Use `merge_strategy="auto"` (the default) or `"shard"` to merge the expert weights while preserving Qwen4's tokenizer and processor files.
+Use `weights.build_hf_model()`, `weights.build_ms_model()`, or `weights.release(artifact="merged", ...)` to merge a PyTRIO Qwen4-35B-A3B checkpoint. The default shard-based merge preserves the Qwen4 tokenizer and processor files. `merge_strategy="full"` requires a Transformers runtime that supports `qwen4_moe`. `weights.build_lora_adapter()` only reads the base configuration and exports expert parameters loadable with PEFT 0.22.
 
 When downloading and merging in separate steps, pass `show_progress=True` to `weights.download` and either `weights.build_hf_model` or `weights.build_ms_model` to see transferred bytes and merge progress. On download, `reuse_existing=True` lets TrioTune reuse a local archive and validate an already extracted adapter. Explicitly enabling `overwrite` or `resume` takes precedence. PyTRIO 0.2.9 and 0.2.10 can show progress for fresh downloads. Progress for resumed downloads requires PyTRIO 0.2.11 or newer.
 

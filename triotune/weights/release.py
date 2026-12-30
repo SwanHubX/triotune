@@ -20,7 +20,9 @@ from .adapter import build_lora_adapter
 from .artifacts import commit_output, validate_adapter_directory, validate_model_directory
 from .compat import supports_download_progress
 from .download import _validate_checkpoint_id, download
-from .errors import WeightsArtifactError, WeightsBuildError, WeightsDownloadError, WeightsPublishError
+from .errors import (
+    WeightsArtifactError, WeightsBuildError, WeightsDownloadError, WeightsPublishError, _UnsupportedAdapterLayout,
+)
 from .merge import MergeStrategy, _DTYPES, build_hf_model, build_ms_model
 from .model_card import ModelCardConfig
 from .models import _base_model_reference
@@ -345,6 +347,8 @@ def release(
             logger.info("Building release artifact.")
             try:
                 build(base_model=base_model, adapter_path=adapter_path, output_path=local_path, **build_options)
+            except _UnsupportedAdapterLayout:
+                raise
             except Exception:
                 raise WeightsBuildError(f"Could not build the release artifact at {local_path}.") from None
             _validate_artifact(local_path, artifact)
@@ -352,6 +356,15 @@ def release(
             write_json_atomic(manifest_path, state)
         else:
             _validate_artifact(local_path, artifact)
+            if artifact == "adapter":
+                _, config, _ = validate_adapter_directory(local_path)
+                # Older releases copied the original expert layout. An
+                # existing receipt must not publish those incomplete adapters.
+                if config.get("trio_moe_format"):
+                    raise _UnsupportedAdapterLayout(
+                        "This release contains an older PyTRIO expert adapter. "
+                        "Use a new release output directory to rebuild it for PEFT."
+                    )
             logger.info("Reusing built release artifact.")
 
         # A completed manifest is a local receipt. The canonical URL can be

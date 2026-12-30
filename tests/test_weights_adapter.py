@@ -70,3 +70,74 @@ class AdapterBuildTests(unittest.TestCase):
                             base_model="Qwen/Qwen3.5-4B", adapter_path=adapter, output_path=output
                         )
                     self.assertFalse(output.exists())
+
+    def test_qwen4_exports_fused_peft_factors_with_the_original_expert_deltas(self):
+        import torch
+        from safetensors.torch import load_file
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base, adapter, output = root / "base", root / "adapter", root / "output"
+            base.mkdir()
+            (base / "config.json").write_text(json.dumps({
+                "model_type": "qwen4_moe",
+                "text_config": {"num_experts": 3, "hidden_size": 5, "moe_intermediate_size": 2, "num_hidden_layers": 1},
+            }))
+            parent = "model.language_model.layers.0.mlp.experts"
+            source = f"base_model.model.{parent}"
+            gate_a = torch.arange(1, 6).reshape(1, 1, 5).float()
+            gate_b = torch.arange(1, 7).reshape(3, 2, 1).float()
+            up_a = torch.arange(1, 11).reshape(1, 2, 5).float()
+            up_b = torch.arange(1, 13).reshape(3, 2, 2).float()
+            down_a = torch.arange(1, 13).reshape(3, 2, 2).float()
+            down_b = torch.arange(1, 11).reshape(1, 5, 2).float()
+            write_adapter(adapter, {
+                f"{source}.w1.lora_A.weight": gate_a,
+                f"{source}.w1.lora_B.weight": gate_b,
+                f"{source}.w2.lora_A.weight": down_a,
+                f"{source}.w2.lora_B.weight": down_b,
+                f"{source}.w3.lora_A.weight": up_a,
+                f"{source}.w3.lora_B.weight": up_b,
+            }, model="Qwen/Qwen4-35B-A3B")
+            config_path = adapter / "adapter_config.json"
+            config = json.loads(config_path.read_text())
+            config.update(
+                trio_moe_format="vllm_shared_outer_v1", target_modules=[f"{parent}.w{i}" for i in (1, 2, 3)],
+                rank_pattern={f"{parent}.w1": 1}, alpha_pattern={f"{parent}.w1": 3},
+            )
+            config_path.write_text(json.dumps(config))
+            with patch.object(weights_adapter, "resolve_huggingface_model", return_value=base) as resolve:
+                converted = weights_adapter.build_lora_adapter(
+                    base_model="Qwen/Qwen4-35B-A3B", adapter_path=adapter, output_path=output,
+                )
+            resolve.assert_called_once_with("Qwen/Qwen4-35B-A3B", config_only=True)
+            settings = json.loads((converted / "adapter_config.json").read_text())
+            self.assertEqual(settings["target_modules"], [])
+            self.assertEqual(settings["target_parameters"], [f"{parent}.down_proj", f"{parent}.gate_up_proj"])
+            self.assertNotIn("trio_moe_format", settings)
+            tensors = load_file(str(converted / "adapter_model.safetensors"))
+            self.assertEqual(len(tensors), 4)
+
+            # Decode PEFT's published tensor layout and check every expert.
+            for name, prefix, expected in (
+                ("gate_up_proj", f"{source}.base_layer", torch.cat((gate_b @ gate_a * 3, up_b @ up_a * 2), dim=1)),
+                ("down_proj", source, down_b @ down_a * 2),
+            ):
+                key = f"{parent}.{name}"
+                rank = settings["rank_pattern"][key]
+                scale = settings["alpha_pattern"][key] / rank
+                a = tensors[f"{prefix}.lora_A.weight"].reshape(3, rank, -1)
+                b = tensors[f"{prefix}.lora_B.weight"].reshape(-1, rank, 3).permute(2, 0, 1)
+                torch.testing.assert_close((b @ a) * scale, expected, rtol=0, atol=0)
+
+            config["trio_moe_format"] = "unknown"
+            config_path.write_text(json.dumps(config))
+            unsupported = root / "unsupported"
+            with (
+                patch.object(weights_adapter, "resolve_huggingface_model", return_value=base),
+                self.assertRaisesRegex(WeightsBuildError, "Unsupported PyTRIO Qwen4 expert adapter layout"),
+            ):
+                weights_adapter.build_lora_adapter(
+                    base_model="Qwen/Qwen4-35B-A3B", adapter_path=adapter, output_path=unsupported,
+                )
+            self.assertFalse(unsupported.exists())

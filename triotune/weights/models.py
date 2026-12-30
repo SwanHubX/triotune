@@ -49,13 +49,21 @@ def _base_model_reference(base_model: str) -> tuple[str, bool]:
     return spec.hub_id, False
 
 
-def resolve_huggingface_model(base_model: str, *, token: str | None = None) -> Path:
+def resolve_huggingface_model(
+    base_model: str, *, token: str | None = None, config_only: bool = False,
+) -> Path:
     """Resolve a local directory or snapshot from the Hugging Face Hub."""
 
     model_ref, is_local = _base_model_reference(base_model)
     if is_local:
         return Path(model_ref)
     try:
+        if config_only:
+            # Adapter export needs the architecture config, never the base
+            # weight shards. In particular, avoid downloading a full MoE.
+            from huggingface_hub import hf_hub_download
+
+            return Path(hf_hub_download(repo_id=model_ref, filename="config.json", token=token)).parent
         from huggingface_hub import snapshot_download
         from huggingface_hub.utils import tqdm
 

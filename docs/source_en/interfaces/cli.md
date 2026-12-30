@@ -390,7 +390,21 @@ uv run --extra weights triotune weights publish --hub modelscope \
 
 Merge uses Hugging Face as the default base source. Adapter conversion uses the Python API's Hugging Face base resolver. Install `triotune[weights]` to use the model preparation dependencies.
 
-For a PyTRIO Qwen4-35B-A3B checkpoint, use `--merge-strategy auto` (the default) or `shard`. These strategies apply the expert deltas directly to the base safetensors shards in both `weights merge` and `weights release --artifact merged`.
+PyTRIO Qwen4-35B-A3B checkpoints use a shard-based merge by default. You can also select it with `--merge-strategy shard`. The `full` strategy in `weights merge` and `weights release --artifact merged` requires a Transformers runtime that supports `qwen4_moe`. Both merge strategies save Qwen3.5-4B's updated output head as a separate weight.
+
+`weights adapter` and `weights release --artifact adapter` convert Qwen4 expert LoRA weights to PEFT `target_parameters`. Export reads only the base configuration. Load the exported adapter with PEFT 0.22 and a Transformers runtime that supports `qwen4_moe`, such as 5.27.1.
+
+```bash
+QWEN4_ADAPTER="$(uv run --extra weights triotune weights download \
+  --checkpoint-id ckpt_qwen4_example --output-dir ./checkpoints)"
+
+uv run --extra weights triotune weights adapter --base-model Qwen/Qwen4-35B-A3B \
+  --adapter-path "$QWEN4_ADAPTER" --output-path ./qwen4-peft
+
+uv run --extra weights --with 'transformers==5.27.1' triotune weights merge \
+  --base-model Qwen/Qwen4-35B-A3B --adapter-path "$QWEN4_ADAPTER" \
+  --merge-strategy full --output-path ./qwen4-merged
+```
 
 Configure `PYTRIO_API_KEY` for downloads. For publishing, use `HF_TOKEN` for Hugging Face or `MODELSCOPE_API_TOKEN` for ModelScope. Replace `namespace` with an account or organization where you have write access. Publish defaults to a private repository. Use `--public` to select public visibility and `--model-card PATH` to supply JSON or YAML metadata with a `base_model` field. The command prints the repository URL.
 

@@ -219,6 +219,22 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(self._release(artifact="adapter", hub="modelscope"), result)
         self.assertEqual(self.calls.mock_calls, [])
 
+    def test_adapter_retry_refuses_a_legacy_expert_export(self):
+        def build_legacy(**kwargs):
+            path = self._build_adapter_fixture(**kwargs)
+            (path / "adapter_config.json").write_text('{"trio_moe_format":"vllm_shared_outer_v1"}')
+            return path
+
+        self.calls.build_lora_adapter.side_effect = build_legacy
+        self.calls.publish_to_hf_hub.side_effect = RuntimeError("upload failed")
+        with self.assertRaises(WeightsPublishError):
+            self._release(artifact="adapter")
+
+        self.calls.reset_mock()
+        with self.assertRaisesRegex(WeightsBuildError, "older PyTRIO expert adapter"):
+            self._release(artifact="adapter")
+        self.assertEqual(self.calls.mock_calls, [])
+
     def test_accepts_a_local_base_directory(self):
         base = self.root.parent / "base"
         base.mkdir()

@@ -236,7 +236,6 @@ class MergeApiTests(unittest.TestCase):
                 ("w1", torch.ones((2, 2, 2)), "shard", "expert LoRA shapes"),
                 ("w1", torch.ones((1, 2, 2)), "auto", "expert LoRA shapes"),
                 ("w2", torch.ones((3, 3, 2)), "shard", "No Qwen4 expert tensor"),
-                ("w1", torch.ones((3, 2, 2)), "full", "requires merge_strategy"),
             ):
                 with self.subTest(projection=projection, shape=tuple(b.shape), strategy=strategy):
                     write_adapter(adapter, {
@@ -246,6 +245,13 @@ class MergeApiTests(unittest.TestCase):
                     with self.assertRaisesRegex(WeightsBuildError, message):
                         self._run_merge(base, adapter, output, strategy=strategy)
                     self.assertEqual(set(root.iterdir()), {base, adapter})
+
+            transformers = ModuleType("transformers")
+            transformers.CONFIG_MAPPING = {}
+            with patch.dict("sys.modules", {"transformers": transformers}):
+                with self.assertRaisesRegex(WeightsBuildError, "runtime with qwen4_moe support"):
+                    self._run_merge(base, adapter, output, strategy="full")
+            self.assertFalse(output.exists())
 
     def test_full_strategy_writes_one_unindexed_safe_tensor_file(self):
         import torch
@@ -286,6 +292,50 @@ class MergeApiTests(unittest.TestCase):
                 self._run_merge(base, adapter, output, strategy="full")
             self.assertEqual([path.name for path in output.glob("model*.safetensors")], ["model.safetensors"])
             self.assertEqual(parameter[0, 0].item(), 4)
+
+    def test_qwen35_full_merge_keeps_original_input_embedding(self):
+        import torch
+        from safetensors.torch import load_file, save_file
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            base, adapter, output = root / "base", root / "adapter", root / "merged"
+            base.mkdir()
+            data = torch.tensor([[1., 2.], [3., 4.]])
+            embedding = "model.language_model.embed_tokens.weight"
+            (base / "config.json").write_text('{"model_type":"qwen3_5","tie_word_embeddings":true}')
+            save_file({embedding: data}, str(base / "model.safetensors"))
+            write_adapter(adapter, {
+                "base_model.model.lm_head.lora_A.weight": torch.eye(2),
+                "base_model.model.lm_head.lora_B.weight": torch.eye(2),
+            })
+            tied = torch.nn.Parameter(data.clone())
+            text_config = SimpleNamespace(tie_word_embeddings=True)
+
+            class TinyModel(torch.nn.Module):
+                def __init__(self):
+                    super().__init__()
+                    self.lm_head = torch.nn.Linear(2, 2, bias=False)
+                    self.lm_head.weight = tied
+                    self.config = SimpleNamespace(
+                        tie_word_embeddings=True, get_text_config=lambda: text_config,
+                    )
+
+                def get_output_embeddings(self):
+                    return self.lm_head
+
+                def save_pretrained(self, directory, *, safe_serialization):
+                    assert not self.config.tie_word_embeddings and not text_config.tie_word_embeddings
+                    save_file({embedding: tied.detach(), "lm_head.weight": self.lm_head.weight.detach()},
+                              str(Path(directory) / "model.safetensors"))
+
+            transformers = ModuleType("transformers")
+            transformers.AutoModelForImageTextToText = SimpleNamespace(from_pretrained=Mock(return_value=TinyModel()))
+            with patch.dict("sys.modules", {"transformers": transformers}):
+                self._run_merge(base, adapter, output, strategy="full")
+            tensors = load_file(str(output / "model.safetensors"))
+            torch.testing.assert_close(tensors[embedding], data)
+            torch.testing.assert_close(tensors["lm_head.weight"], data + 2 * torch.eye(2))
 
     def test_invalid_adapter_tensors_fail_without_publishing_an_output(self):
         import torch
