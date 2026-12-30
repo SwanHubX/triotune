@@ -37,8 +37,10 @@ class CLIConfigTests(unittest.TestCase):
             recipe = Path(directory) / "auto.yaml"
             recipe.write_text("model: {name: custom/vision-deployment}\ndata: {media: {}}\n", encoding="utf-8")
             stdout = io.StringIO()
+            # PyTRIO 0.2.9 has no image processor method. Install a mock on
+            # every SDK version so this test can assert that preview leaves it unused.
             with patch("pytrio.ServiceClient") as service, \
-                 patch("pytrio.TrainingClient.get_image_processor") as processor, \
+                 patch("pytrio.TrainingClient.get_image_processor", create=True) as processor, \
                  patch("transformers.AutoProcessor.from_pretrained") as loader, \
                  contextlib.redirect_stdout(stdout):
                 self.assertEqual(main(["sft", "--config", str(recipe), "--print-config"]), 0)
@@ -77,7 +79,7 @@ class CLIConfigTests(unittest.TestCase):
                 with self.subTest(command=command), patch("pytrio.ServiceClient") as service, \
                      patch("triotune.cli.sft.SFTTrainer") as trainer, \
                      patch("httpx.Client.request") as http, \
-                     patch("pytrio.TrainingClient.get_image_processor") as processor, \
+                     patch("pytrio.TrainingClient.get_image_processor", create=True) as processor, \
                      contextlib.redirect_stdout(stdout):
                     self.assertEqual(main([*command, "--config", str(recipe_file), "--print-config"]), 0)
                 rendered = yaml.safe_load(stdout.getvalue())

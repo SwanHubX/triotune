@@ -14,6 +14,7 @@ Add `--help` to a command to see the options available in your installed version
 - triotune agent probe – Inspect the tokenizer and chat template or run a live Agent workflow probe.
 - triotune eval – Evaluate text generation results or Agent episodes scored by the workflow.
 - triotune infer – Generate text or run unscored Agent episodes.
+- triotune weights – Download, merge, convert, and publish model weights.
 
 ## Contents
 
@@ -25,6 +26,7 @@ Add `--help` to a command to see the options available in your installed version
 - [Tokenizer and workflow probe](#agent-probe-tokenizer-and-workflow-diagnostics)
 - [Inference](#infer-text-generation-and-unscored-agent-runs)
 - [Evaluation](#eval-text-and-agent-evaluation)
+- [Model weights](#model-weights)
 - [Data and output notes](#data-checkpoints-and-output-notes)
 - [Related guides](#related-documentation)
 
@@ -370,6 +372,52 @@ Eval supports the policy, dataset, sampling, and Agent options described for inf
 | --output-dir | Run directory, default output/eval. Contains predictions, metrics, effective configuration, and completed/failed status. |
 
 Agent evaluation requires a workflow scorer/verifier and reports task/episode success, pass@k, system failures, and tool errors. Agent pass_k cannot exceed episodes_per_task. Eval creates a sampling client without an optimizer; failed runs are not marked completed.
+
+## Model weights
+
+`triotune weights download` writes download progress and local reuse messages to stderr and the actual extracted adapter path to stdout. Capture the path with `$(...)` and pass it to `--adapter-path`. To keep the archive, add `--archive-only`. Downloads reuse a valid local archive by default. Use `--resume` to resume a transfer or `--overwrite` to download again and replace existing output. PyTRIO 0.2.11 and newer report resume progress.
+
+```bash
+ADAPTER="$(uv run --extra weights triotune weights download \
+  --checkpoint-id ckpt_example --output-dir ./checkpoints)"
+uv run --extra weights triotune weights merge --base-model Qwen/Qwen3.5-4B --base-source modelscope \
+  --adapter-path "$ADAPTER" --output-path ./merged
+uv run --extra weights triotune weights adapter --base-model Qwen/Qwen3.5-4B \
+  --adapter-path "$ADAPTER" --output-path ./peft
+uv run --extra weights triotune weights publish --hub modelscope \
+  --model-path ./merged --repo-id namespace/my-model
+```
+
+Merge uses Hugging Face as the default base source. Adapter conversion uses the Python API's Hugging Face base resolver. Install `triotune[weights]` to use the model preparation dependencies.
+
+PyTRIO Qwen4-35B-A3B checkpoints use a shard-based merge by default. You can also select it with `--merge-strategy shard`. The `full` strategy in `weights merge` and `weights release --artifact merged` requires a Transformers runtime that supports `qwen4_moe`. Both merge strategies save Qwen3.5-4B's updated output head as a separate weight.
+
+`weights adapter` and `weights release --artifact adapter` convert Qwen4 expert LoRA weights to PEFT `target_parameters`. Export reads only the base configuration. Load the exported adapter with PEFT 0.22 and a Transformers runtime that supports `qwen4_moe`, such as 5.27.1.
+
+```bash
+QWEN4_ADAPTER="$(uv run --extra weights triotune weights download \
+  --checkpoint-id ckpt_qwen4_example --output-dir ./checkpoints)"
+
+uv run --extra weights triotune weights adapter --base-model Qwen/Qwen4-35B-A3B \
+  --adapter-path "$QWEN4_ADAPTER" --output-path ./qwen4-peft
+
+uv run --extra weights --with 'transformers==5.27.1' triotune weights merge \
+  --base-model Qwen/Qwen4-35B-A3B --adapter-path "$QWEN4_ADAPTER" \
+  --merge-strategy full --output-path ./qwen4-merged
+```
+
+Configure `PYTRIO_API_KEY` for downloads. For publishing, use `HF_TOKEN` for Hugging Face or `MODELSCOPE_API_TOKEN` for ModelScope. Replace `namespace` with an account or organization where you have write access. Publish defaults to a private repository. Use `--public` to select public visibility and `--model-card PATH` to supply JSON or YAML metadata with a `base_model` field. The command prints the repository URL.
+
+### Release a checkpoint
+
+```bash
+uv run --extra weights triotune weights release \
+  --checkpoint-id ckpt_example --base-model Qwen/Qwen3.5-4B \
+  --artifact merged --base-source modelscope --dtype bfloat16 --merge-strategy auto \
+  --hub huggingface --repo-id namespace/my-model --output-dir ./release
+```
+
+To publish a PEFT adapter, use `--artifact adapter` and omit `--base-source`, `--dtype`, and `--merge-strategy`. The default base source for merged models is Hugging Face. The command reports download, build, and upload stages on stderr. PyTRIO 0.2.11 and newer also report bytes downloaded. The command prints the checkpoint ID, local artifact path, Hub, repository ID, and URL on stdout. If the upload fails, the command reports the retained artifact path. Retry with the same arguments and output directory to reuse completed stages after validation.
 
 ## Data, checkpoints, and output notes
 
