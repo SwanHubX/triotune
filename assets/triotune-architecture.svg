@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 868" width="1440" height="868" role="img" aria-labelledby="triotune-architecture-title triotune-architecture-desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 748" width="1440" height="748" role="img" aria-labelledby="triotune-architecture-title triotune-architecture-desc">
   <title id="triotune-architecture-title">Triotune workflow</title>
-  <desc id="triotune-architecture-desc">One training round. Prepared data enters the Triotune trainer, which supports SFT, DPO, the PPO family, OPD, and AgentRL. The trainer builds algorithm-specific targets and sends loss inputs to PyTRIO, where SamplingClient, Model scoring, and TrainingClient execute remotely with a fixed policy snapshot. The optimizer updates the policy and exports a new sampler snapshot, which refreshes the trainer. An optional bottom panel shows bounded prefetch overlapping collection of batch B with the optimization of batch A while updates stay ordered.</desc>
+  <desc id="triotune-architecture-desc">One training round. Prepared data enters the Triotune trainer, which supports SFT, DPO, OPD / OPSD, PPO-series RL, and AgentRL. The trainer picks a recipe and sends loss inputs to PyTRIO, where SamplingClient, Model scoring, and TrainingClient execute remotely with a fixed policy snapshot. The result is a training checkpoint holding training state and sampler weights, which can be used for inference and evaluation, shown in the panel above the result card. An optional bottom panel shows bounded prefetch overlapping collection of batch B with the optimization of batch A while updates stay ordered.</desc>
 
   <defs>
     <filter id="cardShadow" x="-20%" y="-20%" width="140%" height="160%">
@@ -21,18 +21,22 @@
       .eyebrow-muted { font-size: 11px; font-weight: 700; letter-spacing: 1.5px; fill: #8A929C; }
       .title { font-size: 42px; font-weight: 700; letter-spacing: -1.2px; }
       .subtitle { font-size: 17.5px; fill: #5F6B76; }
-      .chip-text { font-size: 13.5px; font-weight: 600; fill: #4D5661; }
+      .infer-kicker { font-size: 11px; font-weight: 700; letter-spacing: 1.5px; fill: #B4513D; }
+      .infer-title { font-size: 22px; font-weight: 600; letter-spacing: -0.3px; fill: #24262B; }
+      .infer-body { font-size: 14.5px; fill: #5D6772; }
+      .infer-arrow { fill: none; stroke: #E26952; stroke-width: 2.2; stroke-dasharray: 2 7; stroke-linecap: round; marker-end: url(#arrow-coral); }
       .kicker { font-size: 14px; font-weight: 700; letter-spacing: 1.4px; fill: #6B7581; }
       .kicker-blue { font-size: 14px; font-weight: 700; letter-spacing: 1.5px; fill: #3E5C76; }
+      .kicker-coral { font-size: 14px; font-weight: 700; letter-spacing: 1.4px; fill: #B4513D; }
       .card-title { font-size: 23px; font-weight: 600; letter-spacing: -0.3px; }
       .body { font-size: 15.2px; fill: #5D6772; }
-      .target-line { font-size: 14.8px; fill: #5D6772; }
+      .algo-group { font-size: 13.8px; font-weight: 600; fill: #24384C; }
+      .algo-members { font-size: 12px; fill: #6D7B8A; }
       .caption { font-size: 11.5px; font-weight: 700; letter-spacing: 1.2px; fill: #998D82; }
       .caption-blue { font-size: 15px; font-weight: 600; fill: #3E5C76; }
+      .caption-coral { font-size: 15px; font-weight: 600; fill: #B4513D; }
       .arrow { fill: none; stroke: #2F3742; stroke-width: 2.3; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrow); }
       .arrow-label { font-size: 13px; font-weight: 500; fill: #7B858F; text-anchor: middle; }
-      .loop { fill: none; stroke: #E26952; stroke-width: 2.4; stroke-dasharray: 2 8; stroke-linecap: round; stroke-linejoin: round; marker-end: url(#arrow-coral); }
-      .loop-label { font-size: 18px; font-weight: 600; fill: #B4513D; text-anchor: middle; }
       .circle-eyebrow { font-size: 10.5px; font-weight: 700; letter-spacing: 1.8px; fill: #FFB4A5; text-anchor: middle; }
       .circle-title { font-size: 30px; font-weight: 700; letter-spacing: -0.5px; fill: #FFFFFF; text-anchor: middle; }
       .circle-caption { font-size: 13.5px; fill: #D7DEE6; text-anchor: middle; }
@@ -53,7 +57,7 @@
   </defs>
 
   <!-- Canvas -->
-  <rect width="1440" height="868" fill="#FAF9F6"/>
+  <rect width="1440" height="748" fill="#FAF9F6"/>
 
   <!-- Header -->
   <g id="header">
@@ -61,18 +65,13 @@
     <text class="title" x="48" y="112">Triotune workflow</text>
     <text class="subtitle" x="48" y="148">Triotune owns the recipe and orchestration. PyTRIO runs the models.</text>
 
-    <text class="eyebrow-muted" x="1392" y="56" text-anchor="end">SUPPORTED RECIPES</text>
-    <g id="recipe-chips">
-      <rect x="1038" y="78" width="58" height="32" rx="16" fill="#F1EDE6"/>
-      <text class="chip-text" x="1067" y="99" text-anchor="middle">SFT</text>
-      <rect x="1104" y="78" width="60" height="32" rx="16" fill="#F1EDE6"/>
-      <text class="chip-text" x="1134" y="99" text-anchor="middle">DPO</text>
-      <rect x="1172" y="78" width="58" height="32" rx="16" fill="#F1EDE6"/>
-      <text class="chip-text" x="1201" y="99" text-anchor="middle">PPO</text>
-      <rect x="1238" y="78" width="60" height="32" rx="16" fill="#F1EDE6"/>
-      <text class="chip-text" x="1268" y="99" text-anchor="middle">OPD</text>
-      <rect x="1306" y="78" width="86" height="32" rx="16" fill="#F1EDE6"/>
-      <text class="chip-text" x="1349" y="99" text-anchor="middle">AgentRL</text>
+    <!-- Inference destination: checkpoint exported for inference / evaluation -->
+    <g id="inference-card">
+      <rect x="1016" y="46" width="376" height="134" rx="16" fill="#FBEFE9" stroke="#E7B7A7" stroke-width="1.2"/>
+      <text class="infer-kicker" x="1042" y="78">INFERENCE</text>
+      <text class="infer-title" x="1042" y="110">Inference &amp; eval</text>
+      <text class="infer-body" x="1042" y="139">generate · benchmark · serve</text>
+      <text class="infer-body" x="1042" y="160">from the exported checkpoint</text>
     </g>
   </g>
 
@@ -101,17 +100,19 @@
     <text class="circle-caption" x="400" y="364">Triotune loop</text>
   </g>
 
-  <!-- 3. Algorithm targets -->
-  <g id="targets">
+  <!-- 3. Triotune supported algorithms -->
+  <g id="supported-algorithms">
     <rect x="542" y="212" width="246" height="232" rx="18" fill="#FFFFFF" stroke="#E8E3DA" stroke-width="1.5" filter="url(#cardShadow)"/>
     <rect x="542" y="230" width="6" height="196" rx="3" fill="#F4735B"/>
-    <text class="kicker" x="570" y="250">ALGORITHM TARGETS</text>
-    <text class="card-title" x="570" y="295">Aligned targets</text>
-    <text class="target-line" x="570" y="324">SFT labels + masks</text>
-    <text class="target-line" x="570" y="348.5">RLHF preference pairs</text>
-    <text class="target-line" x="570" y="373">RLVR rewards + advantages</text>
-    <text class="target-line" x="570" y="397.5">Distillation teacher signals</text>
-    <text class="target-line" x="570" y="422">Agentic RL episode rewards</text>
+    <text class="kicker-coral" x="570" y="244">TRIOTUNE</text>
+    <text class="card-title" x="570" y="276" style="font-size:20px">Supported algorithms</text>
+    <text class="algo-group" x="570" y="302">Fine-tuning &amp; distillation</text>
+    <text class="algo-members" x="570" y="321">SFT · DPO · OPD / OPSD</text>
+    <text class="algo-group" x="570" y="348">PPO series</text>
+    <text class="algo-members" x="570" y="366">PPO · GRPO · GSPO · CISPO</text>
+    <text class="algo-members" x="570" y="382">DAPO · Dr.GRPO · RLOO · …</text>
+    <text class="algo-group" x="570" y="409">Agentic RL</text>
+    <text class="algo-members" x="570" y="427">AgentRL · GiGPO</text>
   </g>
 
   <!-- 4. PyTRIO container -->
@@ -141,16 +142,16 @@
     </g>
   </g>
 
-  <!-- 5. Updated policy -->
-  <g id="updated-policy">
+  <!-- 5. Result checkpoint -->
+  <g id="result">
     <rect x="1236" y="212" width="156" height="232" rx="18" fill="#FFFFFF" stroke="#D8E1EA" stroke-width="1.5" filter="url(#cardShadow)"/>
     <rect x="1236" y="230" width="6" height="196" rx="3" fill="#3E5C76"/>
     <text class="kicker-blue" x="1262" y="250" style="font-size:13px;letter-spacing:1.4px">RESULT</text>
-    <text class="card-title" x="1262" y="301" style="font-size:22.5px">Updated</text>
-    <text class="card-title" x="1262" y="327" style="font-size:22.5px">policy</text>
-    <text class="body" x="1262" y="359" style="font-size:13.8px">checkpoint +</text>
-    <text class="body" x="1262" y="379" style="font-size:13.8px">sampler export</text>
-    <text class="caption-blue" x="1262" y="416">new snapshot</text>
+    <text class="card-title" x="1262" y="301" style="font-size:22.5px">Training</text>
+    <text class="card-title" x="1262" y="327" style="font-size:22.5px">checkpoint</text>
+    <text class="body" x="1262" y="359" style="font-size:13.5px">training state</text>
+    <text class="body" x="1262" y="379" style="font-size:13.5px">+ sampler weights</text>
+    <text class="caption-coral" x="1262" y="416">resume or infer</text>
   </g>
 
   <!-- Forward flow: one horizontal line, no crossing edges. -->
@@ -159,7 +160,7 @@
     <text class="arrow-label" x="284" y="315">rows</text>
 
     <path class="arrow" d="M487 328 H536"/>
-    <text class="arrow-label" x="511" y="315">batch</text>
+    <text class="arrow-label" x="511" y="315">recipe</text>
 
     <path class="arrow" d="M789 328 H839"/>
     <text class="arrow-label" x="814" y="315">inputs</text>
@@ -168,43 +169,42 @@
     <text class="arrow-label" x="1208" y="315">step</text>
   </g>
 
-  <!-- Snapshot refresh: one return path below the main row. -->
-  <g id="snapshot-loop">
-    <path class="loop" d="M1314 446 V532 Q1314 560 1286 560 H428 Q400 560 400 532 V421"/>
-    <text class="loop-label" x="852" y="541">export snapshot &amp; refresh sampler</text>
+  <!-- Result outputs: checkpoint goes up to inference / eval. -->
+  <g id="result-paths">
+    <path class="infer-arrow" d="M1314 212 V181"/>
   </g>
 
   <!-- Optional overlap inset -->
   <g id="overlap-inset">
-    <rect x="48" y="620" width="1344" height="190" rx="18" fill="#F4F1EB"/>
+    <rect x="48" y="492" width="1344" height="190" rx="18" fill="#F4F1EB"/>
 
-    <text class="inset-kicker" x="78" y="653">OPTIONAL OVERLAP</text>
-    <text class="inset-title" x="78" y="694">Asynchronous RL Training</text>
-    <text class="inset-body" x="78" y="729">Bounded prefetch overlaps the next rollout with the current</text>
-    <text class="inset-body" x="78" y="754">update. Snapshots stay fixed; updates stay ordered.</text>
+    <text class="inset-kicker" x="78" y="525">OPTIONAL OVERLAP</text>
+    <text class="inset-title" x="78" y="566">Asynchronous RL Training</text>
+    <text class="inset-body" x="78" y="601">Bounded prefetch overlaps the next rollout with the current</text>
+    <text class="inset-body" x="78" y="626">update. Snapshots stay fixed; updates stay ordered.</text>
 
     <!-- Dark red outline frames the overlap window; interior color is unchanged. -->
-    <rect x="850" y="639" width="154" height="122" rx="14" fill="#FBF0EA" stroke="#9B3B2E" stroke-width="1.8"/>
+    <rect x="850" y="511" width="154" height="122" rx="14" fill="#FBF0EA" stroke="#9B3B2E" stroke-width="1.8"/>
 
-    <text class="row-label" x="680" y="672">COLLECT</text>
-    <text class="row-label" x="680" y="738">OPTIMIZE</text>
+    <text class="row-label" x="680" y="544">COLLECT</text>
+    <text class="row-label" x="680" y="610">OPTIMIZE</text>
 
-    <rect class="bar-collect" x="704" y="648" width="142" height="38" rx="10"/>
-    <text class="bar-text-collect" x="775" y="672">Collect A</text>
+    <rect class="bar-collect" x="704" y="520" width="142" height="38" rx="10"/>
+    <text class="bar-text-collect" x="775" y="544">Collect A</text>
 
-    <rect class="bar-collect" x="856" y="648" width="142" height="38" rx="10" stroke-dasharray="5 4"/>
-    <text class="bar-text-collect" x="927" y="672">Prefetch B</text>
+    <rect class="bar-collect" x="856" y="520" width="142" height="38" rx="10" stroke-dasharray="5 4"/>
+    <text class="bar-text-collect" x="927" y="544">Prefetch B</text>
 
-    <rect class="bar-update" x="856" y="714" width="142" height="38" rx="10"/>
-    <text class="bar-text-update" x="927" y="738">Update A</text>
+    <rect class="bar-update" x="856" y="586" width="142" height="38" rx="10"/>
+    <text class="bar-text-update" x="927" y="610">Update A</text>
 
-    <rect class="bar-update" x="1008" y="714" width="142" height="38" rx="10"/>
-    <text class="bar-text-update" x="1079" y="738">Update B</text>
+    <rect class="bar-update" x="1008" y="586" width="142" height="38" rx="10"/>
+    <text class="bar-text-update" x="1079" y="610">Update B</text>
 
-    <text class="note-strong" x="1180" y="671">Prefetch B overlaps</text>
-    <text class="note-strong" x="1180" y="695">the update of A.</text>
-    <text class="note-cool" x="1180" y="739">Updates stay ordered.</text>
+    <text class="note-strong" x="1180" y="543">Prefetch B overlaps</text>
+    <text class="note-strong" x="1180" y="567">the update of A.</text>
+    <text class="note-cool" x="1180" y="611">Updates stay ordered.</text>
   </g>
 
-  <text class="footnote" x="48" y="844">Each run records config, metrics, trajectories, and remote checkpoint / sampler URIs.</text>
+  <text class="footnote" x="48" y="716">Each run records config, metrics, trajectories, and remote checkpoint / sampler URIs.</text>
 </svg>
