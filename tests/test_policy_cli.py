@@ -240,11 +240,49 @@ class ProbeConfigTests(unittest.TestCase):
             workflow.assert_not_called()
             client.assert_not_called()
 
+    def test_probe_renderer_overrides_settings_offline_and_live(self):
+        args = ("agent", "probe", "--base-model", "test", "--print-config")
+        for extra in ((), ("--live", "true", "--dataset", "demo/tasks", "--workflow", "demo:workflow")):
+            status, output, error = invoke(
+                *args, *extra, "--set", "agent.renderer=token_append", "--renderer", "chat_template",
+            )
+            self.assertEqual(status, 0, error)
+            self.assertEqual(yaml.safe_load(output)["agent"]["renderer"], "chat_template")
+        self.assertEqual(invoke(*args, "--renderer", "invalid")[0], 2)
+
     def test_live_probe_requires_tasks_and_caps_limit(self):
         for args in (("--live", "true"), ("--live", "true", "--limit", "11")):
             code, _, error = invoke("agent", "probe", "--base-model", "test", *args)
             self.assertEqual(code, 1)
             self.assertTrue("requires --dataset" in error or "at most" in error)
+
+    def test_live_probe_collects_dataset_tasks_with_each_renderer(self):
+        import json
+        from agent_test_support import AgentTokenizer
+        from test_policy_runtime import Service
+
+        tokenizer = AgentTokenizer()
+        tokenizer.eos_token_id = 1
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory, "tasks.jsonl")
+            source.write_text('{"task_id":"task-1","messages":[{"role":"user","content":"do work"}]}\n')
+            for renderer in ("token_append", "chat_template"):
+                service = Service()
+                service.sampler.get_tokenizer = lambda: tokenizer
+                sequence = service.sampler.sample_async.return_value.sequences[0]
+                sequence.tokens = tokenizer.encode('{"final":"42"}')
+                sequence.logprobs = [-0.1] * len(sequence.tokens)
+                with self.subTest(renderer=renderer), patch("pytrio.ServiceClient", return_value=service):
+                    status, output, error = invoke(
+                        "agent", "probe", "--base-model", "base", "--live", "true",
+                        "--workflow", "test_policy_cli:agent_workflow_factory",
+                        "--dataset", str(source), "--renderer", renderer,
+                    )
+                    self.assertEqual(status, 0, error)
+                    report = json.loads(output)
+                    self.assertEqual(report["failures"], 0)
+                    self.assertEqual(report["episodes"][0]["task_id"], "task-1")
+                    self.assertEqual(report["episodes"][0]["status"], "completed")
 
 
 class _Tokenizer:

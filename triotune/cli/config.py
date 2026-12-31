@@ -66,6 +66,50 @@ def _positive_int(value: str) -> int:
     return parsed
 
 
+REPORTING_OPTION_ROUTES = {
+    name: ("reporting", name)
+    for name in ("project", "workspace", "tags", "log_dir", "logging_steps")
+}
+
+
+def add_reporting_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--project", default=argparse.SUPPRESS, help="Experiment project name.")
+    parser.add_argument("--workspace", default=argparse.SUPPRESS, help="SwanLab workspace or W&B entity.")
+    parser.add_argument(
+        "--tag", dest="tags", action="append", default=argparse.SUPPRESS, metavar="TAG",
+        help="Repeat to supply an ordered list of tags in place of the configured list.",
+    )
+    parser.add_argument("--log-dir", default=argparse.SUPPRESS)
+    parser.add_argument("--logging-steps", type=int, default=argparse.SUPPRESS)
+
+
+def add_dataset_role_arguments(parser: argparse.ArgumentParser, *, train_split_flag: str) -> None:
+    parser.add_argument(
+        train_split_flag, dest="train_dataset_split",
+        default=argparse.SUPPRESS,
+        help="Override the split for all training sources.",
+    )
+    parser.add_argument(
+        "--valid-dataset-split",
+        default=argparse.SUPPRESS,
+        help="Override the split for all validation sources.",
+    )
+    parser.add_argument(
+        "--train-shuffle",
+        dest="train_dataset_shuffle",
+        type=_boolean,
+        metavar="{true,false}",
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--valid-shuffle",
+        dest="valid_dataset_shuffle",
+        type=_boolean,
+        metavar="{true,false}",
+        default=argparse.SUPPRESS,
+    )
+
+
 SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     **PYTRIO_OPTION_ROUTES,
     "base_model": ("model", "name"),
@@ -120,8 +164,7 @@ SFT_OPTION_ROUTES: dict[str, tuple[str, ...]] = {
     "description": ("checkpoint", "description"),
     "report_to": ("reporting", "report_to"),
     "run_name": ("reporting", "run_name"),
-    "log_dir": ("reporting", "log_dir"),
-    "logging_steps": ("reporting", "logging_steps"),
+    **REPORTING_OPTION_ROUTES,
     "record_histograms": ("reporting", "record_histograms"),
     "output_dir": ("output", "output_dir"),
 }
@@ -356,6 +399,48 @@ def load_sft_settings(path: Path) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def apply_dataset_role_overrides(settings: dict[str, Any], namespace: argparse.Namespace) -> None:
+    """Apply split and shuffle to each source after merging file and command-line datasets."""
+    data = settings.get("data")
+    for role, overrides in _DATASET_ROLE_OVERRIDES.items():
+        selected = {
+            field_name: getattr(namespace, option)
+            for option, field_name in overrides.items()
+            if hasattr(namespace, option)
+        }
+        if not selected:
+            continue
+        if not isinstance(data, dict) or not data.get(role):
+            if isinstance(settings.get(role), dict):
+                settings[role].update(selected)
+                continue
+            raise ValueError(f"Split and shuffle overrides require at least one --{role.replace('_', '-')} source.")
+        entries = data[role]
+        if isinstance(entries, (str, Mapping)):
+            entries = [entries]
+        normalized = []
+        for entry in entries:
+            item = {"source": entry} if isinstance(entry, str) else dict(entry)
+            item.update(selected)
+            normalized.append(item)
+        data[role] = normalized
+
+
+def set_training_option(settings: dict[str, Any], route: tuple[str, ...], value: Any) -> None:
+    """Keep legacy flat trainer inputs from overriding an explicit option."""
+    if route[0] == "reporting":
+        settings.pop(route[1], None)
+        if route[1] == "logging_steps":
+            settings.pop("logging_step", None)
+            if isinstance(settings.get("reporting"), dict):
+                settings["reporting"].pop("logging_step", None)
+    elif route[0] == "evaluation":
+        settings.pop(f"eval_{route[1]}", None)
+    elif route in {("rollout", "temperature"), ("rollout", "top_p")}:
+        settings.pop(route[1], None)
+    _set_nested(settings, route, value)
+
+
 def resolve_sft_settings(namespace: argparse.Namespace) -> dict[str, Any]:
     """Merge defaults indirectly through ``SFTConfig``, file, then CLI.
 
@@ -372,28 +457,8 @@ def resolve_sft_settings(namespace: argparse.Namespace) -> dict[str, Any]:
     settings = {} if path is None else load_sft_settings(path)
     for option, route in SFT_OPTION_ROUTES.items():
         if hasattr(namespace, option):
-            _set_nested(settings, route, getattr(namespace, option))
-    data = settings.get("data")
-    for role, overrides in _DATASET_ROLE_OVERRIDES.items():
-        selected = {
-            field_name: getattr(namespace, option)
-            for option, field_name in overrides.items()
-            if hasattr(namespace, option)
-        }
-        if not selected:
-            continue
-        if not isinstance(data, dict) or not data.get(role):
-            options = ", ".join(f"--{name.replace('_', '-')}" for name in overrides)
-            raise ValueError(f"{options} require at least one --{role.replace('_', '-')} source.")
-        entries = data[role]
-        if isinstance(entries, (str, Mapping)):
-            entries = [entries]
-        normalized = []
-        for entry in entries:
-            item = {"source": entry} if isinstance(entry, str) else dict(entry)
-            item.update(selected)
-            normalized.append(item)
-        data[role] = normalized
+            set_training_option(settings, route, getattr(namespace, option))
+    apply_dataset_role_overrides(settings, namespace)
     default_model = _nested_value(settings, ("model", "name")) is None
     if default_model:
         _set_nested(settings, ("model", "name"), "Qwen/Qwen3.5-4B")

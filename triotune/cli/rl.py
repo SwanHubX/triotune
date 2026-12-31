@@ -24,6 +24,11 @@ from ..utils.checkpoint import (
 )
 from .config import (
     PYTRIO_OPTION_ROUTES,
+    REPORTING_OPTION_ROUTES,
+    add_dataset_role_arguments,
+    add_reporting_arguments,
+    apply_dataset_role_overrides,
+    set_training_option,
     pytrio_option_help,
     _boolean,
     _config_path,
@@ -51,6 +56,11 @@ TRAIN_OPTIONS = {
     "seed": (int, ("training", "seed")),
     "learning_rate": (float, ("optimizer", "learning_rate")),
     "eval_steps": (int, ("evaluation", "steps")),
+    "eval_before_train": (bool, ("evaluation", "before_train")),
+    "eval_after_train": (bool, ("evaluation", "after_train")),
+    "eval_batch_size": (int, ("evaluation", "batch_size")),
+    "eval_max_batches": (int, ("evaluation", "max_batches")),
+    "split_dataset_ratio": (float, ("data", "split_dataset_ratio")),
     "save_steps": (int, ("checkpoint", "save_every")),
     "sampler_enabled": (bool, ("checkpoint", "sampler", "enabled")),
     "sampler_save_steps": (int, ("checkpoint", "sampler", "save_every")),
@@ -66,6 +76,7 @@ TRAIN_OPTIONS = {
 
 
 PPO_OPTIONS = {
+    "reference_model": (str, ("reference", "name")),
     "num_generations": (int, ("rollout", "num_generations")),
     "max_tokens": (int, ("rollout", "max_tokens")),
     "eps_clip": (float, ("actor", "eps_clip")),
@@ -73,12 +84,19 @@ PPO_OPTIONS = {
     "kl_coef": (float, ("actor", "reference_kl_coef")),
     "critic_enabled": (bool, ("critic", "enabled")),
 }
+TEXT_PPO_OPTIONS = {
+    "reward": (str, ("reward", "factory")),
+    "temperature": (float, ("rollout", "temperature")),
+    "top_p": (float, ("rollout", "top_p")),
+}
 DPO_OPTIONS = {
+    "reference_model": (str, ("reference", "name")),
     "beta": (float, ("objective", "beta")),
     "max_length": (int, ("data", "max_length")),
 }
 OPD_OPTIONS = {
     "teacher_model": (str, ("teacher", "name")),
+    "teacher_model_path": (str, ("teacher", "model_path")),
     "num_generations": (int, ("rollout", "num_generations")),
     "max_completion_length": (int, ("rollout", "max_completion_length")),
     "max_length": (int, ("rollout", "max_length")),
@@ -119,7 +137,7 @@ def _algorithm_options(algorithm, *, agent):
         return OPD_OPTIONS
     if algorithm == "opsd" and not agent:
         return OPSD_OPTIONS
-    return PPO_OPTIONS | ({} if agent else {"reward": (str, ("reward", "factory"))})
+    return PPO_OPTIONS if agent else PPO_OPTIONS | TEXT_PPO_OPTIONS
 
 
 def _settings_file(namespace, *, agent):
@@ -188,8 +206,8 @@ def add_train_parser(actions, handler, *, agent=False, options=None, algorithm="
             )
         else:
             train.add_argument("--" + name.replace("_", "-"), action="append", default=argparse.SUPPRESS)
-    train.add_argument("--dataset-split", default=argparse.SUPPRESS,
-                       help="Split override for all training dataset sources.")
+    add_dataset_role_arguments(train, train_split_flag="--dataset-split")
+    add_reporting_arguments(train)
     for name, (kind, _) in (TRAIN_OPTIONS | _algorithm_options(algorithm, agent=agent) | (options or {})).items():
         arguments = {"type": _boolean, "metavar": "{true,false}"} if kind is bool else {"type": kind}
         if name in PYTRIO_OPTION_ROUTES:
@@ -206,6 +224,8 @@ def add_train_parser(actions, handler, *, agent=False, options=None, algorithm="
                 "Export sampler weights every N updates and at successful completion. "
                 "Use 0 to export only at completion when sampler exports are enabled."
             )
+        elif name in {"temperature", "top_p"} and algorithm in PPOConfig.ALGORITHMS:
+            arguments["help"] = "PPO-family text rollouts require a value of 1.0."
         elif name == "epochs":
             arguments["help"] = "Complete training data passes. Takes precedence over --max-steps."
         train.add_argument("--" + name.replace("_", "-"), default=argparse.SUPPRESS,
@@ -216,32 +236,23 @@ def add_train_parser(actions, handler, *, agent=False, options=None, algorithm="
 def resolve_settings(namespace, *, agent=False, options=None):
     """Apply YAML, repeated --set, then explicit flags."""
     settings = _settings_file(namespace, agent=agent)
-    for override in namespace.set:
-        apply_overrides(settings, [override])
-        key = override.partition("=")[0]
+    apply_overrides(settings, namespace.set)
     algorithm = _selected_algorithm(getattr(namespace, "algorithm", settings.pop("algorithm", "grpo")))
     allowed = (*PPOConfig.ALGORITHMS, "opd") if agent else (*PPOConfig.ALGORITHMS, "dpo", "opd", "opsd")
     if algorithm not in allowed:
         raise ValueError(f"Unsupported training algorithm {algorithm!r}. Choose from {', '.join(allowed)}.")
     extension = "workflow" if agent else "reward"
 
+    for name, route in REPORTING_OPTION_ROUTES.items():
+        if hasattr(namespace, name):
+            set_training_option(settings, route, getattr(namespace, name))
     for name, (_, route) in (TRAIN_OPTIONS | _algorithm_options(algorithm, agent=agent) | (options or {})).items():
         if hasattr(namespace, name):
-            _set_nested(settings, route, getattr(namespace, name))
+            set_training_option(settings, route, getattr(namespace, name))
     for name in DATA_OPTIONS:
         if hasattr(namespace, name):
             _set_nested(settings, ("data", name), getattr(namespace, name))
-    if hasattr(namespace, "dataset_split"):
-        data = settings.setdefault("data", {})
-        entries = data.get("train_dataset")
-        if not entries:
-            raise ValueError("--dataset-split requires at least one train dataset.")
-        if isinstance(entries, (str, Mapping)):
-            entries = [entries]
-        data["train_dataset"] = [
-            ({"source": entry} if isinstance(entry, str) else dict(entry))
-            | {"split": namespace.dataset_split} for entry in entries
-        ]
+    apply_dataset_role_overrides(settings, namespace)
     reporting = settings.get("reporting", {})
     if isinstance(reporting, dict) and reporting.get("report_to") == "none":
         reporting["report_to"] = None

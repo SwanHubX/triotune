@@ -97,6 +97,8 @@ def _sample_value(action, *, algorithm=None):
         return "exact_match"
     if destination == "evaluator_config":
         return "{}"
+    if algorithm in PPOConfig.ALGORITHMS and destination in {"temperature", "top_p"}:
+        return "1.0"
     if destination == "temperature" or destination in {
         "top_p",
         "sampling_timeout",
@@ -167,6 +169,8 @@ def _trainer_args(path, algorithm, option, value):
         args.extend(["--workflow", WORKFLOW])
     if algorithm == "opd":
         args.extend(["--teacher-model", "teacher"])
+    if option in {"--valid-dataset-split", "--valid-shuffle"}:
+        args.extend(["--valid-dataset", "valid.jsonl"])
     args.append(option)
     if value is not None:
         args.append(value)

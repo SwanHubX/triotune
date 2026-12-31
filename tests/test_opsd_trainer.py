@@ -2,12 +2,33 @@
 
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
+from triotune.api import OPSDConfig
 from triotune.trainer.opd_trainer import OPSDState, OPSDTrainer
 
 
 class OPSDTrainerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pre_training_evaluation_runs_before_the_first_update(self):
+        trainer = OPSDTrainer.__new__(OPSDTrainer)
+        trainer.args = OPSDConfig(evaluation={"before_train": True, "after_train": False})
+        trainer.state = OPSDState()
+        trainer._total_tokens = 0
+        trainer._last_eval_step = None
+        trainer._ensure_run_started = Mock()
+        trainer.train_dataset = [{"problem": "train"}]
+        trainer.eval_dataset = [{"problem": "valid"}]
+        trainer.evaluate_async = AsyncMock()
+        trainer.close = AsyncMock()
+
+        async def first_update(rows):
+            trainer.evaluate_async.assert_awaited_once_with(trainer.eval_dataset)
+            raise RuntimeError("stop after checking the baseline")
+
+        trainer.step_async = first_update
+        with self.assertRaisesRegex(RuntimeError, "stop after checking the baseline"):
+            await trainer.train_async()
+
     async def test_successful_update_invalidates_student_sampler(self):
         trainer = OPSDTrainer.__new__(OPSDTrainer)
         trainer.args = SimpleNamespace(

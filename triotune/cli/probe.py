@@ -25,6 +25,7 @@ _OPTIONS = {
     "live": (bool, ("live",), "Sample live Agent tasks (default: tokenizer check only)"),
     "limit": (int, ("limit",), f"Maximum tasks to probe, from 1 to {_MAX_TASKS}"),
     "tokenizer": (str, ("tokenizer",), "Override the Hugging Face tokenizer ID or local directory"),
+    "renderer": (str, ("agent", "renderer"), "Renderer for the tokenizer check and live workflow"),
 }
 
 
@@ -66,6 +67,8 @@ def add_parser(actions):
         parser.add_argument("--" + name.replace("_", "-"), type=kind, default=argparse.SUPPRESS)
     for name, (kind, _, description) in _OPTIONS.items():
         arguments = {"type": _boolean, "metavar": "{true,false}"} if kind is bool else {"type": kind}
+        if name == "renderer":
+            arguments["choices"] = ("token_append", "chat_template")
         parser.add_argument(f"--{name}", default=argparse.SUPPRESS, help=description, **arguments)
     parser.set_defaults(command_handler=run)
 
@@ -140,7 +143,7 @@ async def _live_probe(config):
         )
         enable_cli_sync(workflow)
         batch = await workflow.collect(
-            rows, policy.snapshot(config.agent.stop),
+            [item.row for item in rows], policy.snapshot(config.agent.stop),
             is_eval=True, strict=False, seed=config.sampling.seed,
             export_trajectories=False,
             score_episodes=True,
