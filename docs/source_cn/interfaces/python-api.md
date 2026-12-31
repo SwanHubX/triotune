@@ -4,7 +4,19 @@
 
 当应用代码需要组合数据加载、奖励函数、trainer 或 Agent workflow 时，使用 Python API。命令行配方见 [CLI 使用指南](./cli.md)。主要 trainer 和 config 类从 `triotune` 或 `triotune.trainer` 导出。
 
-## 发布 checkpoint 权重
+## 模型权重 API
+
+用 `from triotune import weights` 导入权重接口。安装 `triotune[weights]` 可获得合并、转换和发布所需的依赖。 [CLI 子命令与参数](./cli.md#模型权重)
+
+| CLI 子命令 | Python 入口 | 必填入参 | 返回值 |
+| --- | --- | --- | --- |
+| `weights download` | `weights.download()` | `checkpoint_id`、`output_dir` | 解压后的 adapter 目录或归档的 `Path`。 |
+| `weights merge` | `weights.build_hf_model()` 或 `weights.build_ms_model()` | `base_model`、`adapter_path`、`output_path` | 合并后的完整模型目录 `Path`。函数决定基座来源。 |
+| `weights adapter` | `weights.build_lora_adapter()` | `base_model`、`adapter_path`、`output_path` | PEFT LoRA adapter 目录 `Path`。 |
+| `weights publish` | `weights.publish_to_hf_hub()` 或 `weights.publish_to_ms_hub()` | `model_path`、`repo_id` | 仓库 URL 字符串。函数决定发布目的地。 |
+| `weights release` | `weights.release()` | `checkpoint_id`、`base_model`、`artifact`、`hub`、`repo_id`、`output_dir` | `ReleaseResult`，含 `checkpoint_id`、`artifact`、`local_path`、`hub`、`repo_id`、`url`。 |
+
+### 发布 checkpoint 权重
 
 一次 release 会下载 checkpoint、构建完整模型或 PEFT adapter，再发布到 Hugging Face 或魔搭。
 
@@ -15,7 +27,6 @@ result = weights.release(
     checkpoint_id="ckpt_example",
     base_model="Qwen/Qwen3.5-4B",
     artifact="adapter",
-    base_source="huggingface",
     hub="huggingface",
     repo_id="namespace/finetuned-adapter",
     output_dir="./runs/weights-release",
@@ -25,11 +36,15 @@ print(result.local_path, result.url)
 
 `weights.release()` 的基座来源默认是 Hugging Face。构建完整模型时，可用 `dtype` 和 `merge_strategy` 覆盖合并默认值，需要执行自定义模型代码时可设置 `trust_remote_code=True`。有效的构建选项会用于校验重试时的 manifest。用 `show_progress=True` 可在支持进度回调的 SDK 上显示下载字节进度。
 
+### 分步下载、构建与发布
+
 PyTRIO 的 Qwen4-35B-A3B checkpoint 可通过 `weights.build_hf_model()`、`weights.build_ms_model()` 或 `weights.release(artifact="merged", ...)` 合并。默认按分片合并，并保留 Qwen4 的 tokenizer 和 processor 文件。`merge_strategy="full"` 需要能加载 `qwen4_moe` 的 Transformers。`weights.build_lora_adapter()` 会导出可用 PEFT 0.22 挂载的专家参数，只需读取基座配置。
 
-分步下载和合并时，在 `weights.download` 和 `weights.build_hf_model` 或 `weights.build_ms_model` 中设置 `show_progress=True`，可查看下载字节数和合并进度。下载时设置 `reuse_existing=True`，可复用本地归档，并校验已解压的 adapter。显式启用 `overwrite` 或 `resume` 时，该次调用会走下载流程。PyTRIO 0.2.9 和 0.2.10 支持显示从头下载的进度，断点续传的进度需要 PyTRIO 0.2.11 或更高版本。
+分步下载和合并时，在 `weights.download` 和 `weights.build_hf_model` 或 `weights.build_ms_model` 中设置 `show_progress=True`，可查看下载字节数和合并进度。下载时设置 `extract=False` 可只返回归档，设置 `reuse_existing=True` 可复用本地归档并校验已解压的 adapter。显式启用 `overwrite` 或 `resume` 时，该次调用会走下载流程。PyTRIO 0.2.9 和 0.2.10 支持显示从头下载的进度，断点续传的进度需要 PyTRIO 0.2.11 或更高版本。
 
 ```python
+from triotune import weights
+
 adapter_path = weights.download(
     checkpoint_id="ckpt_example",
     output_dir="./runs/checkpoints",
@@ -42,7 +57,15 @@ model_path = weights.build_ms_model(
     output_path="./runs/merged-model",
     show_progress=True,
 )
+url = weights.publish_to_ms_hub(
+    model_path=model_path,
+    repo_id="namespace/finetuned-model",
+    model_card=weights.ModelCardConfig(base_model="Qwen/Qwen3.5-4B"),
+)
+print(url)
 ```
+
+发布默认使用私有仓库。公开仓库分别通过 `publish_to_hf_hub(private=False)`、`publish_to_ms_hub(visibility="public")` 或 `release(private=False)` 设置。`publish_to_hf_hub()`、`publish_to_ms_hub()` 和 `release()` 都接受 `model_card=weights.ModelCardConfig(...)`。可用 `weights.generate_model_card(config=...)` 在发布前预览 Markdown。下载可用 `api_key` 配置 PyTRIO 凭据，发布可用 `token` 配置 Hub 凭据，两者也可从环境变量读取。 [凭据与模型卡文件](./cli.md#模型权重)
 
 ## 用应用中的数据训练
 

@@ -42,6 +42,7 @@
 | triotune agent probe | 检查 tokenizer/template，或显式运行最多 10 个任务的 live probe。 |
 | triotune infer | 生成文本，或运行不评分的 Agent episode。 |
 | triotune eval | 评估文本生成或由 workflow 评分的 Agent episode。 |
+| triotune weights | 下载 PyTRIO checkpoint、合并完整模型、导出 PEFT adapter 或发布到 Hugging Face／魔搭。 [子命令与参数](#模型权重) |
 
 root 参数 --version 显示版本，--debug 在命令失败时显示 traceback。各命令 --help 展示可用选项。训练命令根据算法注册不同参数；查看算法专属帮助时，要在 --help 前选好算法，例如 triotune rl train --algorithm dpo --help。Agent 训练不支持 DPO。
 
@@ -381,6 +382,18 @@ Agent eval 要求 workflow 提供 scorer/verifier，按 task/episode 统计 succ
 
 ## 模型权重
 
+运行 `triotune weights --help` 查看子命令，或运行 `triotune weights release --help` 等查看具体参数。安装 `triotune[weights]` 可获得模型准备所需的依赖。操作参数通过子命令选项传入，`--model-card` 单独读取 YAML 或 JSON 元数据。 [Python 权重 API](./python-api.md#模型权重-api)
+
+| 命令 | 必填参数 | 可选参数 | 输出 |
+| --- | --- | --- | --- |
+| `triotune weights download` | `--checkpoint-id`、`--output-dir` | `--archive-only`、`--resume`／`--no-resume`、`--overwrite`、`--api-key` | 下载并解压得到的 adapter 目录路径，或原始归档路径。 |
+| `triotune weights merge` | `--base-model`、`--adapter-path`、`--output-path` | `--base-source`、`--dtype`、`--merge-strategy`、`--trust-remote-code` | 合并后的完整模型目录路径。 |
+| `triotune weights adapter` | `--base-model`、`--adapter-path`、`--output-path` | `--trust-remote-code`（兼容选项，导出只读取基座配置） | 可单独发布的 PEFT LoRA adapter 目录路径。 |
+| `triotune weights publish` | `--model-path`、`--hub`、`--repo-id` | `--private`／`--public`、`--token`、`--model-card` | 已发布的模型或 adapter 的仓库 URL。 |
+| `triotune weights release` | `--checkpoint-id`、`--base-model`、`--artifact`、`--hub`、`--repo-id`、`--output-dir` | `--private`／`--public`、`--token`、`--model-card`、`--api-key`、`--trust-remote-code`。完整模型还支持 `--base-source`、`--dtype`、`--merge-strategy`。 | 本地构建产物和发布结果，包含产物路径与仓库 URL。 |
+
+`--base-source` 选择合并时的基座来源，`--hub` 选择发布目的地，两者都可选 `huggingface` 或 `modelscope`。`--dtype` 可选 `bfloat16`（默认）、`float16` 或 `float32`。`--merge-strategy` 可选 `auto`（默认）、`shard` 或 `full`。
+
 `triotune weights download` 将下载进度和本地归档复用提示写到 stderr，将实际解压出的 adapter 路径写到 stdout。可用 `$(...)` 接收路径并传给 `--adapter-path`。只保留归档时加 `--archive-only`。默认复用通过校验的本地归档。用 `--resume` 续传，或用 `--overwrite` 重新下载并替换已有产物。PyTRIO 0.2.11 起支持显示续传进度。
 
 ```bash
@@ -394,7 +407,7 @@ uv run --extra weights triotune weights publish --hub modelscope \
   --model-path ./merged --repo-id namespace/my-model
 ```
 
-合并默认使用 Hugging Face 基座，也可选择魔搭。adapter 转换沿用 Python API 的 Hugging Face 基座解析。安装 `triotune[weights]` 可获得模型准备所需的依赖。
+合并默认使用 Hugging Face 基座，也可选择魔搭。adapter 转换沿用 Python API 的 Hugging Face 基座解析。
 
 PyTRIO 的 Qwen4-35B-A3B checkpoint 默认按分片合并，可显式指定 `--merge-strategy shard`。`weights merge` 和 `weights release --artifact merged` 的 `full` 策略需要能加载 `qwen4_moe` 的 Transformers。Qwen3.5-4B 的两种策略都会为更新后的输出头保留独立权重。
 

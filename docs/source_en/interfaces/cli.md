@@ -42,6 +42,7 @@ Use uv run triotune ... to run with the repository's locked environment. If the 
 | triotune agent probe | Inspect a tokenizer/template, or explicitly run a live probe on at most 10 tasks. |
 | triotune infer | Generate text or run unscored Agent episodes. |
 | triotune eval | Evaluate text generation or Agent episodes scored by a workflow. |
+| triotune weights | Download PyTRIO checkpoints, merge full models, export PEFT adapters, or publish to Hugging Face or ModelScope. [Subcommands and options](#model-weights) |
 
 The root options --version and --debug show the version and enable tracebacks for command failures. Each command's --help lists its available options. Training options vary by algorithm. Select the algorithm before requesting algorithm-specific help, for example: triotune rl train --algorithm dpo --help. Agent training does not support DPO.
 
@@ -391,6 +392,18 @@ Agent evaluation requires a workflow scorer/verifier and reports task/episode su
 
 ## Model weights
 
+Run `triotune weights --help` to list subcommands. For a subcommand's options, run a command such as `triotune weights release --help`. Install `triotune[weights]` for model preparation dependencies. Pass operation settings as subcommand options and use `--model-card` to load YAML or JSON metadata. [Python weights API](./python-api.md#model-weights-api)
+
+| Command | Required options | Optional settings | Output |
+| --- | --- | --- | --- |
+| `triotune weights download` | `--checkpoint-id`, `--output-dir` | `--archive-only`, `--resume` / `--no-resume`, `--overwrite`, `--api-key` | Path to the extracted adapter directory or raw archive. |
+| `triotune weights merge` | `--base-model`, `--adapter-path`, `--output-path` | `--base-source`, `--dtype`, `--merge-strategy`, `--trust-remote-code` | Path to the merged model directory. |
+| `triotune weights adapter` | `--base-model`, `--adapter-path`, `--output-path` | `--trust-remote-code` (compatibility option, since export reads only the base configuration) | Path to the portable PEFT LoRA adapter directory. |
+| `triotune weights publish` | `--model-path`, `--hub`, `--repo-id` | `--private` / `--public`, `--token`, `--model-card` | Repository URL for the published model or adapter. |
+| `triotune weights release` | `--checkpoint-id`, `--base-model`, `--artifact`, `--hub`, `--repo-id`, `--output-dir` | `--private` / `--public`, `--token`, `--model-card`, `--api-key`, `--trust-remote-code`. Merged models also accept `--base-source`, `--dtype`, and `--merge-strategy`. | Release details including the local artifact path and repository URL. |
+
+Use `--base-source` to select the merge base and `--hub` to select the publishing destination. Both accept `huggingface` or `modelscope`. Set `--dtype` to `bfloat16` (default), `float16`, or `float32`, and `--merge-strategy` to `auto` (default), `shard`, or `full`.
+
 `triotune weights download` writes download progress and local reuse messages to stderr and the actual extracted adapter path to stdout. Capture the path with `$(...)` and pass it to `--adapter-path`. To keep the archive, add `--archive-only`. Downloads reuse a valid local archive by default. Use `--resume` to resume a transfer or `--overwrite` to download again and replace existing output. PyTRIO 0.2.11 and newer report resume progress.
 
 ```bash
@@ -404,7 +417,7 @@ uv run --extra weights triotune weights publish --hub modelscope \
   --model-path ./merged --repo-id namespace/my-model
 ```
 
-Merge uses Hugging Face as the default base source. Adapter conversion uses the Python API's Hugging Face base resolver. Install `triotune[weights]` to use the model preparation dependencies.
+Merge uses Hugging Face as the default base source. Adapter conversion uses the Python API's Hugging Face base resolver.
 
 PyTRIO Qwen4-35B-A3B checkpoints use a shard-based merge by default. You can also select it with `--merge-strategy shard`. The `full` strategy in `weights merge` and `weights release --artifact merged` requires a Transformers runtime that supports `qwen4_moe`. Both merge strategies save Qwen3.5-4B's updated output head as a separate weight.
 
