@@ -42,6 +42,7 @@ Use uv run triotune ... to run with the repository's locked environment. If the 
 | triotune agent probe | Inspect a tokenizer/template, or explicitly run a live probe on at most 10 tasks. |
 | triotune infer | Generate text or run unscored Agent episodes. |
 | triotune eval | Evaluate text generation or Agent episodes scored by a workflow. |
+| triotune weights | Download PyTRIO checkpoints, merge full models, export PEFT adapters, or publish to Hugging Face or ModelScope. [Subcommands and options](#model-weights) |
 
 The root options --version and --debug show the version and enable tracebacks for command failures. Each command's --help lists its available options. Training options vary by algorithm. Select the algorithm before requesting algorithm-specific help, for example: triotune rl train --algorithm dpo --help. Agent training does not support DPO.
 
@@ -72,6 +73,10 @@ triotune sft --config examples/sft/gsm8k_sft_args.yaml
 
 # Override selected configuration values
 triotune sft --config train.yaml --learning-rate 5e-5 --max-steps 200
+
+# Set the experiment project, workspace, and tags
+triotune sft --base-model Qwen/Qwen3.5-4B --train-dataset ./train.jsonl \
+  --report-to swanlab --project cli-smoke --workspace my-team --tag smoke --tag baseline
 
 # Run three complete passes. epochs takes precedence over max-steps.
 triotune sft --config train.yaml --epochs 3
@@ -118,6 +123,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --sampler-weights-display-name, --sampler-weights-description | Set labels for exported sampler weights used for inference. The name accepts `{algorithm}`, `{component}`, `{step}` and `{phase}` templates. |
 | --display-name, --description | Legacy aliases that fill unset PyTRIO session and saved-weight labels. Prefer the resource-specific options above. |
 | --report-to, --run-name, --log-dir, --logging-steps, --record-histograms | SwanLab/TensorBoard/W&B/disabled reporting, run name, log directory, logging frequency, and input-length histograms. Boolean options use true/false. W&B requires `triotune[wandb]`. |
+| --project, --workspace, --tag | Project name and SwanLab workspace or W&B entity. Repeat `--tag` to replace the configured tag list in the order supplied. |
 | --stop-after-step | End the current training call after the specified global step. Resuming later requires a compatible full training-state checkpoint. |
 | --print-config | Print the effective SFT configuration without constructing a trainer. |
 | --output-format, --result-path | Print text or JSON results; optionally write the final SFTState to a JSON file. |
@@ -190,10 +196,13 @@ The checked-in recipe includes local training and validation JSONL files. [OPSD 
 | --algorithm | Select a supported algorithm from the list above. Agent training accepts the PPO-family presets and OPD. The parser rejects options that do not apply to the selected algorithm. |
 | --train-dataset, --valid-dataset | Repeatable data sources. PPO/OPD require prompt rows, OPSD requires problem/solution rows, and DPO requires preference pairs. |
 | --dataset-info, --dataset-split | Repeatable registry paths; override the split for all training sources. |
+| --valid-dataset-split, --train-shuffle, --valid-shuffle | Override the split for all validation sources. Each shuffle option takes true or false and applies to every source in its role. |
+| --split-dataset-ratio | Fraction of training rows to reserve for validation, in [0, 1). Use 0 with explicit validation sources. |
 | --base-model, --lora-rank | Student/policy base model and LoRA rank. |
 | --batch-size, --max-steps, --seed, --learning-rate | Training batch, update limit, seed, and learning rate. |
 | --epochs | Number of complete passes over training rows, supported by PPO-family, DPO, text OPD, OPSD, and Agent entry points. When set, it takes precedence over max_steps. |
 | --eval-steps, --save-steps | Intervals for evaluation and periodic Train checkpoints. |
+| --eval-before-train, --eval-after-train, --eval-batch-size, --eval-max-batches | Use true or false to select evaluation before and after training. Batch size and the maximum number of batches per pass take positive integers. |
 | --sampler-enabled, --sampler-save-steps | Use `--sampler-enabled true` to export sampler weights. An interval of 0 exports only at successful completion. A positive interval also exports every N updates. |
 | --state-dir, --resume-from, --weights-from | Training checkpoint directory, resume manifest or PyTRIO Train URI, and sampler-weight initialization URI. Use a local manifest when resuming replayed data. Agent loop resume also requires a local manifest. |
 | --service-session-display-name, --service-session-description | Set the PyTRIO service session name and description. |
@@ -202,10 +211,16 @@ The checked-in recipe includes local training and validation JSONL files. [OPSD 
 | --sampler-weights-display-name, --sampler-weights-description | Set labels for exported sampler weights used for inference. The name accepts `{algorithm}`, `{component}`, `{step}` and `{phase}` templates. |
 | --display-name, --description | Legacy aliases that fill unset PyTRIO session and saved-weight labels. Prefer the resource-specific options above. |
 | --output-dir, --run-name, --report-to | Run artifact directory, run name, and reporting target. |
+| --project, --workspace, --tag | Project name and SwanLab workspace or W&B entity. Repeat `--tag` to replace the configured tag list in the order supplied. |
+| --log-dir, --logging-steps | Log directory and number of training updates between metric writes. |
 | --stop-after-step | Pause after the specified update count. Pausing asynchronous training requires a full training-state checkpoint. |
 | --async-rollouts | Enable rollout prefetch. |
 
 PPO-family-specific options are --num-generations, --max-tokens, --eps-clip, --update-epochs, --kl-coef, --critic-enabled true/false, and --reward module:callable. The reward factory must return a reward callable.
+
+Use `--reference-model` for DPO or any text or Agent PPO-family preset. Text PPO-family rollouts accept `--temperature 1.0 --top-p 1.0`. Both values must be 1.0 because training returns only target-token log probabilities.
+
+For prompt OPD and Agent OPD, pass a sampler checkpoint URI with `--teacher-model-path` to load weights for the single teacher selected by `--teacher-model`.
 
 The report target is validated by the reporting configuration; supported values are swanlab, tensorboard, wandb, and none. More detailed actor, optimizer, rollout, evaluation, and checkpoint fields can be set in the corresponding YAML sections or with --set.
 
@@ -260,7 +275,7 @@ By default, probe checks the tokenizer/chat template without model sampling:
 
 ```bash
 triotune agent probe --base-model Qwen/Qwen3.5-4B
-triotune agent probe --base-model Qwen/Qwen3.5-4B --tokenizer local/tokenizer --print-config
+triotune agent probe --base-model Qwen/Qwen3.5-4B --tokenizer local/tokenizer --renderer chat_template --print-config
 ```
 
 Only an explicit live probe loads task data, a sampling policy, and a workflow. It is limited to 10 tasks:
@@ -270,6 +285,8 @@ triotune agent probe --live true --base-model Qwen/Qwen3.5-4B \
   --dataset data/tasks.jsonl --dataset-split test --limit 2 \
   --workflow examples.agent.calculator.agent:calculator_workflow
 ```
+
+Both offline and live probes accept `--renderer` with `token_append` (default) or `chat_template`.
 
 Available options: --config, --set, --print-config, --base-model, --checkpoint, --dataset, --dataset-split, --dataset-info, --seed, --workflow, --max-concurrency, --trace, Agent turn/token/context/timeout options, --live true/false, --limit, and --tokenizer. Live mode defaults to false. --checkpoint must be a sampler URI and is only used in live mode. Live probes use the sampling policy tokenizer, so --tokenizer cannot be supplied with --live true. Probe does not perform optimizer updates.
 
@@ -375,6 +392,18 @@ Agent evaluation requires a workflow scorer/verifier and reports task/episode su
 
 ## Model weights
 
+Run `triotune weights --help` to list subcommands. For a subcommand's options, run a command such as `triotune weights release --help`. Install `triotune[weights]` for model preparation dependencies. Pass operation settings as subcommand options and use `--model-card` to load YAML or JSON metadata. [Python weights API](./python-api.md#model-weights-api)
+
+| Command | Required options | Optional settings | Output |
+| --- | --- | --- | --- |
+| `triotune weights download` | `--checkpoint-id`, `--output-dir` | `--archive-only`, `--resume` / `--no-resume`, `--overwrite`, `--api-key` | Path to the extracted adapter directory or raw archive. |
+| `triotune weights merge` | `--base-model`, `--adapter-path`, `--output-path` | `--base-source`, `--dtype`, `--merge-strategy`, `--trust-remote-code` | Path to the merged model directory. |
+| `triotune weights adapter` | `--base-model`, `--adapter-path`, `--output-path` | `--trust-remote-code` (compatibility option, since export reads only the base configuration) | Path to the portable PEFT LoRA adapter directory. |
+| `triotune weights publish` | `--model-path`, `--hub`, `--repo-id` | `--private` / `--public`, `--token`, `--model-card` | Repository URL for the published model or adapter. |
+| `triotune weights release` | `--checkpoint-id`, `--base-model`, `--artifact`, `--hub`, `--repo-id`, `--output-dir` | `--private` / `--public`, `--token`, `--model-card`, `--api-key`, `--trust-remote-code`. Merged models also accept `--base-source`, `--dtype`, and `--merge-strategy`. | Release details including the local artifact path and repository URL. |
+
+Use `--base-source` to select the merge base and `--hub` to select the publishing destination. Both accept `huggingface` or `modelscope`. Set `--dtype` to `bfloat16` (default), `float16`, or `float32`, and `--merge-strategy` to `auto` (default), `shard`, or `full`.
+
 `triotune weights download` writes download progress and local reuse messages to stderr and the actual extracted adapter path to stdout. Capture the path with `$(...)` and pass it to `--adapter-path`. To keep the archive, add `--archive-only`. Downloads reuse a valid local archive by default. Use `--resume` to resume a transfer or `--overwrite` to download again and replace existing output. PyTRIO 0.2.11 and newer report resume progress.
 
 ```bash
@@ -388,7 +417,7 @@ uv run --extra weights triotune weights publish --hub modelscope \
   --model-path ./merged --repo-id namespace/my-model
 ```
 
-Merge uses Hugging Face as the default base source. Adapter conversion uses the Python API's Hugging Face base resolver. Install `triotune[weights]` to use the model preparation dependencies.
+Merge uses Hugging Face as the default base source. Adapter conversion uses the Python API's Hugging Face base resolver.
 
 PyTRIO Qwen4-35B-A3B checkpoints use a shard-based merge by default. You can also select it with `--merge-strategy shard`. The `full` strategy in `weights merge` and `weights release --artifact merged` requires a Transformers runtime that supports `qwen4_moe`. Both merge strategies save Qwen3.5-4B's updated output head as a separate weight.
 

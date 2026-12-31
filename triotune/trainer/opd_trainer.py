@@ -1908,6 +1908,8 @@ class OPSDTrainer:
                     batches = iter_batches(self.train_dataset, self.args.training.batch_size)
             else:
                 batches = iter_batches(self.train_dataset, self.args.training.batch_size)
+            if self.args.evaluation.before_train and self.eval_dataset is not None and self._last_eval_step is None:
+                await self.evaluate_async(self.eval_dataset)
             progress = tqdm(
                 total=planned_update_total(self.args, self.train_dataset),
                 initial=self.state.global_step,

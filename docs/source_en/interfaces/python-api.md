@@ -4,7 +4,19 @@
 
 Use the Python API when you need to compose data loading, reward functions, trainers, or Agent workflows in application code. For command-line recipes, start with the [CLI guide](./cli.md). The package exports the main trainer and config classes from `triotune` and `triotune.trainer`.
 
-## Release checkpoint weights
+## Model weights API
+
+Import the weights API with `from triotune import weights`. Install `triotune[weights]` for merge, conversion, and publishing dependencies. [CLI subcommands and options](./cli.md#model-weights)
+
+| CLI subcommand | Python entry point | Required arguments | Return value |
+| --- | --- | --- | --- |
+| `weights download` | `weights.download()` | `checkpoint_id`, `output_dir` | `Path` to the extracted adapter directory or archive. |
+| `weights merge` | `weights.build_hf_model()` or `weights.build_ms_model()` | `base_model`, `adapter_path`, `output_path` | `Path` to the merged model directory. The function selects the base source. |
+| `weights adapter` | `weights.build_lora_adapter()` | `base_model`, `adapter_path`, `output_path` | `Path` to the PEFT LoRA adapter directory. |
+| `weights publish` | `weights.publish_to_hf_hub()` or `weights.publish_to_ms_hub()` | `model_path`, `repo_id` | Repository URL as a string. The function selects the destination Hub. |
+| `weights release` | `weights.release()` | `checkpoint_id`, `base_model`, `artifact`, `hub`, `repo_id`, `output_dir` | `ReleaseResult` with `checkpoint_id`, `artifact`, `local_path`, `hub`, `repo_id`, and `url`. |
+
+### Release checkpoint weights
 
 A release downloads a checkpoint, builds a merged model or PEFT adapter, and publishes it to Hugging Face or ModelScope.
 
@@ -15,7 +27,6 @@ result = weights.release(
     checkpoint_id="ckpt_example",
     base_model="Qwen/Qwen3.5-4B",
     artifact="adapter",
-    base_source="huggingface",
     hub="huggingface",
     repo_id="namespace/finetuned-adapter",
     output_dir="./runs/weights-release",
@@ -25,11 +36,15 @@ print(result.local_path, result.url)
 
 `weights.release()` uses Hugging Face as the default base source. For a merged model, pass `dtype` or `merge_strategy` to override the merge defaults, and set `trust_remote_code=True` if you need to execute custom model code. The effective build settings are checked against the manifest when retrying. Pass `show_progress=True` to show download bytes with a PyTRIO SDK that provides progress callbacks.
 
+### Download, build, and publish separately
+
 Use `weights.build_hf_model()`, `weights.build_ms_model()`, or `weights.release(artifact="merged", ...)` to merge a PyTRIO Qwen4-35B-A3B checkpoint. The default shard-based merge preserves the Qwen4 tokenizer and processor files. `merge_strategy="full"` requires a Transformers runtime that supports `qwen4_moe`. `weights.build_lora_adapter()` only reads the base configuration and exports expert parameters loadable with PEFT 0.22.
 
-When downloading and merging in separate steps, pass `show_progress=True` to `weights.download` and either `weights.build_hf_model` or `weights.build_ms_model` to see transferred bytes and merge progress. On download, `reuse_existing=True` lets TrioTune reuse a local archive and validate an already extracted adapter. Explicitly enabling `overwrite` or `resume` takes precedence. PyTRIO 0.2.9 and 0.2.10 can show progress for fresh downloads. Progress for resumed downloads requires PyTRIO 0.2.11 or newer.
+When downloading and merging in separate steps, pass `show_progress=True` to `weights.download` and either `weights.build_hf_model` or `weights.build_ms_model` to see transferred bytes and merge progress. On download, use `extract=False` to return the archive itself and `reuse_existing=True` to reuse a local archive and validate an already extracted adapter. Explicitly enabling `overwrite` or `resume` takes precedence. PyTRIO 0.2.9 and 0.2.10 can show progress for fresh downloads. Progress for resumed downloads requires PyTRIO 0.2.11 or newer.
 
 ```python
+from triotune import weights
+
 adapter_path = weights.download(
     checkpoint_id="ckpt_example",
     output_dir="./runs/checkpoints",
@@ -42,7 +57,15 @@ model_path = weights.build_ms_model(
     output_path="./runs/merged-model",
     show_progress=True,
 )
+url = weights.publish_to_ms_hub(
+    model_path=model_path,
+    repo_id="namespace/finetuned-model",
+    model_card=weights.ModelCardConfig(base_model="Qwen/Qwen3.5-4B"),
+)
+print(url)
 ```
+
+Publishing defaults to a private repository. For a public repository, pass `private=False` to `publish_to_hf_hub()` or `release()`, or `visibility="public"` to `publish_to_ms_hub()`. All three accept `model_card=weights.ModelCardConfig(...)`. Use `weights.generate_model_card(config=...)` to preview the Markdown before publishing. Pass `api_key` for PyTRIO downloads and `token` for Hub publishing, or configure credentials through environment variables. [Credentials and model card files](./cli.md#model-weights)
 
 ## Train from application data
 

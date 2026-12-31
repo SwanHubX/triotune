@@ -20,7 +20,7 @@ from ..trainer import SFTTrainer
 from ..trainer.sft.state import SFTState
 from .config import (
     PYTRIO_OPTION_ROUTES, _boolean, build_sft_config, pytrio_option_help, render_config,
-    report_training_paths,
+    add_dataset_role_arguments, add_reporting_arguments, report_training_paths,
 )
 from .config import _positive_int
 
@@ -105,30 +105,7 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
     )
     parser.add_argument("--valid-dataset", action="append", default=argparse.SUPPRESS)
     parser.add_argument("--test-dataset", action="append", default=argparse.SUPPRESS)
-    parser.add_argument(
-        "--train-dataset-split",
-        default=argparse.SUPPRESS,
-        help="Logical Hub split for all CLI training sources; does not create validation data.",
-    )
-    parser.add_argument(
-        "--valid-dataset-split",
-        default=argparse.SUPPRESS,
-        help="Logical Hub split for all CLI validation sources.",
-    )
-    parser.add_argument(
-        "--train-shuffle",
-        dest="train_dataset_shuffle",
-        type=_boolean,
-        metavar="{true,false}",
-        default=argparse.SUPPRESS,
-    )
-    parser.add_argument(
-        "--valid-shuffle",
-        dest="valid_dataset_shuffle",
-        type=_boolean,
-        metavar="{true,false}",
-        default=argparse.SUPPRESS,
-    )
+    add_dataset_role_arguments(parser, train_split_flag="--train-dataset-split")
     parser.add_argument("--dataset-info", action="append", default=argparse.SUPPRESS)
     parser.add_argument("--dataset-plugin", action="append", default=argparse.SUPPRESS)
     parser.add_argument(
@@ -266,8 +243,7 @@ def add_sft_parser(subparsers: Any) -> argparse.ArgumentParser:
         default=argparse.SUPPRESS,
     )
     parser.add_argument("--run-name", default=argparse.SUPPRESS)
-    parser.add_argument("--log-dir", default=argparse.SUPPRESS)
-    parser.add_argument("--logging-steps", type=int, default=argparse.SUPPRESS)
+    add_reporting_arguments(parser)
     parser.add_argument(
         "--record-histograms",
         type=_boolean,

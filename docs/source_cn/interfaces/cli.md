@@ -42,6 +42,7 @@
 | triotune agent probe | 检查 tokenizer/template，或显式运行最多 10 个任务的 live probe。 |
 | triotune infer | 生成文本，或运行不评分的 Agent episode。 |
 | triotune eval | 评估文本生成或由 workflow 评分的 Agent episode。 |
+| triotune weights | 下载 PyTRIO checkpoint、合并完整模型、导出 PEFT adapter 或发布到 Hugging Face／魔搭。 [子命令与参数](#模型权重) |
 
 root 参数 --version 显示版本，--debug 在命令失败时显示 traceback。各命令 --help 展示可用选项。训练命令根据算法注册不同参数；查看算法专属帮助时，要在 --help 前选好算法，例如 triotune rl train --algorithm dpo --help。Agent 训练不支持 DPO。
 
@@ -72,6 +73,10 @@ triotune sft --config examples/sft/gsm8k_sft_args.yaml
 
 # 显式参数覆盖配置
 triotune sft --config train.yaml --learning-rate 5e-5 --max-steps 200
+
+# 直接指定项目、工作空间和标签
+triotune sft --base-model Qwen/Qwen3.5-4B --train-dataset ./train.jsonl \
+  --report-to swanlab --project cli-smoke --workspace my-team --tag smoke --tag baseline
 
 # 完整训练数据 3 轮，epochs 优先于 max-steps
 triotune sft --config train.yaml --epochs 3
@@ -113,6 +118,7 @@ triotune sft --config train.yaml --output-format json --result-path output/resul
 | --resume-from、--weights-from | 用 --resume-from 从本地训练状态 manifest 或 PyTRIO Train URI 续训。Train URI 会恢复优化器状态并估算数据位置，仅支持无需重放数据的恢复；多轮或跨过首轮数据量的训练请使用本地 manifest。用 --weights-from 加载已有的 sampler 权重，并使用新的优化器开始训练。 |
 | --sampler-enabled、--sampler-save-steps | 开启或关闭 sampler 权重导出，并设置保存间隔。开启后，间隔为 0 时只在训练成功结束时导出，为正数时也会每隔指定步数导出。 |
 | --report-to、--run-name、--log-dir、--logging-steps、--record-histograms | SwanLab/TensorBoard/W&B/关闭 reporting、运行名、日志目录、写入周期和输入长度 histogram。布尔参数使用 true/false。W&B 需要 `triotune[wandb]`。 |
+| --project、--workspace、--tag | 指定项目名和 SwanLab 工作空间或 W&B entity。重复传入 `--tag` 可按顺序替换配置中的标签列表。 |
 | --stop-after-step | 在指定 global step 后结束本次训练调用。要从该状态继续训练，需配置并使用兼容的完整训练状态 checkpoint。 |
 | --print-config | 打印有效 SFT 配置，不创建 trainer。 |
 | --output-format、--result-path | 终端结果格式为 text 或 json；可将最终 SFTState 写到 JSON 文件。 |
@@ -185,17 +191,26 @@ Thinking 参数为配置兼容保留；当前 prompt 渲染使用所提供的模
 | --algorithm | 选择上述算法；Agent 命令另有算法限制。算法专属 flags 不适用时会被 parser 拒绝。 |
 | --train-dataset、--valid-dataset | 可重复数据来源。PPO/OPD 要求 prompt rows，OPSD 要求 problem/solution rows，DPO 要求偏好对。 |
 | --dataset-info、--dataset-split | 可重复 registry 路径；split 覆盖所有训练数据来源。 |
+| --valid-dataset-split、--train-shuffle、--valid-shuffle | 覆盖所有验证数据源的分片。两个 shuffle 选项分别对所有训练或验证数据源生效，取值为 true 或 false。 |
+| --split-dataset-ratio | 从训练数据拆分验证集的比例，范围为 [0, 1)。已有验证数据源时使用 0。 |
 | --base-model、--lora-rank | 学生/策略基础模型和 LoRA rank。 |
 | --batch-size、--max-steps、--seed、--learning-rate | 训练 batch、更新步数、seed 和学习率。 |
 | --epochs | 完整遍历训练行的轮数，适用于 PPO-family、DPO、文本 OPD、OPSD 和 Agent 入口；设置后优先于 max_steps。 |
 | --eval-steps、--save-steps | 验证和 Train checkpoint 的周期保存间隔。 |
+| --eval-before-train、--eval-after-train、--eval-batch-size、--eval-max-batches | 用 true 或 false 控制训练前和训练后的验证。批大小和每次验证的最大批数均为正整数。 |
 | --sampler-enabled、--sampler-save-steps | 用 `--sampler-enabled true` 开启 sampler 权重导出。间隔为 0 时只在训练成功结束时导出，设为正整数时也会每隔指定步数导出。 |
 | --state-dir、--resume-from、--weights-from | 训练 checkpoint 目录、续训 manifest 或 PyTRIO Train URI，以及 sampler 权重初始化 URI。需要重放数据的恢复使用本地 manifest；Agent loop 恢复也需要本地 manifest。 |
 | --output-dir、--run-name、--report-to | 运行产物目录、运行名和 reporting 目标。 |
+| --project、--workspace、--tag | 指定项目名和 SwanLab 工作空间或 W&B entity。重复传入 `--tag` 可按顺序替换配置中的标签列表。 |
+| --log-dir、--logging-steps | 日志目录和指标写入间隔，间隔按训练更新步数计算。 |
 | --stop-after-step | 在指定更新数后暂停；异步训练暂停须配置完整 checkpoint。 |
 | --async-rollouts | 开启 rollout prefetch。 |
 
 PPO-family 专属 flags：--num-generations、--max-tokens、--eps-clip、--update-epochs、--kl-coef、--critic-enabled true/false、--reward module:callable。reward factory 使用 module:callable 形式，并返回 reward callable。
+
+文本和 Agent 的 PPO 系列以及 DPO 均可用 `--reference-model` 设置参考模型。文本 PPO 系列支持显式传入 `--temperature 1.0 --top-p 1.0`。当前训练只返回目标 token 的对数概率，因此这两项都必须为 1.0。
+
+Prompt OPD 和 Agent OPD 可在 `--teacher-model` 指定的单教师上用 `--teacher-model-path` 加载 sampler checkpoint URI。
 
 --report-to 的可用值由 reporting 配置支持范围决定；当前为 swanlab、tensorboard、wandb 或 none。更细粒度的 actor、optimizer、rollout、evaluation 和 checkpoint 字段可放在配置文件对应 section，或通过 --set 传入。
 
@@ -250,7 +265,7 @@ Agent OPD 使用 teacher 评分和 Agent workflow，要求同步 rollout。设�
 
 ```bash
 triotune agent probe --base-model Qwen/Qwen3.5-4B
-triotune agent probe --base-model Qwen/Qwen3.5-4B --tokenizer local/tokenizer --print-config
+triotune agent probe --base-model Qwen/Qwen3.5-4B --tokenizer local/tokenizer --renderer chat_template --print-config
 ```
 
 显式 live probe 才会加载 task 数据、sampling policy 和 workflow；任务数最多 10：
@@ -260,6 +275,8 @@ triotune agent probe --live true --base-model Qwen/Qwen3.5-4B \
   --dataset data/tasks.jsonl --dataset-split test --limit 2 \
   --workflow examples.agent.calculator.agent:calculator_workflow
 ```
+
+离线检查和 live probe 均支持 `--renderer`，可选 `token_append`（默认）或 `chat_template`。
 
 可用参数：--config、--set、--print-config、--base-model、--checkpoint、--dataset、--dataset-split、--dataset-info、--seed、--workflow、--max-concurrency、--trace、Agent 的 turn/token/context/timeout 参数、--live true/false、--limit 和 --tokenizer。live 默认 false。--checkpoint 只能是 sampler URI，且只适用于 --live true；live probe 使用策略 tokenizer，不能同时传 --tokenizer。Probe 不做 optimizer update。
 
@@ -365,6 +382,18 @@ Agent eval 要求 workflow 提供 scorer/verifier，按 task/episode 统计 succ
 
 ## 模型权重
 
+运行 `triotune weights --help` 查看子命令，或运行 `triotune weights release --help` 等查看具体参数。安装 `triotune[weights]` 可获得模型准备所需的依赖。操作参数通过子命令选项传入，`--model-card` 单独读取 YAML 或 JSON 元数据。 [Python 权重 API](./python-api.md#模型权重-api)
+
+| 命令 | 必填参数 | 可选参数 | 输出 |
+| --- | --- | --- | --- |
+| `triotune weights download` | `--checkpoint-id`、`--output-dir` | `--archive-only`、`--resume`／`--no-resume`、`--overwrite`、`--api-key` | 下载并解压得到的 adapter 目录路径，或原始归档路径。 |
+| `triotune weights merge` | `--base-model`、`--adapter-path`、`--output-path` | `--base-source`、`--dtype`、`--merge-strategy`、`--trust-remote-code` | 合并后的完整模型目录路径。 |
+| `triotune weights adapter` | `--base-model`、`--adapter-path`、`--output-path` | `--trust-remote-code`（兼容选项，导出只读取基座配置） | 可单独发布的 PEFT LoRA adapter 目录路径。 |
+| `triotune weights publish` | `--model-path`、`--hub`、`--repo-id` | `--private`／`--public`、`--token`、`--model-card` | 已发布的模型或 adapter 的仓库 URL。 |
+| `triotune weights release` | `--checkpoint-id`、`--base-model`、`--artifact`、`--hub`、`--repo-id`、`--output-dir` | `--private`／`--public`、`--token`、`--model-card`、`--api-key`、`--trust-remote-code`。完整模型还支持 `--base-source`、`--dtype`、`--merge-strategy`。 | 本地构建产物和发布结果，包含产物路径与仓库 URL。 |
+
+`--base-source` 选择合并时的基座来源，`--hub` 选择发布目的地，两者都可选 `huggingface` 或 `modelscope`。`--dtype` 可选 `bfloat16`（默认）、`float16` 或 `float32`。`--merge-strategy` 可选 `auto`（默认）、`shard` 或 `full`。
+
 `triotune weights download` 将下载进度和本地归档复用提示写到 stderr，将实际解压出的 adapter 路径写到 stdout。可用 `$(...)` 接收路径并传给 `--adapter-path`。只保留归档时加 `--archive-only`。默认复用通过校验的本地归档。用 `--resume` 续传，或用 `--overwrite` 重新下载并替换已有产物。PyTRIO 0.2.11 起支持显示续传进度。
 
 ```bash
@@ -378,7 +407,7 @@ uv run --extra weights triotune weights publish --hub modelscope \
   --model-path ./merged --repo-id namespace/my-model
 ```
 
-合并默认使用 Hugging Face 基座，也可选择魔搭。adapter 转换沿用 Python API 的 Hugging Face 基座解析。安装 `triotune[weights]` 可获得模型准备所需的依赖。
+合并默认使用 Hugging Face 基座，也可选择魔搭。adapter 转换沿用 Python API 的 Hugging Face 基座解析。
 
 PyTRIO 的 Qwen4-35B-A3B checkpoint 默认按分片合并，可显式指定 `--merge-strategy shard`。`weights merge` 和 `weights release --artifact merged` 的 `full` 策略需要能加载 `qwen4_moe` 的 Transformers。Qwen3.5-4B 的两种策略都会为更新后的输出头保留独立权重。
 
